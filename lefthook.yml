@@ -15,7 +15,7 @@ pre-commit:
       run: scripts/check-oss-hygiene.sh {staged_files}
     endpoints:
       glob: "*"
-      run: scripts/check-endpoints.sh {staged_files}
+      run: scripts/check-endpoints.sh -- {staged_files}
     chain-imports:
       glob: "crates/erpc/src/chains/**/*.rs"
       run: scripts/check-chain-imports.sh
