@@ -12,11 +12,14 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+## [0.1.0-rc.9] - 2026-11-28
+
 ### Added
 
 - `erpc ai --security-check --details` prints, after the report, every
   result the check read as a detailed list, the way the report printed
   them before it was grouped. `--json` is the same with or without it.
+  It is refused with `--list`.
 
 ### Changed
 
@@ -47,7 +50,8 @@ whose version has no entry below.
   kept with no price is sent again, and kept, at the price shown in that
   run. `status` of an environment kept in the account shows each server's
   price by the hour when the account gives it (`hourlyCents` under
-  `--json`).
+  `--json`, `null` when it gives none; `server start` and
+  `move --to account` print it too under `--json`).
 - The Server Security Check's report is laid out for a person to read: a
   line of counts, then what needs a look (each in a plain sentence, with
   where and what to do, as a command when one fits), what is fine, and
@@ -81,26 +85,27 @@ whose version has no entry below.
 - The first `erpc worker deploy` that starts a new server in the ERPC
   account takes an app whose `erpc.toml` names a wallet, `--plan`, and a
   gRPC, Shreds or Unlimited RPC line, which went as before (kept in
-  `erpc.toml`) with a note in 0.1.0-rc.8; a UDP Forwarding line or
-  `--forget-line` still goes as before, with the note. An app with a wallet
-  has its record made with the wallet's public side, and its key is handed
-  over at the terminal as on every deploy; an app the account has with
-  another wallet is refused, and `erpc worker server start` does the same.
-  `--plan` is started in the account by the vCPUs its product's name says
-  alone, at the account's price for that size (a name that gives none is
-  refused with the sizes the account starts, before anything is bought);
+  `erpc.toml`) with a note in 0.1.0-rc.8. Like every first deploy that
+  starts a server there, it needs a terminal and no `--json`, and without
+  one it is refused before anything is bought or written. A UDP Forwarding
+  line or `--forget-line` still goes as before, with the note. An app with a
+  wallet has its record made with the wallet's public side, and its key is
+  handed over at the terminal as on every deploy; an app the account has
+  with another wallet is refused, and `erpc worker server start` does the
+  same. `--plan` is started in the account by the vCPUs its product's name
+  says alone, at the account's price for that size (a name that gives none
+  is refused with the sizes the account starts, before anything is bought);
   when that size has no room now (by user-api's stock read, every page, or
   an `OUT_OF_STOCK` answer), a bigger size there, then the same size in
   another region, nearest first, are offered in turn at a terminal, each
-  asked; under `--yes` (on a run again too) only the size named is
-  started, and otherwise it stops saying what is free; a stop once
-  `erpc.toml` keeps the environment names `--plan` in the command that
-  goes on. With `--plan`, a server start kept to send again skips the
-  stock read: it is sent again while the account lists it open, else a new
-  start of the size named is made, its price asked. A start the account
-  answers `OUT_OF_STOCK` now carries `{"accountCode": "OUT_OF_STOCK"}` in
-  its error's details under `--json`, on the first deploy and on `erpc
-  worker server start` alike.
+  asked; under `--yes` (on a run again too) only the size named is started,
+  and otherwise it stops saying what is free; a stop once `erpc.toml` keeps
+  the environment names `--plan` in the command that goes on. With `--plan`,
+  a server start kept to send again skips the stock read: it is sent again
+  while the account lists it open, else a new start of the size named is
+  made, its price asked. A start the account answers `OUT_OF_STOCK` now
+  carries `{"accountCode": "OUT_OF_STOCK"}` in its error's details under
+  `--json`, on the first deploy and on `erpc worker server start` alike.
 - A gRPC, Shreds or Unlimited RPC line asked on the first deploy has its
   plan read from the hourly catalogue before anything is bought (one not
   offered is refused then) and its price, the catalogue's, asked right after
@@ -1527,7 +1532,8 @@ version.
 - `docs/verify-release.md`: verify signatures against a key saved once from
   `main`, not against `pubkey.txt` at the tag being checked.
 
-[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.8...HEAD
+[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.9...HEAD
+[0.1.0-rc.9]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.9
 [0.1.0-rc.8]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.8
 [0.1.0-rc.7]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.7
 [0.1.0-rc.6]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.6
