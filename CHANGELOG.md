@@ -12,8 +12,136 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Changed
+
+- The first `erpc worker deploy` that starts a new server in the ERPC
+  account takes an app whose `erpc.toml` names a wallet, `--plan`, and a
+  gRPC, Shreds or Unlimited RPC line, which went as before (kept in
+  `erpc.toml`) with a note in 0.1.0-rc.8; a UDP Forwarding line or
+  `--forget-line` still goes as before, with the note. An app with a wallet
+  has its record made with the wallet's public side, and its key is handed
+  over at the terminal as on every deploy; an app the account has with
+  another wallet is refused, and `erpc worker server start` does the same.
+  `--plan` is started in the account by the vCPUs its product's name says
+  alone, at the account's price for that size (a name that gives none is
+  refused with the sizes the account starts, before anything is bought);
+  when that size has no room now (by user-api's stock read, every page, or
+  an `OUT_OF_STOCK` answer), a bigger size there, then the same size in
+  another region, nearest first, are offered in turn at a terminal, each
+  asked; under `--yes` (on a run again too) only the size named is
+  started, and otherwise it stops saying what is free; a stop once
+  `erpc.toml` keeps the environment names `--plan` in the command that
+  goes on. With `--plan`, a server start kept to send again skips the
+  stock read: it is sent again while the account lists it open, else a new
+  start of the size named is made, its price asked. A start the account
+  answers `OUT_OF_STOCK` now carries `{"accountCode": "OUT_OF_STOCK"}` in
+  its error's details under `--json`, on the first deploy and on `erpc
+  worker server start` alike.
+- A gRPC, Shreds or Unlimited RPC line asked on the first deploy has its
+  plan read from the hourly catalogue before anything is bought (one not
+  offered is refused then) and its price, the catalogue's, asked right
+  after the server's (`--yes` says it), a no buying nothing; the lines
+  asked are kept on this machine (`worker_line_starts.json`) and started in
+  the account for the environment once its server is logged in to, each
+  only after a yes in that run (said under `--yes`): one that run's own
+  question agreed to is not asked again while its price is the one agreed
+  to; a later run asks it once more at the catalogue's price now, and asks
+  every other start, each line before any is sent (a no lets the line kept
+  here go, and the deploy goes on without it unless the app needs it, when
+  it stops, starting no line; once deployed to, erpc does not add a line
+  there yet). On a run again that buys the server, every line to be
+  started, one kept here from an earlier run too, is asked before the
+  server is bought, and `--yes` says the line prices only with
+  `--new-server`; a run again whose record names a server asks each line at
+  the terminal. A line kept here owed is let go only when the catalogue
+  says it no longer offers its plan; a catalogue that cannot be read stops
+  the run, the line kept. A line start kept on this machine under a key for
+  the same app and environment names refuses a deploy that would buy a
+  server, before anything is bought; one the account answered bought a
+  line it did not put on the record (`start_mismatch`) is never let go or
+  replaced, and stops only a run whose app needs that line (one that does
+  not goes on without it, the start kept and named on stderr).
+- Each line start is sent under a key kept on this machine before it is
+  sent, as not to be sent again; the account's answer decides what becomes
+  of it, as its contract says (an answer that bought nothing lets the key
+  go and keeps the line asked; one that says to send it again, or none,
+  sends it again under the same key on a run again, which buys no second
+  line; any other keeps it, never sent again, the stop naming the start and
+  ERPC support, and a start after it, once nothing of the kind is open or
+  on record, comes only after a yes at a terminal to let it go, as a new
+  purchase). Every open start is read: one erpc cannot tell, two of the
+  kind, or one it did not keep to send again, refuses the run. The deploy
+  then waits for the line to be active. A first deploy that stopped after
+  its server was started, run again (with the line's flag, or plainly, a
+  line kept here for it), starts the lines before the deploy, once what
+  refuses the deploy is checked, and so does a deploy of an environment
+  `erpc worker move` took into the account, before its first deploy there;
+  `move` says so.
+- The app picker's list of what a command picked at the terminal may do
+  before a question of its own holds for the first deploy's lines: a first
+  deploy that starts a new server in the account, with a `--plan` whose
+  name gives no size, makes the records, then stops, nothing asked; it
+  keeps the data lines asked on this machine only after their price
+  questions, which follow the server's (when a start kept on this machine
+  went through before, it keeps the lines asked, to be asked when they are
+  started); and a deploy of an environment kept in the account whose
+  record names a server and no deploy keeps the lines asked on this
+  machine before any question (and lets go one kept here whose plan the
+  hourly catalogue says it no longer offers, said on stderr), and starts
+  none without a yes in that run.
+- A server's spec is read from the names the account sells its plans
+  under too (`🛰️ EPYC VPS+` to `VPS+++`): where erpc showed `ERPC Worker`
+  and the id for them, it shows their vCPUs, memory and disk.
+
+## [0.1.0-rc.8] - 2026-11-28
+
 ### Added
 
+- `erpc ai --security-check`, after `erpc login`: a metered, read-only
+  check of one of the account's eligible ERPC VPS or bare-metal rentals,
+  run from the operator's terminal. The rental is picked from a list that
+  starts on Cancel, or given with `--kind` and `--id`; `--list --json`
+  lists them. It logs in with the `.pub` the `ssh_key` setting names, or
+  `~/.ssh/id_ed25519.pub` when it is unset, as `erpc worker` does. Once
+  the rental is selected, before its first question, it checks on this
+  machine that it has that `.pub` and the rental's host key; when either
+  is missing, or `--host-key` is not an Ed25519 host public key, it stops
+  there, before anything is quoted or reserved, and says which: how to
+  set the key with `erpc config set ssh_key`, or the command to run again
+  with `--host-key` and `--ssh-user`. Before the server is reached, the
+  operator confirms owning it or being authorized to assess it and agrees
+  not to resell the check, then approves the quote: the rate of a
+  completed report and the most ERPC AI tokens it may reserve (28,160),
+  and, for customer access, what ERPC sends its AI model provider. No
+  model is named to the person, on screen or in `--json`: the price
+  question asks to run the report with ERPC AI, the fallback question
+  asks to authorize a fallback model at its rate and maximum, the charge
+  shows the tokens without a model, and `modelReport` carries no
+  `model`. The CLI checks every rate and limit in the quote against its
+  own copy and each model name against a fixed form, and a completed
+  report must name a model the quote offered. When there is no verified
+  quote, the message says why: the HTTP status of a refusal, with the
+  service's code only when it is one the CLI knows for that status; a
+  timeout, a failed request, or a reply too large or unreadable; terms
+  that do not match the CLI's; or a request ID that could not be made.
+  Nothing else from the reply is shown, and a 401 asks the operator to
+  sign in again. ERPC confirms the rental and its IPv4 address again
+  before the CLI logs in over SSH with the VPS's saved host key pin, or,
+  for any rental, with `--host-key` and `--ssh-user` (a bare-metal rental
+  has no pin). Over that login it reads TCP listeners and UDP ports by
+  bind scope, OpenSSH's password and keyboard-interactive settings on
+  disk, nftables input filters and fail2ban's sshd jail (a denied read of
+  those two may be retried with non-interactive sudo), the file modes of
+  systemd environment and credential sources, and the security updates in
+  the Debian or Ubuntu package cache. The billed request carries fixed
+  classifications, the rental and request IDs and billing parameters; the
+  details stay in the operator's report, which is shown also when the
+  charge could not be confirmed. The command is in builds with the
+  `security-check-pilot` feature, which the official archives are (below);
+  a source build or `cargo install erpc` adds
+  `--features security-check-pilot`. Input whose first word is
+  `/security-check` stays on this machine in every build. `docs/ai.md` has
+  the details.
 - Official Linux, macOS and Windows archives include the opt-in Server
   Security Check command, `erpc ai --security-check`, for eligible ERPC
   rentals.
@@ -88,9 +216,8 @@ whose version has no entry below.
     revision read before the price, which the account refuses, buying nothing,
     when the environment changed meanwhile (a start sent again under its key
     while still open is answered as before). It makes the app's and the
-    environment's records when the account has none (an app's with its
-    wallet's public side when its `erpc.toml` names one; an app the account
-    has with another wallet is refused). The question says that `erpc worker
+    environment's records when the account has none (the app's not yet when
+    its `erpc.toml` names a wallet). The question says that `erpc worker
     deploy` then waits for the server, logs in to it once after a yes at a
     terminal and deploys to it, and that erpc ends it with `erpc worker delete
     --release-server` at a terminal, which deletes the environment's record
@@ -252,10 +379,9 @@ whose version has no entry below.
   command that only reads, or that asks before it buys, ends, deletes, sends
   or changes anything. The app is picked first; then four of those may do
   something that costs nothing before a question of their own, or with none
-  in that run:
-  `server start` makes the app's and the environment's records in the ERPC
-  account when they are missing (they cost nothing), before its price
-  question; `deploy`, unless the app ships a `build.prebuilt` binary
+  in that run: `server start` makes the app's and the environment's records
+  in the ERPC account when they are missing (they cost nothing), before its
+  price question; `deploy`, unless the app ships a `build.prebuilt` binary
   or cargo is not installed, runs `rustc` (and `rustup`, to cross-build) in
   the app's directory, the `rustc` that `RUSTC` or `CARGO_BUILD_RUSTC`
   names, else the one `RUSTUP_TOOLCHAIN` or the app's `rust-toolchain.toml`
@@ -263,15 +389,9 @@ whose version has no entry below.
   the file names, and a first deploy that starts a new server in the account
   (`--new-server`, or the new server picked at the terminal, or one run
   again after it stopped) makes the same records as `server start`, before
-  its price question (and with a `--plan` whose name gives no size, stops
-  there, nothing asked), keeps the data lines asked on this machine only
-  after their price questions, which follow the server's (or, when a start
-  kept on this machine went through before, writes `account = true` to
-  `erpc.toml` as the yes to that start agreed, and keeps the lines asked,
-  to be asked when they are started), and a deploy of an environment kept
-  in the account whose record names a server and no deploy keeps the lines
-  asked on this machine before any question, and starts none without a yes
-  in that run; `server end`, run again after a stop, may first finish clearing
+  its price question (or, when a start kept on this machine went through
+  before, writes `account = true` to `erpc.toml` as the yes to that start
+  agreed); `server end`, run again after a stop, may first finish clearing
   the address of a server whose end was already said yes to, and then asks
   nothing more in that run; and `delete --release-server` of an environment
   kept in the account that the account no longer has, when this machine
@@ -286,6 +406,20 @@ whose version has no entry below.
   in the language erpc speaks, the next one every eight seconds. When the
   step ends, the spinner gives way to the line the step printed before.
   Under `--json` or off a terminal nothing changes.
+- `install.erpc.global`, the Cloudflare Worker that serves the installers,
+  reports its own failures in answering a `GET` to Sentry: an exception, a
+  fetch from GitHub Releases that failed (with the release tag and the
+  installer's flavour), or a deployment that selected no release. A report
+  holds the error and the request's method and URL without its query. The
+  request's headers (with them the user agent, `Accept-Language` and the
+  client's IP address and location), cookies, body, any user, the
+  client's timezone and any trace the request names are removed, and
+  tracing is off. The Worker reports only when its `SENTRY_DSN` secret
+  names a Sentry ingest host over https and no `SENTRY_TUNNEL` is set; a
+  DSN it refuses is never given to the Sentry SDK, and the Worker logs why,
+  once per instance, without the value. `erpc` and the installers that run
+  on a person's machine send nothing to Sentry. `docs/install-counts.md`
+  has the details.
 
 ### Changed
 
@@ -312,64 +446,8 @@ whose version has no entry below.
   `--new-server` asks for a new server in that account. `--host`,
   `--server`, a server of the account picked at the terminal, `--inline`,
   `--vault` and an environment with anything in `erpc.toml` go as before;
-  so does a deploy that asks for a UDP Forwarding line or `--forget-line`,
-  with a note on stderr saying why. `--plan` is started in the account by
-  the vCPUs its product's name says alone, at the account's price for that
-  size (a name that gives none is refused with the sizes the account
-  starts, before anything is bought); when that size has no room now (by
-  user-api's stock read, every page, or an `OUT_OF_STOCK` answer), a bigger
-  size there, then the same size in another region, nearest first, are
-  offered in turn at a terminal, each asked; under `--yes` (on a run again
-  too) only the size named is started, and otherwise it stops saying what
-  is free; a stop once `erpc.toml` keeps the environment names `--plan` in
-  the command that goes on.
-  A start the account answers `OUT_OF_STOCK` now carries
-  `{"accountCode": "OUT_OF_STOCK"}` in its error's details under `--json`
-  (`erpc worker server start` too). A gRPC, Shreds or Unlimited
-  RPC line asked on the first deploy has its plan read from the hourly
-  catalogue before anything is bought (one not offered is refused then)
-  and its price, the catalogue's, asked right after the server's (`--yes`
-  says it), a no buying nothing; the lines asked are kept on this machine
-  (`worker_line_starts.json`) and started in the account for the
-  environment once its server is logged in to, each only after a yes in
-  that run (said under `--yes`): one that run's own question agreed to is
-  not asked again while its price is the one agreed to; a later run asks
-  it once more at the catalogue's price now, and asks every other start,
-  each line before any is sent (a no lets the line kept here go, and the
-  deploy goes on without it unless the app needs it, when it stops,
-  starting no line; once deployed to, erpc does not add a line there yet).
-  On a run again that buys the server, every line to be started, one kept
-  here from an earlier run too, is asked before the server is bought, and
-  `--yes` says the line prices only with `--new-server`; a run again whose
-  record names a server asks each line at the terminal. A line start kept
-  on this machine under a key for the same app and environment names
-  refuses a deploy that would buy a server, before anything is bought; one
-  the account answered bought a line it did not put on the record
-  (`start_mismatch`) is never let go or replaced, and stops only a run whose
-  app needs that line (one that does not goes on without it, the start kept
-  and named on stderr). With `--plan`, a server start kept to send again
-  skips the stock read: it is sent again while the account lists it open,
-  else a new start of the size named is made, its price asked. A line kept
-  here owed is let go only when the catalogue says it no longer offers its
-  plan; a catalogue that cannot be read stops the run, the line kept.
-  Each line start is sent
-  under a key kept here before it is sent, as not to be sent again; the
-  account's answer decides what becomes of it, as its contract says (an
-  answer that bought nothing lets the key go and keeps the line asked; one
-  that says to send it again, or none, sends it again under the same key
-  on a run again, which buys no second line; any other keeps it, never
-  sent again, the stop naming the start and ERPC support, and a start
-  after it, once nothing of the kind is open or on record, comes only after
-  a yes at a terminal to let it go, as a new purchase). Every open start is
-  read: one erpc cannot tell, two of the kind, or one it did not keep to
-  send again, refuses the run. The deploy then waits for the line to be
-  active. A first deploy that stopped after its server was started, run
-  again (with the line's flag, or plainly, a line kept here for it), starts
-  the lines before the deploy, once what refuses the deploy is checked, and
-  so does a deploy of an environment `erpc worker move` took into the
-  account, before its first deploy there; `move` says so. An app whose `erpc.toml` names a wallet goes the
-  account way too: its record is made with the wallet's public side, and
-  its key is handed over at the terminal as on every deploy. Before,
+  so do a deploy that asks for a data line or `--plan`, and an app whose
+  `erpc.toml` names a wallet, each with a note on stderr saying why. Before,
   that first deploy bought a VPS through user-api and wrote its facts into
   `erpc.toml`, and the account had no record of the app.
 - `erpc worker delete --release-server` of an environment kept in the ERPC
@@ -408,15 +486,50 @@ whose version has no entry below.
   as the ERPC Worker it is; `erpc ai` itself is as it was, and a reason
   user-api or `erpc ai` gives for a failure is quoted as it came. A spec
   is read from the product's name only when all of the name, the
-  product's own name too, is in the known form (the names the account
-  sells its plans under among them, `🛰️ EPYC VPS+` to `VPS+++` too); any
-  other name shows `ERPC Worker` and the id alone. Servers on
+  product's own name too, is in the known form; any other name shows
+  `ERPC Worker` and the id alone. Servers on
   this machine's list are still told apart by their kind and id, not by
   how they are named.
 - `erpc worker deploy` names the server it deploys to as a server, not a
   VPS: `--server <ID>` and `--new-server`, in every language's help and
   message. `--vps` and `--new-vps`, the names before, still work, so a
   script that uses them is not broken.
+- In `erpc ai`, input whose first word is `/node-check` (in the console,
+  with `--message` or on standard input) stays on this machine, in every
+  build, and says that the old node check has been retired, pointing to
+  `erpc ai --security-check`. That menu, a local check of the TCP 8899
+  listeners added after 0.1.0-rc.7 to builds with the `node-check-pilot`
+  feature, is gone before any release, and `erpc ai --node-check` with
+  it. The `node-check-pilot` feature now builds what
+  `security-check-pilot` builds.
+- Given no `--ssh-key`, the node commands that log in to a node stored on
+  this machine through the chains' shared SSH login, on every chain, say
+  so in one wording,
+  `pass --ssh-key <path to the .pub of the key that logs in>`, before the
+  stored host key is read or the SSH agent looked for. Before, the
+  wording differed between chains, and the arbitrum validator, avax,
+  hyperliquid ops and aqa, monad, robinhood validator, rollup, solana
+  native, sui and tron commands reported a missing agent or a stored host
+  key that did not parse first. `erpc validator --chain arc init` says
+  the same, and asks for the key before it looks for the SSH agent.
+- `erpc-ssh` is licensed `Apache-2.0 AND MIT`: the Security Check's
+  collector embeds the BIP-39 English word list, which is MIT. Every other
+  crate stays `Apache-2.0`. `NOTICE` carries the list's copyright line and
+  the MIT text, and the release archives now carry `NOTICE` beside
+  `LICENSE`, `README.md` and `CHANGELOG.md`.
+- The installer Worker is deployed only by a release, when the `v*` tag's
+  run calls its workflow, or by a run started by hand on a `v*` tag. A
+  push to `main` or a pull request that touches it typechecks it, bundles
+  it and checks it against the generated installers, with nothing waiting
+  for an approval. The bundle is built in a job with no environment and
+  no secrets; the deploy job installs its packages with
+  `npm ci --ignore-scripts`, uploads that bundle as it is, and has
+  wrangler read `installer/wrangler.toml` and no `.env` file.
+  `GOVERNANCE.md`: only an admin may push a `v*` tag, and pushing it is
+  the release's approval.
+- The README opens with the ERPC CLI's key visual and a quick start
+  (install, explore the CLI, sign in and make a first Solana RPC read),
+  then links by workflow; the complete usage guide follows.
 
 ### Fixed
 
@@ -460,6 +573,16 @@ whose version has no entry below.
   `--json`, `waf_rules` and `held_because` say `note_kept` where they
   said `before_config`, and the WAF under `waf` and a deploy's `waf` carry
   `note_error`: the note's path and why it cannot be removed.
+
+### Security
+
+- RUSTSEC-2026-0592, a stack overflow in `Url::origin()` of `url` 2.5.8,
+  is ignored by cargo-deny and cargo-audit, for the workspace and for the
+  `solana/pumpfun` template's checks, until `url` 2.5.9 is 14 days old:
+  it may enter the locks from 2026-12-05, when `url` is to be bumped and
+  the entries removed. `url` stays at 2.5.8 in this release. The
+  `deny.toml` entries give the reason: nothing in either lock calls
+  `Url::origin()` or `url::quirks::origin()`.
 
 ## [0.1.0-rc.7] - 2026-11-18
 
@@ -1335,7 +1458,8 @@ version.
 - `docs/verify-release.md`: verify signatures against a key saved once from
   `main`, not against `pubkey.txt` at the tag being checked.
 
-[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.7...HEAD
+[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.8...HEAD
+[0.1.0-rc.8]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.8
 [0.1.0-rc.7]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.7
 [0.1.0-rc.6]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.6
 [0.1.0-rc.5]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.5
