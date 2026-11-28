@@ -382,16 +382,26 @@ impl View {
             (false, true) => Some(t!("node_check.view_ssh_keyboard")),
             (false, false) => None,
         };
+        let unread = password == 1 || keyboard == 1;
+        let allowed = text.is_some();
         if let Some(text) = text {
+            // What SSH uses is the first value it reads, and it reads the
+            // files under sshd_config.d first where sshd_config includes
+            // them at its start: a line in sshd_config can change nothing.
             self.need(
                 Topic::SshAuth,
                 text,
                 Vec::new(),
-                vec![Todo::Words(t!("node_check.view_ssh_fix"))],
+                vec![
+                    dump(),
+                    Todo::Words(t!("node_check.view_ssh_drop_in")),
+                    Todo::Words(t!("node_check.view_ssh_reload")),
+                ],
             );
-        } else if password == 1 || keyboard == 1 {
+        }
+        if unread {
             self.unknown(OPEN, t!("node_check.view_ssh_unread"), dump());
-        } else {
+        } else if !allowed {
             // On disk, for this login's connection: the running server and
             // other logins may differ.
             self.unknown(
@@ -403,8 +413,6 @@ impl View {
     }
 
     fn ports(&mut self, ports: &Ports, both_drop: bool, firewall_read: bool) {
-        const OPEN: &[Topic] = &[Topic::Listeners, Topic::Redis, Topic::Unclassified];
-        const UNSEEN: &[Topic] = &[Topic::Redis, Topic::Unclassified];
         let sockets = || Todo::Run("sudo ss -tulpn".to_owned());
         let rows = Rows::of(ports);
         if !rows.all.is_empty() || !rows.interface.is_empty() {
@@ -472,13 +480,36 @@ impl View {
                 vec![sockets()],
             );
         }
-        if !rows.loopback.is_empty() {
+        self.listening(ports, &rows);
+    }
+
+    /// What the listening ports say once read: which listen inside the
+    /// server only, whether the list was read whole, and which programs
+    /// were not seen.
+    fn listening(&mut self, ports: &Ports, rows: &Rows<'_>) {
+        const OPEN: &[Topic] = &[Topic::Listeners, Topic::Redis, Topic::Unclassified];
+        const UNSEEN: &[Topic] = &[Topic::Redis, Topic::Unclassified];
+        let sockets = || Todo::Run("sudo ss -tulpn".to_owned());
+        let read = [&ports.tcp, &ports.udp].map(|group| group.coverage);
+        // Inside the server only: a port no binding of which listens beyond
+        // it, in a list of sockets read whole.
+        let beyond: Vec<(&str, u16)> = rows
+            .all
+            .iter()
+            .chain(&rows.interface)
+            .map(|row| (row.protocol, row.port.port))
+            .collect();
+        let inside: Vec<&Row> = rows
+            .loopback
+            .iter()
+            .filter(|row| !beyond.contains(&(row.protocol, row.port.port)))
+            .collect();
+        if !inside.is_empty() && !ports.truncated && read == [Coverage::Complete; 2] {
             self.fine.push(t!(
                 "node_check.view_inside_only",
-                ports = listed(&rows.loopback)
+                ports = listed_refs(&inside)
             ));
         }
-        let read = [&ports.tcp, &ports.udp].map(|group| group.coverage);
         if read.contains(&Coverage::Unknown) {
             self.unknown(OPEN, t!("node_check.view_ports_unread"), sockets());
         } else if ports.truncated || read.contains(&Coverage::Partial) {
@@ -564,10 +595,16 @@ impl View {
                 ls(),
             );
         }
-        if credentials.owner_only > 0 && credentials.group_or_other_access == 0 {
+        let complete = metadata.coverage == MetadataCoverage::Observed && !metadata.truncated;
+        // Owner-only only when every source's mode was read, in metadata
+        // read whole.
+        if complete
+            && credentials.owner_only > 0
+            && credentials.group_or_other_access == 0
+            && credentials.unknown == 0
+        {
             self.fine.push(t!("node_check.view_credentials_owner"));
         }
-        let complete = metadata.coverage == MetadataCoverage::Observed && !metadata.truncated;
         if complete && environment.total() == 0 && credentials.total() == 0 {
             self.fine.push(t!("node_check.view_services_none"));
         }
@@ -599,16 +636,16 @@ impl View {
             } else {
                 tn!("node_check.view_env_open", broad)
             };
-            let todo = vec![
-                chmod(&env_files, broad),
-                Todo::Words(t!("node_check.view_env_fix")),
-            ];
-            self.need(Topic::EnvFiles, text, file_lines(&env_files), todo);
+            let mut lines = file_lines(&env_files);
+            lines.extend(more(metadata.files_more.environment_file));
+            self.need(Topic::EnvFiles, text, lines, env_todo(&env_files, broad));
         } else if environment.total() > 0 {
+            let mut lines = file_lines(&env_files);
+            lines.extend(more(metadata.files_more.environment_file));
             self.need(
                 Topic::EnvFiles,
                 tn!("node_check.view_env_in_use", environment.total()),
-                file_lines(&env_files),
+                lines,
                 vec![Todo::Words(t!("node_check.view_env_fix"))],
             );
         }
@@ -620,22 +657,17 @@ impl View {
             } else {
                 tn!("node_check.view_credentials_open", broad)
             };
+            let mut lines = file_lines(&credential_files);
+            lines.extend(more(metadata.files_more.credential));
             self.need(
                 Topic::Credentials,
                 text,
-                file_lines(&credential_files),
-                vec![chmod(&credential_files, broad)],
+                lines,
+                vec![
+                    chmod(&credential_files, broad),
+                    Todo::Words(t!("node_check.view_chmod_group")),
+                ],
             );
-        }
-        if metadata.files_more > 0
-            && let Some(last) = self
-                .look
-                .iter_mut()
-                .rev()
-                .find(|item| matches!(item.topic, Topic::EnvFiles | Topic::Credentials))
-        {
-            last.lines
-                .push(tn!("node_check.view_files_more", metadata.files_more).into());
         }
     }
 
@@ -721,7 +753,14 @@ impl View {
                 )))],
             );
         }
-        if keys.groups.iter().any(|group| group.finding().is_none()) {
+        // Owner-only only when no copy of the identity is readable beyond
+        // its owner: each copy the search finds is a group of its own.
+        if keys.groups.iter().any(|group| group.finding().is_none())
+            && !keys
+                .groups
+                .iter()
+                .any(|group| group.finding() == Some(Finding::ValidatorIdentityPermissions))
+        {
             self.fine.push(t!("node_check.view_identity_owner"));
         }
         match keys.coverage {
@@ -867,7 +906,10 @@ fn listed_refs(rows: &[&Row<'_>]) -> String {
         .join(" / ");
     if rows.len() > shown.len() {
         text.push_str(", ");
-        text.push_str(&t!("node_check.key_more", count = rows.len() - shown.len()));
+        text.push_str(&t!(
+            "node_check.view_more",
+            count = rows.len() - shown.len()
+        ));
     }
     text
 }
@@ -878,7 +920,13 @@ fn file_lines(files: &[&ServiceFile]) -> Vec<Line> {
         .iter()
         .map(|file| {
             let mode = match (file.kind, file.mode) {
-                (Some(FileType::File | FileType::Directory), Some(mode)) => format!("{mode:04o}"),
+                (Some(FileType::File), Some(mode)) => format!("{mode:04o}"),
+                (Some(FileType::Directory), Some(mode)) => {
+                    t!(
+                        "node_check.view_file_directory",
+                        mode = format!("{mode:04o}")
+                    )
+                }
                 (Some(FileType::Other), _) => t!("node_check.view_file_other"),
                 (Some(FileType::File | FileType::Directory) | None, _) => {
                     t!("node_check.view_file_unknown")
@@ -891,6 +939,46 @@ fn file_lines(files: &[&ServiceFile]) -> Vec<Line> {
             ))
         })
         .collect()
+}
+
+/// "and N more", under the files listed, for references not listed.
+fn more(count: u16) -> Option<Line> {
+    (count > 0).then(|| t!("node_check.view_more", count = count).into())
+}
+
+/// Whether a path is a distribution's defaults for a service, under
+/// `/etc/default/`: its mode is the distribution's, and changing it can
+/// break the service.
+fn distribution_default(file: &ServiceFile) -> bool {
+    posture_keys::decode(&file.path).is_some_and(|path| path.starts_with(b"/etc/default/"))
+}
+
+/// What to do about environment files others can open: `chmod` for those
+/// that are not a distribution's defaults (with what it may take from an
+/// app that reads the file through its group), for those that are only a
+/// look at what they hold, then keeping secrets out of such files.
+fn env_todo(files: &[&ServiceFile], broad: u16) -> Vec<Todo> {
+    let defaults: Vec<&ServiceFile> = files
+        .iter()
+        .copied()
+        .filter(|file| distribution_default(file))
+        .collect();
+    let others: Vec<&ServiceFile> = files
+        .iter()
+        .copied()
+        .filter(|file| !distribution_default(file))
+        .collect();
+    let open_defaults = u16::try_from(open_paths(&defaults).len()).unwrap_or(u16::MAX);
+    let mut todo = Vec::new();
+    if broad > open_defaults {
+        todo.push(chmod(&others, broad - open_defaults));
+        todo.push(Todo::Words(t!("node_check.view_chmod_group")));
+        todo.push(Todo::Words(t!("node_check.view_env_fix")));
+    }
+    if open_defaults > 0 {
+        todo.push(Todo::Words(t!("node_check.view_env_default_fix")));
+    }
+    todo
 }
 
 /// Whether a path pastes into a shell as it is: only letters, digits and
@@ -981,20 +1069,20 @@ pub(super) fn render(
         Some(region) => format!("{} ({region})", server.rental.canonical_id()),
         None => server.rental.canonical_id(),
     };
-    out.push(
-        bold.apply_to(t!("node_check.view_title", server = name))
-            .to_string(),
+    let title = t!("node_check.view_title", server = name);
+    out.extend(
+        hanging(&title, "", "  ", look.width)
+            .into_iter()
+            .map(|line| bold.apply_to(line).to_string()),
     );
     out.push(String::new());
-    out.push(format!(
-        "  {}",
-        [
-            tn!("node_check.view_count_look", view.look.len()),
-            tn!("node_check.view_count_fine", view.fine.len()),
-            tn!("node_check.view_count_unknown", view.open.len()),
-        ]
-        .join(" · ")
-    ));
+    let counts = [
+        tn!("node_check.view_count_look", view.look.len()),
+        tn!("node_check.view_count_fine", view.fine.len()),
+        tn!("node_check.view_count_unknown", view.open.len()),
+    ]
+    .join(" · ");
+    out.extend(hanging(&counts, "  ", "  ", look.width));
     if !view.look.is_empty() {
         out.push(String::new());
         out.push(look.heading("⚠", t!("node_check.view_look"), Style::new().yellow()));
@@ -1117,8 +1205,8 @@ fn wide(c: char) -> bool {
 /// stays whole.
 fn hanging(text: &str, first: &str, rest: &str, width: usize) -> Vec<String> {
     const CLOSING: &str =
-        "、。，．：；）」』】・ー！？ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ";
-    const OPENING: &str = "（「『【";
+        "、。，．：；）」』】・ー！？ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ”";
+    const OPENING: &str = "（「『【“";
     // Pieces that stay together, each with whether a space came before it.
     let mut pieces: Vec<(String, bool)> = Vec::new();
     let mut piece = String::new();
@@ -1279,7 +1367,7 @@ mod tests {
             "metadata": {"coverage": "observed", "units_with_evidence": 1, "truncated": false,
                 "environment_files": none, "service_env": none, "credential_sources": none,
                 "distinct_credential_sources": {"as_is": 0, "encrypted": 0},
-                "files": [], "files_more": 0},
+                "files": [], "files_more": {"environment_file": 0, "credential": 0}},
             "updates": {"status": "none_in_cached_candidates", "packages": 0},
             "keys": {"coverage": "complete", "groups": []},
         })
@@ -1316,7 +1404,7 @@ mod tests {
                 "Firewall drops incoming by default (IPv4/IPv6)",
                 "fail2ban watches SSH",
                 "Inside the server only: TCP 53 (DNS)",
-                "The services the check reads load no environment or credential files",
+                "The services the check reads declare no environment files or credential sources",
                 "No security updates in the package list",
                 "No plain-text keys or seed phrases",
             ]
@@ -1699,10 +1787,7 @@ mod tests {
                 false
             )
             .0,
-            [
-                "The firewall (IPv4) does not drop incoming connections by default: only its rules \
-              drop some"
-            ]
+            ["The firewall's default lets incoming connections in (IPv4); some of its rules drop"]
         );
         let unknown = firewall("unknown", "input_default_drop", false);
         assert!(unknown.0.is_empty());
@@ -1749,12 +1834,17 @@ mod tests {
         };
         let password = "SSH's settings allow logging in with a password, which can be guessed";
         assert_eq!(ssh("enabled", "disabled").0, [password]);
+        // What was not read stays listed beside what was.
         assert_eq!(
             ssh("enabled", "unknown"),
             (
                 vec![password.to_owned()],
                 ssh("enabled", "disabled").1,
-                Vec::new()
+                vec![
+                    "SSH password login: this SSH login could not read the SSH server's settings, \
+                      or they did not say"
+                        .to_owned()
+                ]
             )
         );
         assert!(
@@ -1795,7 +1885,7 @@ mod tests {
         assert!(of(&[]).1.contains(&"fail2ban watches SSH".to_owned()));
         assert_eq!(
             of(&[("/fail2ban", json!("sshd_jail_not_listed"))]).0,
-            ["fail2ban runs without its SSH jail, so it does not block repeated failed SSH logins"]
+            ["No fail2ban jail for SSH (sshd) was seen"]
         );
         assert!(of(&[("/fail2ban", json!("unknown"))]).2.contains(
             &"fail2ban: it did not answer this SSH login, or is not installed".to_owned()
@@ -1870,7 +1960,11 @@ mod tests {
             item.todo[0],
             Todo::Run("sudo chmod 600 /etc/example.env".into())
         );
-        assert!(matches!(&item.todo[1], Todo::Words(words) if words.starts_with("Load secrets")));
+        // An app reading the file through its group may need that access.
+        assert!(
+            matches!(&item.todo[1], Todo::Words(words) if words.starts_with("An app that reads the file through its group"))
+        );
+        assert!(matches!(&item.todo[2], Todo::Words(words) if words.starts_with("Load secrets")));
         // Write or execute bits alone are access, not reading.
         let written = services(
             counts(0, 1, 0),
@@ -1914,13 +2008,214 @@ mod tests {
                 Some(0o640)
             )]),
         );
-        assert_eq!(
-            credential.look[0].text,
-            "The mode of a service's credential file lets other accounts on the server read it"
+        let directory = services(
+            counts(0, 0, 0),
+            counts(0, 1, 0),
+            json!([file(
+                "credential",
+                "/etc/credstore",
+                Some("directory"),
+                Some(0o755)
+            )]),
         );
         assert_eq!(
-            credential.look[0].todo,
-            [Todo::Run("sudo chmod 600 /etc/example/token".into())]
+            directory.look[0].lines,
+            ["erpc-worker-example.service → /etc/credstore (directory, 0755)"]
+        );
+        assert_eq!(
+            credential.look[0].text,
+            "The mode of a service's credential source lets other accounts on the server read it"
+        );
+        assert_eq!(
+            credential.look[0].todo[0],
+            Todo::Run("sudo chmod 600 /etc/example/token".into())
+        );
+        assert!(
+            matches!(&credential.look[0].todo[1], Todo::Words(words) if words.starts_with("An app that reads the file through its group"))
+        );
+    }
+
+    /// A distribution's defaults under /etc/default stay something to look
+    /// at, with no chmod for them: changing their mode can break the
+    /// service. A file beside them still gets its chmod.
+    #[test]
+    fn a_distributions_default_file_gets_no_chmod() {
+        let env = |path: &str| file("environment_file", path, Some("file"), Some(0o644));
+        let defaults = services(
+            counts(0, 1, 0),
+            counts(0, 0, 0),
+            json!([env("/etc/default/ssh")]),
+        );
+        let item = &defaults.look[0];
+        assert_eq!(
+            item.lines,
+            ["erpc-worker-example.service → /etc/default/ssh (0644)"]
+        );
+        assert_eq!(item.todo.len(), 1, "{:?}", item.todo);
+        assert!(
+            matches!(&item.todo[0], Todo::Words(words) if words.starts_with("A file under /etc/default holds a distribution's defaults"))
+        );
+        assert!(!item.todo.iter().any(|todo| matches!(todo, Todo::Run(_))));
+        let both = services(
+            counts(0, 2, 0),
+            counts(0, 0, 0),
+            json!([env("/etc/default/ssh"), env("/etc/example.env")]),
+        );
+        let todo = &both.look[0].todo;
+        assert_eq!(todo[0], Todo::Run("sudo chmod 600 /etc/example.env".into()));
+        assert!(todo.iter().any(|todo| matches!(todo, Todo::Words(words) if words.starts_with("A file under /etc/default"))));
+        assert!(
+            !todo
+                .iter()
+                .any(|todo| matches!(todo, Todo::Run(command) if command.contains("/etc/default")))
+        );
+    }
+
+    /// A port bound inside the server and beyond it is not "inside the
+    /// server only"; it is listed with where it listens beyond.
+    #[test]
+    fn a_port_in_two_scopes_is_not_inside_the_server_only() {
+        let wire = with(
+            clean(),
+            &[
+                ("/ports/tcp/wildcard", json!([port(5432, &["postgresql"])])),
+                ("/ports/tcp/interface", json!([port(8080, &["web"])])),
+                (
+                    "/ports/tcp/loopback",
+                    json!([
+                        port(53, &["dns"]),
+                        port(5432, &["postgresql"]),
+                        port(8080, &["web"])
+                    ]),
+                ),
+            ],
+        );
+        let both = view(&wire, &[]);
+        let (look, fine, _) = texts(&both).clone_owned();
+        assert!(
+            fine.contains(&"Inside the server only: TCP 53 (DNS)".to_owned()),
+            "{fine:?}"
+        );
+        assert!(
+            !fine
+                .iter()
+                .any(|t| t.contains("5432") || t.contains("8080")),
+            "{fine:?}"
+        );
+        assert_eq!(
+            look[0],
+            "2 ports listen on the server's network addresses, not only inside it"
+        );
+        assert_eq!(
+            both.look[0].lines[..2],
+            [
+                "On all addresses: TCP 5432 (PostgreSQL)".to_owned(),
+                "On a specific address: TCP 8080 (web service)".to_owned(),
+            ]
+        );
+        // Every binding of it inside: none listed.
+        let only_beyond = with(
+            wire,
+            &[("/ports/tcp/loopback", json!([port(5432, &["postgresql"])]))],
+        );
+        assert!(
+            !texts(&view(&only_beyond, &[]))
+                .1
+                .iter()
+                .any(|t| t.starts_with("Inside the server only"))
+        );
+    }
+
+    /// Nothing is fine on evidence read only in part: no "inside only"
+    /// line in a socket list read in part, no "owner only" for credential
+    /// sources when one's mode was not read or the services were not all
+    /// read.
+    #[test]
+    fn nothing_is_fine_on_evidence_read_only_in_part() {
+        let fine =
+            |edits: &[(&str, Value)]| texts(&view(&with(clean(), edits), &[])).clone_owned().1;
+        let inside = |fine: &[String]| fine.iter().any(|t| t.starts_with("Inside the server only"));
+        assert!(inside(&fine(&[])));
+        for edits in [
+            vec![("/ports/udp/coverage", json!("partial"))],
+            vec![("/ports/tcp/coverage", json!("partial"))],
+            vec![("/ports/truncated", json!(true))],
+        ] {
+            assert!(!inside(&fine(&edits)), "{edits:?}");
+        }
+        let owner = |fine: &[String]| {
+            fine.iter()
+                .any(|t| t.starts_with("The services' credential sources are readable"))
+        };
+        assert!(owner(&fine(&[(
+            "/metadata/credential_sources",
+            counts(2, 0, 0)
+        )])));
+        for edits in [
+            vec![("/metadata/credential_sources", counts(2, 0, 1))],
+            vec![
+                ("/metadata/credential_sources", counts(2, 0, 0)),
+                ("/metadata/coverage", json!("partial")),
+            ],
+            vec![
+                ("/metadata/credential_sources", counts(2, 0, 0)),
+                ("/metadata/truncated", json!(true)),
+            ],
+        ] {
+            assert!(!owner(&fine(&edits)), "{edits:?}");
+        }
+    }
+
+    /// The validator identity is said to be its owner's only when no copy
+    /// of it is readable beyond its owner.
+    #[test]
+    fn the_identity_is_its_owners_only_when_every_copy_is() {
+        let owner = "The validator identity keypair is readable by its owner only";
+        let copies = |groups: Value| {
+            let wire = with(
+                clean(),
+                &[("/keys", json!({"coverage": "complete", "groups": groups}))],
+            );
+            texts(&view(&wire, &[])).clone_owned()
+        };
+        let kept = kg(
+            "solana_keypair",
+            "validator_identity",
+            "home",
+            "owner_only",
+            &["/home/sol/id.json"],
+        );
+        let backup = kg(
+            "solana_keypair",
+            "validator_identity",
+            "home",
+            "group",
+            &["/home/sol/backup.json"],
+        );
+        assert!(copies(json!([kept.clone()])).1.contains(&owner.to_owned()));
+        let (look, fine, _) = copies(json!([kept, backup]));
+        assert!(!fine.contains(&owner.to_owned()), "{fine:?}");
+        assert_eq!(
+            look,
+            ["The validator identity keypair can be read by accounts other than its owner"]
+        );
+    }
+
+    /// SSH's advice: the setting SSH uses, a file it reads first, and a
+    /// check of the settings before the reload, under either unit name.
+    #[test]
+    fn the_ssh_advice_checks_the_setting_and_reads_first() {
+        let wire = with(clean(), &[("/ssh/password", json!("enabled"))]);
+        let advice = view(&wire, &[]);
+        let todo = &advice.look[0].todo;
+        assert!(matches!(&todo[0], Todo::Run(command) if command.starts_with("sudo sshd -T")));
+        assert!(
+            matches!(&todo[1], Todo::Words(words) if words.contains("/etc/ssh/sshd_config.d/") && words.contains("00-erpc.conf"))
+        );
+        assert!(
+            matches!(&todo[2], Todo::Words(words) if words.contains("sudo sshd -t")
+            && words.contains("sudo systemctl reload ssh ")
+            && words.contains("sudo systemctl reload sshd"))
         );
     }
 
@@ -1938,7 +2233,7 @@ mod tests {
         );
         assert_eq!(
             texts(&in_use).0,
-            ["A service loads an environment file: keep secrets out of it"]
+            ["A service declares an environment file: keep secrets out of it"]
         );
         assert_eq!(
             in_use.look[0].lines,
@@ -1974,7 +2269,7 @@ mod tests {
         assert!(
             texts(&owner)
                 .1
-                .contains(&"The services' credential files are readable by their owners only")
+                .contains(&"The services' credential sources are readable by their owners only")
         );
         assert!(
             !texts(&owner)
@@ -1986,13 +2281,13 @@ mod tests {
             clean(),
             &[
                 ("/metadata/environment_files", counts(0, 1, 0)),
-                ("/metadata/files_more", json!(3)),
+                (
+                    "/metadata/files_more",
+                    json!({"environment_file": 3, "credential": 0}),
+                ),
             ],
         );
-        assert_eq!(
-            view(&more, &[]).look[0].lines,
-            ["3 more of the services' files are not listed"]
-        );
+        assert_eq!(view(&more, &[]).look[0].lines, ["and 3 more"]);
     }
 
     #[test]
@@ -2146,6 +2441,8 @@ mod tests {
         "     read it",
         "     erpc-worker-example.service → /etc/example.env (0644)",
         "     → sudo chmod 600 /etc/example.env",
+        "     → An app that reads the file through its group may need that access: check",
+        "       before you change it",
         "     → Load secrets from a password manager or keychain when the app starts, not",
         "       from an environment file",
         "",
@@ -2170,7 +2467,7 @@ mod tests {
         "    this SSH login, or the search reached its limit",
         "    → Run the check again with an SSH login that can read them",
         "",
-        "Charged 2,408 ERPC AI tokens (limit 28,160)",
+        "Charged 2,408 ERPC AI tokens (at most 28,160 reserved)",
     ];
 
     const SAMPLE_JA: &[&str] = &[
@@ -2183,11 +2480,13 @@ mod tests {
         "     ファイアウォールは許可していない着信を既定で遮断します。許可先が想定どおり",
         "     か確認してください",
         "     → sudo nft list ruleset",
-        "  2. サービスの環境ファイル 1 件は、権限によりほかのアカウントも読めます",
+        "  2. サービスの環境変数ファイル 1 件は、権限によりほかのアカウントも読めます",
         "     erpc-worker-example.service → /etc/example.env (0644)",
         "     → sudo chmod 600 /etc/example.env",
-        "     → 秘密の情報は環境ファイルからではなく、アプリの起動時にパスワードマネー",
-        "       ジャーやキーチェーンから読み込んでください",
+        "     → グループ経由でファイルを読むアプリには、その権限が必要な場合があります。",
+        "       変更する前に確認してください",
+        "     → シークレットは環境変数ファイルからではなく、アプリの起動時にパスワードマ",
+        "       ネージャーやキーチェーンから読み込んでください",
         "",
         "問題なし",
         "  ファイアウォール（IPv4/IPv6）は着信を既定で遮断 · fail2ban が SSH を監視中",
@@ -2209,7 +2508,7 @@ mod tests {
         "    たか、検索が上限に達しました",
         "    → それらを読める SSH ログインで、点検をもう一度実行してください",
         "",
-        "料金 2,408 ERPC AI トークン（上限 28,160）",
+        "料金 2,408 ERPC AI トークン（予約の上限 28,160）",
     ];
 
     /// The owner's sample, as a person reads it in English and Japanese,
@@ -2288,11 +2587,11 @@ mod tests {
         let charged = Ok(sample_findings());
         assert_eq!(
             last(Lang::En, &charged),
-            "Charged 2,408 ERPC AI tokens (limit 28,160)"
+            "Charged 2,408 ERPC AI tokens (at most 28,160 reserved)"
         );
         assert_eq!(
             last(Lang::Ru, &charged),
-            "Списано 2\u{a0}408 токенов ERPC AI (лимит 28\u{a0}160)"
+            "Списано 2\u{a0}408 токенов ERPC AI (зарезервировано не более 28\u{a0}160)"
         );
         let one: Receipt = serde_json::from_value(json!({"status": "completed", "model": "m",
             "findings": [], "billing": {"meterVersion": "posture1", "chargedCredits": 1,
@@ -2300,7 +2599,7 @@ mod tests {
         .expect("receipt");
         assert_eq!(
             last(Lang::En, &Ok(one)),
-            "Charged 1 ERPC AI token (limit 28,160)"
+            "Charged 1 ERPC AI token (at most 28,160 reserved)"
         );
         assert_eq!(
             last(Lang::En, &Err(no_charge())),
@@ -2372,7 +2671,10 @@ mod tests {
                 ("/metadata/environment_files", counts(0, 2, 1)),
                 ("/metadata/credential_sources", counts(0, 1, 1)),
                 ("/metadata/files", files),
-                ("/metadata/files_more", json!(2)),
+                (
+                    "/metadata/files_more",
+                    json!({"environment_file": 1, "credential": 1}),
+                ),
                 ("/updates", json!({"status": "available", "packages": 4})),
                 ("/keys", keys),
             ],
@@ -2600,7 +2902,8 @@ mod tests {
     }
 
     /// No line of the report is wider than its width, in any language, but
-    /// a command or a path, which pastes whole.
+    /// a command or a path, which pastes whole, or a single word longer
+    /// than a line.
     #[test]
     fn only_commands_and_paths_go_past_the_width() {
         let models = [Ok(sample_findings()), Err(no_charge())];
@@ -2626,11 +2929,21 @@ mod tests {
                 Todo::Run(command) => Some(command.clone()),
                 Todo::Words(_) => None,
             }));
-            for model in &models {
-                for line in shown(lang, &wire, model, Look::PLAIN).lines() {
-                    if super::columns(line) > Look::PLAIN.width {
+            // At 80 columns, and at the narrowest a terminal is drawn at,
+            // the title and the counts included.
+            for (model, width) in models.iter().flat_map(|model| [(model, 80), (model, 40)]) {
+                let look = Look {
+                    width,
+                    ..Look::PLAIN
+                };
+                for line in shown(lang, &wire, model, look).lines() {
+                    if super::columns(line) > width {
+                        // A command, a path, or one word longer than a line.
                         let bare = line.trim_start().trim_start_matches("→ ");
-                        assert!(whole.iter().any(|w| w == bare), "{lang:?}: {line}");
+                        assert!(
+                            whole.iter().any(|w| w == bare) || !bare.contains(' '),
+                            "{lang:?} {width}: {line}"
+                        );
                     }
                 }
             }

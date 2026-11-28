@@ -426,9 +426,17 @@ pub(super) struct Metadata {
     /// nor the report request carries it.
     #[serde(default, skip_serializing)]
     pub(super) files: Vec<ServiceFile>,
-    /// How many such references `files` leaves out.
+    /// How many such references of each source `files` leaves out.
     #[serde(default, skip_serializing)]
-    pub(super) files_more: u16,
+    pub(super) files_more: FilesMore,
+}
+
+/// How many references of each source the collector did not list.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FilesMore {
+    pub(super) environment_file: u16,
+    pub(super) credential: u16,
 }
 
 /// How many service files the collector lists.
@@ -552,7 +560,9 @@ impl Metadata {
             && spent <= FILES_BUDGET
             && self.files.iter().all(ServiceFile::valid)
             && (self.coverage != MetadataCoverage::Unknown
-                || (self.files.is_empty() && self.files_more == 0));
+                || (self.files.is_empty()
+                    && self.files_more.environment_file == 0
+                    && self.files_more.credential == 0));
         bounded
             && (self.truncated
                 || [

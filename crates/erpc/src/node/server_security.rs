@@ -1907,7 +1907,7 @@ mod tests {
                 "distinct_credential_sources": {"as_is": 0, "encrypted": 0},
                 "files": [{"source": "environment_file", "unit": "erpc-worker-example.service",
                     "path": "/etc/example.env", "type": "file", "mode": 0o644}],
-                "files_more": 0},
+                "files_more": {"environment_file": 0, "credential": 0}},
             "updates": {"status": "none_in_cached_candidates", "packages": 0},
             "keys": {"coverage": "partial", "groups": []},
         })
@@ -2198,7 +2198,8 @@ mod tests {
             "metadata": {"coverage": "observed", "units_with_evidence": 16, "truncated": true,
                 "environment_files": counts, "service_env": counts, "credential_sources": counts,
                 "distinct_credential_sources": {"as_is": 64, "encrypted": 64},
-                "files": files, "files_more": u16::MAX},
+                "files": files,
+                "files_more": {"environment_file": u16::MAX, "credential": u16::MAX}},
             "updates": {"status": "none_in_cached_candidates", "packages": 0},
             "keys": {"coverage": "partial", "groups": groups},
         });
@@ -2501,7 +2502,7 @@ mod tests {
             "environment_files": {"owner_only": 0, "group_or_other_access": 0, "unknown": 0},
             "service_env": {"owner_only": 0, "group_or_other_access": 0, "unknown": 0},
             "credential_sources": {"owner_only": 0, "group_or_other_access": 0, "unknown": 0},
-            "files": [], "files_more": 1});
+            "files": [], "files_more": {"environment_file": 1, "credential": 0}});
         assert!(decode_posture(unknown.to_string().as_bytes()).is_err());
     }
 

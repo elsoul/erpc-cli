@@ -124,13 +124,15 @@ network namespace and available system configuration.
   `EnvironmentFile` declaration produces a local SSH policy finding
   regardless of its file mode. JSON reports include that finding in
   `localFindings`, alongside any metered findings. For the report on your
-  screen only, the collector also lists up to 8 of the references it
-  counted, the files whose mode lets other accounts in first: the unit,
-  the path, and whether it is a file or a directory with its permission
-  bits, read without following a link as the count reads them (all the
-  paths together at most 1,536 characters). The CLI shows them and sends
-  them nowhere: the billed request and `--json` are the same with them as
-  without.
+  screen only, the collector also lists up to 8 of the references to the
+  paths the count judged (at most 64 of each kind), the files whose mode
+  lets other accounts in first: the unit, the path, and whether it is a
+  file or a directory with its permission bits. Each comes from the one
+  `lstat` the count makes of that path, without following a link, so the
+  list reads nothing the count does not. All the paths together are at
+  most 1,536 characters, and the collector says how many of each kind it
+  leaves out. The CLI shows them and sends them nowhere: the billed
+  request and `--json` are the same with them as without.
 - Security update counts from the local Debian or Ubuntu package cache.
 - Private keys and secrets kept in plain text. This part reads file
   contents: files under `/root`, `/home`, `/etc`, `/opt`, `/srv`,
@@ -233,21 +235,35 @@ three groups follow in that order, each left out when it is empty.
   keys found) and what to do, as a command when one fits. `sudo chmod
   600` and the paths are given only when every file it is about is
   listed, is a regular file and has a path of letters, digits and
-  `/._-+,:@=` alone; otherwise the report says it in words. Private
+  `/._-+,:@=` alone; otherwise the report says it in words. Beside a
+  chmod it says that an app reading the file through its group may need
+  that access. An environment file under `/etc/default` (a
+  distribution's defaults for a service) gets no chmod, which can break
+  the service, only a look at whether it holds secrets. SSH's advice is
+  to check the setting SSH uses with `sudo sshd -T`, to set it in a file
+  under `/etc/ssh/sshd_config.d/` that sorts first (SSH keeps the first
+  value it reads), and to check with `sudo sshd -t` before reloading
+  `ssh` (Debian, Ubuntu) or `sshd`. Private
   keys, seed phrases and secrets the key search found in plain text come
   first, since they can lose funds at once (they are never sent to ERPC,
   so ERPC cannot rank them). When a report completed, the other results
   follow the order of the findings ERPC ranked, and a ranked finding
   that no result here speaks to is listed in its own words. What it did
   not rank follows in a fixed order: service environment files,
-  credential files, Redis or Valkey, listening ports, SSH passwords, the
+  credential sources, Redis or Valkey, listening ports, SSH passwords, the
   firewall, fail2ban, security updates and programs erpc does not
   recognize. Without a completed report that fixed order follows the
   keys.
 - **Fine**: a few short lines, such as the firewall dropping incoming
   connections by default, fail2ban watching SSH logins, ports that
   listen only inside the server, no security updates waiting, and no
-  plain-text keys where the search could read.
+  plain-text keys where the search could read. A line is fine only on
+  evidence read whole: ports are inside the server only when no binding
+  of them listens beyond it and the list of sockets was read whole; the
+  services' credential sources are their owners' only when the mode of
+  each was read and every service's settings were; and the validator
+  identity keypair is its owner's only when no copy of it the search
+  found can be read by others.
 - **Could not check**: what is unknown and why (such as: this SSH login
   could not read it, the settings did not say, or the check reached a
   limit), each with what would let it be checked, as a command to run
@@ -261,8 +277,10 @@ service only when the collector saw that service on it, a port that
 listens beyond the server is said to listen, never to be reachable, and
 the line under such ports says the firewall drops what it does not allow
 only when both the IPv4 and the IPv6 input filters were read and drop by
-default. The last line is the charge and the most a report may reserve
-(28,160 ERPC AI tokens), or, when nothing was charged or the charge
+default. fail2ban's missing jail is said as seen (no jail named `sshd`),
+and a firewall whose default lets connections in but whose rules drop
+some is said as that. The last line is the charge and the most a report
+may reserve (28,160 ERPC AI tokens), or, when nothing was charged or the charge
 could not be confirmed, the same lines as before (the latter with the
 request ID).
 
@@ -271,7 +289,9 @@ drawn only when standard output is a terminal that is not `TERM=dumb`;
 `NO_COLOR` turns the colours off and keeps the marks. Off a terminal the
 report is plain text. Words are wrapped to the terminal's width, from 40
 to 100 columns, or to 80 in plain text, each line under its result's
-indent; a command or a path is never wrapped, so that it pastes whole.
+indent, the title and the counts too. A command on its own line after
+→, or a path, is never wrapped, so that it pastes whole, nor is a word
+longer than a line; a command named inside a sentence wraps with it.
 
 `--details` prints, after the report, every result the check read as a
 detailed list, the way the report printed them before it was grouped:

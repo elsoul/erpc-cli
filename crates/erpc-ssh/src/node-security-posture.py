@@ -437,31 +437,13 @@ def parse_properties(data):
     return result
 
 
-def file_modes(paths):
-    counts = {"owner_only": 0, "group_or_other_access": 0, "unknown": 0}
-    for path in paths:
-        # A credential ID, pattern, socket or symlink is not a file mode
-        # observation. No dereferencing, resolution or directory listing.
-        if not path.startswith("/") or any(char in path for char in ("*", "?", "\\", "[", "\0")):
-            counts["unknown"] += 1
-            continue
-        try:
-            mode = os.lstat(path).st_mode
-            if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
-                counts["unknown"] += 1
-            elif mode & 0o077:
-                counts["group_or_other_access"] += 1
-            else:
-                counts["owner_only"] += 1
-        except OSError:
-            counts["unknown"] += 1
-    return counts
-
-
 def file_kind(path):
-    """The type and permission bits file_modes judges a path by: a regular
-    file or a directory with its mode, "other" for anything else it lstats,
-    and (None, None) for what it counts unknown without one."""
+    """The one lstat file_modes judges a path by: a regular file or a
+    directory with its permission bits, "other" for anything else, and
+    (None, None) without an lstat for a credential ID, a pattern or a NUL,
+    or when the lstat fails."""
+    # A credential ID, pattern, socket or symlink is not a file mode
+    # observation. No dereferencing, resolution or directory listing.
     if not path.startswith("/") or any(char in path for char in ("*", "?", "\\", "[", "\0")):
         return None, None
     try:
@@ -475,6 +457,24 @@ def file_kind(path):
     return "other", None
 
 
+def file_modes(paths, seen=None):
+    """Who may open each path, counted from file_kind's one lstat a path;
+    with `seen`, each path's type and bits also go there, for the screen's
+    list, so the list reads nothing the count does not."""
+    counts = {"owner_only": 0, "group_or_other_access": 0, "unknown": 0}
+    for path in paths:
+        kind, mode = file_kind(path)
+        if seen is not None:
+            seen[path] = (kind, mode)
+        if mode is None:
+            counts["unknown"] += 1
+        elif mode & 0o077:
+            counts["group_or_other_access"] += 1
+        else:
+            counts["owner_only"] += 1
+    return counts
+
+
 SHOWN_PATH_BYTES = frozenset(range(0x20, 0x7f)) - {0x22, 0x25, 0x5c}
 
 
@@ -485,30 +485,34 @@ def shown_path(path):
                    for byte in path.encode("utf-8", "surrogateescape"))
 
 
-def service_files(references):
-    """Which service refers to which absolute path, with what file_kind finds,
-    for the operator's screen: the CLI never sends it on. The files others
-    can read come first, then those whose mode is unknown; at most
-    FILES_SHOWN of them, and FILES_BUDGET characters of paths, each counted
-    with 3 more for its quotes and comma. Also how many are not listed."""
+def service_files(references, judged):
+    """Which service refers to which of the absolute paths the count judged,
+    with what it found, for the operator's screen: the CLI never sends it
+    on. `judged` holds, by source, each path's type and bits as file_modes
+    found them; a path it did not judge is not listed. The files others can
+    open come first, then those whose mode is unknown; at most FILES_SHOWN
+    of them, and FILES_BUDGET characters of paths, each counted with 3 more
+    for its quotes and comma. Also how many of each source are not listed."""
     entries = []
     for source, unit, path in references:
-        if not path.startswith("/") or "\0" in path:
+        if path not in judged[source] or not path.startswith("/") or "\0" in path:
             continue
-        kind, mode = file_kind(path)
+        kind, mode = judged[source][path]
         broad = mode is not None and bool(mode & 0o077)
         rank = 0 if broad else 2 if mode is not None else 1
         entries.append((rank, source, unit, shown_path(path), kind, mode))
     entries.sort(key=lambda entry: entry[:4])
     shown = []
+    more = {"environment_file": 0, "credential": 0}
     spent = 0
     for _, source, unit, path, kind, mode in entries:
         cost = len(path) + 3
         if len(shown) == FILES_SHOWN or len(path) > FILE_PATH_LIMIT or spent + cost > FILES_BUDGET:
+            more[source] += 1
             continue
         spent += cost
         shown.append({"source": source, "unit": unit, "path": path, "type": kind, "mode": mode})
-    return shown, len(entries) - len(shown)
+    return shown, more
 
 
 def metadata_policy(pids, socket_attribution_incomplete):
@@ -566,16 +570,18 @@ def metadata_policy(pids, socket_attribution_incomplete):
         "as_is": min(len(as_is), PATH_LIMIT) if units_with_evidence else None,
         "encrypted": min(len(encrypted), PATH_LIMIT) if units_with_evidence else None,
     }
-    for group, paths in (
-        ("environment_files", properties["environment_files"]),
-        ("service_env", properties["service_env"]),
-        ("credential_sources", as_is | encrypted),
+    # The list names only paths the count judged, with that judgement.
+    judged = {"environment_file": {}, "credential": {}}
+    for group, paths, seen in (
+        ("environment_files", properties["environment_files"], judged["environment_file"]),
+        ("service_env", properties["service_env"], None),
+        ("credential_sources", as_is | encrypted, judged["credential"]),
     ):
         if len(paths) > PATH_LIMIT:
             report["truncated"] = True
             report["coverage"] = "partial"
-        report[group] = file_modes(sorted(paths)[:PATH_LIMIT])
-    report["files"], report["files_more"] = service_files(references)
+        report[group] = file_modes(sorted(paths)[:PATH_LIMIT], seen)
+    report["files"], report["files_more"] = service_files(references, judged)
     return report
 
 

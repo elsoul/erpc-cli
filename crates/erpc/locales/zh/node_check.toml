@@ -148,20 +148,19 @@ view_rpc_inside = "TCP 8899 仅在服务器内部监听"
 view_firewall_drops = "防火墙（{families}）默认丢弃入站连接"
 view_firewall_none = "没有找到过滤入站连接的 nftables 设置（{families}）"
 view_firewall_accepts = "没有发现防火墙（{families}）丢弃任何入站连接的设置"
-view_firewall_rules_only = "防火墙（{families}）不会默认丢弃入站连接：只有其规则丢弃一部分"
+view_firewall_rules_only = "防火墙（{families}）默认放行入站连接；它的部分规则会丢弃连接"
 view_firewall_set_up = "用 nftables 设置为默认丢弃入站连接，并放行 SSH"
 view_firewall_unknown = "防火墙（{families}）：此 SSH 登录无法读取其规则，或规则过长无法读取"
 view_firewall_no_tables = "服务器上没有找到 nftables 防火墙"
 view_firewall_absent = "防火墙：检查没有读取其规则"
 view_jail_ok = "fail2ban 监控 SSH"
-view_jail_missing = "fail2ban 运行时没有 SSH 监控规则，因此不会阻止反复失败的 SSH 登录"
-view_jail_fix = "在 /etc/fail2ban/jail.local 中启用 sshd 监控规则（[sshd] enabled = true），然后运行 sudo systemctl restart fail2ban"
+view_jail_missing = "没有发现用于 SSH 的 fail2ban 监控规则（sshd）"
+view_jail_fix = "如果你的 fail2ban 监控规则都不监控 SSH，请在 /etc/fail2ban/jail.local 中启用 sshd 监控规则（[sshd] enabled = true），然后运行 sudo systemctl restart fail2ban"
 view_jail_unknown = "fail2ban：没有响应此 SSH 登录，或者没有安装"
 view_jail_absent = "fail2ban：检查没有询问它"
 view_ssh_password = "SSH 的设置允许用密码登录，而密码可能被猜中"
 view_ssh_keyboard = "SSH 的设置允许键盘交互式登录，它通常要求输入可能被猜中的密码"
 view_ssh_both = "SSH 的设置允许用密码和键盘交互式方式登录，可能被猜中"
-view_ssh_fix = "在 /etc/ssh/sshd_config 中设置 PasswordAuthentication no 和 KbdInteractiveAuthentication no，然后运行 sudo systemctl reload ssh"
 view_ssh_unread = "SSH 密码登录：此 SSH 登录无法读取 SSH 服务器的设置，或者设置中没有说明"
 view_ssh_configured_off = "SSH 密码登录：SSH 服务器的设置对此登录关闭了它；正在运行的服务器和其他登录没有检查"
 view_ssh_try = "从另一台机器尝试用密码登录：应当被拒绝"
@@ -171,11 +170,11 @@ view_chmod_words = "将每一个设为仅所有者可读（文件用 chmod 600�
 view_file_other = "不是文件或目录"
 view_file_unknown = "没有读取到权限"
 view_ls_fix = "用 sudo ls -l 检查每一个的所有者和权限"
-view_credentials_owner = "服务的凭据文件仅其所有者可读"
-view_services_none = "检查读取的服务没有加载环境文件或凭据文件"
+view_credentials_owner = "服务的凭据来源仅其所有者可读"
+view_services_none = "检查读取的服务没有指定环境文件或凭据来源"
 view_services_partial = "部分服务的设置：此 SSH 登录无法全部读取，或者数量超过了检查读取的范围"
-view_services_unread = "服务的环境文件和凭据文件：此 SSH 登录无法读取任何服务的设置"
-view_services_absent = "服务的环境文件和凭据文件：检查没有读取"
+view_services_unread = "服务的环境文件和凭据来源：此 SSH 登录无法读取任何服务的设置"
+view_services_absent = "服务的环境文件和凭据来源：检查没有读取"
 view_services_fix = "用 sudo systemctl cat 加上服务名查看服务的设置"
 view_updates_none = "软件包列表中没有待安装的安全更新"
 view_updates_unknown = "安全更新：无法读取服务器的软件包列表"
@@ -192,6 +191,12 @@ view_keys_unreadable = "明文密钥：此 SSH 登录什么也无法读取，或
 view_keys_absent = "明文密钥：检查没有搜索"
 view_keys_fix = "用能够读取它们的 SSH 登录再次运行检查"
 
+view_ssh_drop_in = "要关闭它们，请在 /etc/ssh/sshd_config.d/ 中排在最前面的文件（例如 00-erpc.conf）里写入 PasswordAuthentication no 和 KbdInteractiveAuthentication no：SSH 采用最先读到的值，而在 sshd_config 开头包含这些文件的系统（如 Debian 和 Ubuntu）上会先读取它们"
+view_ssh_reload = "然后用 sudo sshd -t 检查设置，并重新加载 SSH：在 Debian 和 Ubuntu 上运行 sudo systemctl reload ssh，在其他系统上运行 sudo systemctl reload sshd"
+view_chmod_group = "通过所属组读取该文件的应用可能需要这项权限：修改前请先确认"
+view_env_default_fix = "/etc/default 下的文件是发行版为服务提供的默认设置：请确认其中没有机密，并保持其权限不变，修改可能导致服务无法运行"
+view_more = "另有 {count} 个"
+view_file_directory = "目录，{mode}"
 [view_count_look]
 other = "需要查看 {n} 项"
 
@@ -202,7 +207,7 @@ other = "没有问题 {n} 项"
 other = "无法检查 {n} 项"
 
 [view_charged]
-other = "已扣除 {charged} 个 ERPC AI 代币（上限 {maximum}）"
+other = "已扣除 {charged} 个 ERPC AI 代币（预留上限 {maximum}）"
 
 [view_listening_many]
 other = "{n} 个端口在服务器的网络地址上监听，而不只是在服务器内部"
@@ -211,13 +216,10 @@ other = "{n} 个端口在服务器的网络地址上监听，而不只是在服�
 other = "服务的 {n} 个环境文件的权限允许服务器上的其他账户读取"
 
 [view_env_in_use]
-other = "服务加载了 {n} 个环境文件：请不要在其中存放机密"
+other = "服务指定了 {n} 个环境文件：请不要在其中存放机密"
 
 [view_credentials_readable]
-other = "服务的 {n} 个凭据文件的权限允许服务器上的其他账户读取"
-
-[view_files_more]
-other = "还有 {n} 个服务的文件没有列出"
+other = "服务的 {n} 个凭据来源的权限允许服务器上的其他账户读取"
 
 [view_env_modes_unknown]
 other = "谁可以读取服务的 {n} 个环境文件：检查无法判断"
@@ -232,4 +234,4 @@ other = "{n} 个软件包有待安装的安全更新"
 other = "服务的 {n} 个环境文件的权限让服务器上的其他账户也能访问"
 
 [view_credentials_open]
-other = "服务的 {n} 个凭据文件的权限让服务器上的其他账户也能访问"
+other = "服务的 {n} 个凭据来源的权限让服务器上的其他账户也能访问"

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
 import io
 from pathlib import Path
 import runpy
@@ -171,7 +172,7 @@ class PostureTests(unittest.TestCase):
                         b'a(ss) 2 "third" "/fixture/dual" "fourth" "/fixture/encrypted"\n', False)
             return POSTURE["NOT_LOADED"], False
 
-        def modes(paths):
+        def modes(paths, seen=None):
             observed_calls.append(tuple(paths))
             return {"owner_only": len(paths), "group_or_other_access": 0, "unknown": 0}
 
@@ -198,7 +199,7 @@ class PostureTests(unittest.TestCase):
         )
         self.assertEqual(missing, (POSTURE["NOT_LOADED"], False))
 
-        def modes(paths):
+        def modes(paths, seen=None):
             return {"owner_only": 0, "group_or_other_access": len(paths), "unknown": 0}
 
         for second, expected in [
@@ -266,7 +267,7 @@ class PostureTests(unittest.TestCase):
                                 listeners=lambda: "no_listener", ssh_default_config=lambda: {},
                                 control_read=lambda _: (b'{"nftables":[]}', False),
                                 sshd_jail=lambda: "unknown",
-                                file_modes=lambda paths: {"owner_only": len(paths),
+                                file_modes=lambda paths, seen=None: {"owner_only": len(paths),
                                                           "group_or_other_access": 0, "unknown": 0}):
                     report = report_linux()["metadata"]
                 self.assertEqual(report["coverage"], expected, report)
@@ -315,7 +316,7 @@ class PostureTests(unittest.TestCase):
                             listeners=lambda: "no_listener", ssh_default_config=lambda: {},
                             control_read=lambda _: (b'{"nftables":[]}', False),
                             sshd_jail=lambda: "unknown",
-                            file_modes=lambda paths: {
+                            file_modes=lambda paths, seen=None: {
                                 "owner_only": len(paths), "group_or_other_access": 0, "unknown": 0,
                             }):
                 result = report_linux()["metadata"]
@@ -375,7 +376,7 @@ class PostureTests(unittest.TestCase):
                         raise PermissionError
                     return io.BytesIO(proc)
 
-                def modes(paths):
+                def modes(paths, seen=None):
                     examined.update(paths)
                     return {"owner_only": len(paths), "group_or_other_access": 0, "unknown": 0}
 
@@ -447,7 +448,7 @@ class PostureTests(unittest.TestCase):
                 {"source": "environment_file", "unit": ssh, "path": f"{encoded}/caf%C3%A9 100%25.env",
                  "type": "file", "mode": 0o600},
             ])
-            self.assertEqual(report["files_more"], 0)
+            self.assertEqual(report["files_more"], {"environment_file": 0, "credential": 0})
             # The counts judge each path as its entry does.
             self.assertEqual(report["environment_files"],
                              {"owner_only": 1, "group_or_other_access": 1, "unknown": 1})
@@ -458,23 +459,78 @@ class PostureTests(unittest.TestCase):
     def test_service_files_keep_to_their_bounds(self):
         files = POSTURE["service_files"]
         limit = POSTURE["FILE_PATH_LIMIT"]
-        shown, more = files({("environment_file", "ssh.service", "relative"),
-                             ("credential", "ssh.service", "/a\0b")})
-        self.assertEqual((shown, more), ([], 0))
+        budget = POSTURE["FILES_BUDGET"]
+        none = {"environment_file": 0, "credential": 0}
+
+        def judged(refs):
+            seen = {"environment_file": {}, "credential": {}}
+            for source, _, path in refs:
+                seen[source][path] = ("file", 0o644)
+            return seen
+
+        odd = {("environment_file", "ssh.service", "relative"), ("credential", "ssh.service", "/a\0b")}
+        self.assertEqual(files(odd, judged(odd)), ([], none))
+        # A path the count did not judge is not listed, nor counted.
+        unjudged = {("environment_file", "ssh.service", "/fixture/unjudged")}
+        self.assertEqual(files(unjudged, judged(set())), ([], none))
         many = {("environment_file", "ssh.service", f"/fixture/{index:02}") for index in range(20)}
-        shown, more = files(many)
+        many.add(("credential", "ssh.service", "/fixture/token"))
+        shown, more = files(many, judged(many))
         self.assertEqual(len(shown), POSTURE["FILES_SHOWN"])
-        self.assertEqual(more, 20 - POSTURE["FILES_SHOWN"])
-        self.assertEqual([entry["path"] for entry in shown][:2], ["/fixture/00", "/fixture/01"])
+        self.assertEqual(more, {"environment_file": 21 - POSTURE["FILES_SHOWN"], "credential": 0})
+        self.assertEqual([entry["path"] for entry in shown][:2], ["/fixture/token", "/fixture/00"])
         # A path too long to show is left out; the budget takes as many as fit.
-        long = "/" + "a" * limit
-        shown, more = files({("environment_file", "ssh.service", long)})
-        self.assertEqual((shown, more), ([], 1))
+        long = {("environment_file", "ssh.service", "/" + "a" * limit)}
+        self.assertEqual(files(long, judged(long)), ([], {"environment_file": 1, "credential": 0}))
         fits = "/" + "b" * (limit - 1)
         refs = {("environment_file", f"erpc-worker-{index}.service", fits) for index in range(3)}
-        shown, more = files(refs)
-        self.assertEqual((len(shown), more), (POSTURE["FILES_BUDGET"] // (limit + 3), 3 - len(shown)))
-        self.assertLessEqual(sum(len(entry["path"]) + 3 for entry in shown), POSTURE["FILES_BUDGET"])
+        shown, more = files(refs, judged(refs))
+        self.assertEqual((len(shown), more["environment_file"]), (budget // (limit + 3), 3 - len(shown)))
+        self.assertLessEqual(sum(len(entry["path"]) + 3 for entry in shown), budget)
+        # Each path costs 3 more than its length: two that fill the budget
+        # exactly are both listed, and one character more leaves one out.
+        for length, listed in ((budget // 2 - 3, 2), (budget // 2 - 2, 1)):
+            pair = {("environment_file", unit, "/" + "c" * (length - 1))
+                    for unit in ("ssh.service", "sshd.service")}
+            self.assertEqual(len(files(pair, judged(pair))[0]), listed, length)
+
+    def test_the_list_reads_only_what_the_count_reads_once_each(self):
+        metadata = POSTURE["metadata_policy"]
+        limit = POSTURE["PATH_LIMIT"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = []
+            for index in range(limit + 6):
+                path = root / f"{index:02}.conf"
+                path.write_text("fixture")
+                path.chmod(0o644)
+                paths.append(str(path))
+            props = ("a(sb) %d %s\na(ss) 0\na(ss) 0\n" % (
+                len(paths), " ".join(f'"{path}" false' for path in paths))).encode()
+
+            def capture(args, **_):
+                if "GetUnit" in args:
+                    return b'o "/org/freedesktop/systemd1/unit/worker"\n', False
+                return props, False
+
+            calls = []
+            real = os.lstat
+
+            def spy(path, *args, **kwargs):
+                calls.append(path)
+                return real(path, *args, **kwargs)
+
+            units = lambda _: (("erpc-worker-example.service",), set(), False, False)
+            with patch.dict(metadata.__globals__, capture=capture, unit_names=units), \
+                    patch.object(os, "lstat", spy):
+                report = metadata(set(), False)
+        counted = sorted(paths)[:limit]
+        # The count's own reads, one per path it judges, and no other.
+        self.assertEqual(calls, counted)
+        self.assertTrue(report["truncated"])
+        self.assertEqual(report["environment_files"], {"owner_only": 0, "group_or_other_access": limit, "unknown": 0})
+        self.assertTrue({entry["path"] for entry in report["files"]} <= set(counted))
+        self.assertEqual(report["files_more"], {"environment_file": limit - POSTURE["FILES_SHOWN"], "credential": 0})
 
 
 # The plain-text key search's tests run with these: CI runs this file.
