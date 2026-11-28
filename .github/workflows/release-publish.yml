@@ -133,7 +133,7 @@ jobs:
       - name: independent rebuild
         run: |
           set -euo pipefail
-          # Stops here when cargo-auditable is missing (the step above names
+          # Stops here when cargo-auditable is missing (the install step names
           # the version it installed; this prints cargo's own version).
           cargo auditable --version
           dist build --artifacts=local --target ${{ matrix.target }} --output-format=json > rebuild.json

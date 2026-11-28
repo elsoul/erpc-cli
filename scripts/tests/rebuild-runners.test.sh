@@ -123,12 +123,12 @@ fi
 #     the rebuild must install it exactly as release.yml does: with the
 #     plan's own command, and in no other way. The step's own script is run
 #     here against stub plans.
-step=$(awk '
-  /- name: install cargo-auditable as the release build does/ { inside = 1; next }
+step=$(printf '%s\n' "$job" | awk '
+  /^      - name: install cargo-auditable as the release build does$/ { inside = 1; next }
   inside && /^      - / { exit }
   inside && /^        run: \|/ { run = 1; next }
   inside && run { sub(/^          /, ""); print }
-' "$custom")
+')
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 stub_plan() { # $1 target, $2 command or empty
   if [ -n "$2" ]; then
@@ -146,14 +146,24 @@ if [ -n "$step" ]; then
   PLAN=$(stub_plan aarch64-unknown-linux-musl "false") TARGET=aarch64-unknown-linux-musl \
     bash -c "$step" >/dev/null 2>&1 || failed_ok=yes
 fi
-other=$(printf '%s\n' "$job" | grep -vF -- "$step" | grep -nE 'cargo-auditable|cargo install[^|]*auditable' \
-  | grep -vE '^[0-9]+:[[:space:]]*- name: install cargo-auditable as the release build does$' || true)
-if [ "$ran_ok" = yes ] && [ "$refused_ok" = yes ] && [ "$failed_ok" = yes ] && [ -z "$other" ] \
+# Any other line that installs or names cargo-auditable fails the check;
+# only the step's own name and its stop line may name it. Lines are matched
+# whole against that fixed list, never against patterns the file supplies.
+# shellcheck disable=SC2016   # the allowed lines are literal workflow text
+other=$(printf '%s\n' "$job" | grep -E 'cargo-auditable|cargo install[^|]*auditable' \
+  | grep -vxF -e '      - name: install cargo-auditable as the release build does' \
+      -e '          [ -n "$cmd" ] || { echo "the plan gives no cargo-auditable install for $TARGET"; exit 1; }' \
+  || true)
+# The plan's command runs as release.yml runs it: under bash -e.
+same_shell=no
+# shellcheck disable=SC2016   # a literal line of the step's script
+printf '%s\n' "$step" | grep -qxF 'bash -e -c "$cmd"' && same_shell=yes
+if [ "$ran_ok" = yes ] && [ "$refused_ok" = yes ] && [ "$failed_ok" = yes ] && [ "$same_shell" = yes ] && [ -z "$other" ] \
    && grep -q 'matrix.install_cargo_auditable.run' "$repo_root/.github/workflows/release.yml"; then
   ok "the rebuild installs cargo-auditable with the plan's command, and in no other way"
 else
   bad "the rebuild installs cargo-auditable with the plan's command, and in no other way" \
-      "runs the plan's command: $ran_ok; stops with none: $refused_ok; stops when it fails: $failed_ok; other installs: ${other:-none}"
+      "runs the plan's command: $ran_ok; stops with none: $refused_ok; stops when it fails: $failed_ok; under bash -e: $same_shell; other installs: ${other:-none}"
 fi
 
 # 5. The rebuild embeds the worker agents as the release build does, or the
