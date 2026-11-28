@@ -29,23 +29,27 @@ whose version has no entry below.
   needs a look, since they can lose funds at once; the rest follows the
   order of the findings ERPC ranked, and what it did not rank comes after
   in a fixed order. It keeps to the evidence: a port is named by a
-  service only when one was seen on it; a port is inside the server only
-  when no binding of it listens beyond and the list of sockets was read
-  whole; the firewall is said to drop what it does not allow only when
-  both input filters were read and drop by default; nothing is fine on
-  evidence read only in part, and the validator identity is its owner's
-  only when no copy of it is readable by others. Findings about a
-  service's environment files or credential sources name the service, the
-  path and its mode, on the screen only: the collector now lists up to 8
-  of the references to the paths it counts, from the same `lstat` the
-  count makes, so it reads nothing more, and the billed request is byte
-  for byte what it was, with `--json` unchanged. No chmod is offered for
-  a distribution's defaults under `/etc/default`, and SSH's advice sets
-  the value in a file SSH reads first. The marks and colours are drawn
-  only at a terminal that is not `TERM=dumb`, the colours not under
-  `NO_COLOR`; off a terminal the report is plain text. Words wrap to the
-  terminal's width (80 columns in plain text); a command on its own line
-  and a path never wrap.
+  service only when one was seen on it, and counted once however many
+  addresses it is bound to; a port is inside the server only when no
+  binding of it listens beyond and the list of sockets was read whole;
+  the firewall is said to drop what it does not allow only when both
+  input filters were read and drop by default; credential sources are
+  their owners' only when every mode was read in settings read whole; a
+  search that found no plain-text key says so for where it looked, or
+  where it could read; and no line calls the validator identity fine,
+  since the search judges only the copies its walk finds. Findings about
+  a service's environment files or credential sources name the service,
+  the path and its mode, on the screen only: the collector now lists up
+  to 8 of the references to the paths it counts, from the same `lstat`
+  the count makes, so it reads nothing more, and says how many of each
+  kind it leaves out; the billed request is byte for byte what it was,
+  with `--json` unchanged. No chmod is offered for a distribution's
+  defaults under `/etc/default`, as a command or in words, and SSH's
+  advice sets the value in a file SSH reads first. The marks and colours
+  are drawn only at a terminal that is not `TERM=dumb`, the colours not
+  under `NO_COLOR`; off a terminal the report is plain text. Words wrap
+  to the terminal's width (80 columns in plain text); a command on its
+  own line and a path never wrap.
 
 ## [0.1.0-rc.8] - 2026-11-28
 

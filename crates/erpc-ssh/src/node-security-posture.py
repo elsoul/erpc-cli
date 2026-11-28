@@ -489,13 +489,19 @@ def service_files(references, judged):
     """Which service refers to which of the absolute paths the count judged,
     with what it found, for the operator's screen: the CLI never sends it
     on. `judged` holds, by source, each path's type and bits as file_modes
-    found them; a path it did not judge is not listed. The files others can
-    open come first, then those whose mode is unknown; at most FILES_SHOWN
-    of them, and FILES_BUDGET characters of paths, each counted with 3 more
-    for its quotes and comma. Also how many of each source are not listed."""
+    found them; a path it did not judge is not listed, nor read. The files
+    others can open come first, then those whose mode is unknown; at most
+    FILES_SHOWN of them, and FILES_BUDGET characters of paths, each counted
+    with 3 more for its quotes and comma. Also how many references to an
+    absolute path of each source are not listed, judged or not."""
     entries = []
+    more = {"environment_file": 0, "credential": 0}
     for source, unit, path in references:
-        if path not in judged[source] or not path.startswith("/") or "\0" in path:
+        if not path.startswith("/") or "\0" in path:
+            continue
+        if path not in judged[source]:
+            # Past the paths the count judges: counted, never read.
+            more[source] += 1
             continue
         kind, mode = judged[source][path]
         broad = mode is not None and bool(mode & 0o077)
@@ -503,7 +509,6 @@ def service_files(references, judged):
         entries.append((rank, source, unit, shown_path(path), kind, mode))
     entries.sort(key=lambda entry: entry[:4])
     shown = []
-    more = {"environment_file": 0, "credential": 0}
     spent = 0
     for _, source, unit, path, kind, mode in entries:
         cost = len(path) + 3

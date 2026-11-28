@@ -470,9 +470,11 @@ class PostureTests(unittest.TestCase):
 
         odd = {("environment_file", "ssh.service", "relative"), ("credential", "ssh.service", "/a\0b")}
         self.assertEqual(files(odd, judged(odd)), ([], none))
-        # A path the count did not judge is not listed, nor counted.
-        unjudged = {("environment_file", "ssh.service", "/fixture/unjudged")}
-        self.assertEqual(files(unjudged, judged(set())), ([], none))
+        # A path the count did not judge is not listed, but counted, of
+        # its own kind.
+        unjudged = {("environment_file", "ssh.service", "/fixture/unjudged"),
+                    ("credential", "ssh.service", "/fixture/a"), ("credential", "sshd.service", "/fixture/b")}
+        self.assertEqual(files(unjudged, judged(set())), ([], {"environment_file": 1, "credential": 2}))
         many = {("environment_file", "ssh.service", f"/fixture/{index:02}") for index in range(20)}
         many.add(("credential", "ssh.service", "/fixture/token"))
         shown, more = files(many, judged(many))
@@ -530,7 +532,9 @@ class PostureTests(unittest.TestCase):
         self.assertTrue(report["truncated"])
         self.assertEqual(report["environment_files"], {"owner_only": 0, "group_or_other_access": limit, "unknown": 0})
         self.assertTrue({entry["path"] for entry in report["files"]} <= set(counted))
-        self.assertEqual(report["files_more"], {"environment_file": limit - POSTURE["FILES_SHOWN"], "credential": 0})
+        # Every reference not listed is counted, the 6 past the count too.
+        self.assertEqual(report["files_more"], {"environment_file": len(paths) - POSTURE["FILES_SHOWN"],
+                                                "credential": 0})
 
 
 # The plain-text key search's tests run with these: CI runs this file.

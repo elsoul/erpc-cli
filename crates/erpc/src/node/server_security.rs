@@ -2536,15 +2536,14 @@ mod tests {
                 units = lambda _: (('erpc-worker-example.service',), set(), False, False)\n    \
                 with patch.dict(metadata.__globals__, capture=capture, unit_names=units):\n        \
                     print(json.dumps({'metadata': metadata(set(), False), 'root': d}))\n";
-        let Ok(output) = std::process::Command::new("python3")
+        // Fails, rather than passes unseen, where python3 cannot run.
+        let output = std::process::Command::new("python3")
             .arg("-I")
             .arg("-c")
             .arg(driver)
             .arg(&collector)
             .output()
-        else {
-            return;
-        };
+            .expect("python3 runs the collector's code");
         assert!(
             output.status.success(),
             "{}",
