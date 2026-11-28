@@ -1634,11 +1634,15 @@ pub(crate) async fn offered_line_plan(
         return Ok(None);
     };
     // The plan listed with no price by the hour that reads: unread, never
-    // "not offered".
+    // "not offered", and said as listed.
     let cents = row["hourlyCents"].as_f64().ok_or_else(|| {
         CliError::new(
             Code::Network,
-            t!("worker_first_deploy.catalog_unread", kind = kind.label()),
+            t!(
+                "worker_first_deploy.catalog_price_unread",
+                kind = kind.label(),
+                plan = crate::storage::clean(id)
+            ),
         )
     })?;
     let id = id.to_owned();
@@ -5987,20 +5991,30 @@ mod tests {
                 .expect("read")
                 .is_none()
         );
-        // A catalogue that cannot be read, or a reply that is not one
-        // listing the line's family: an error, never "not offered".
+        // A catalogue that cannot be read, a reply that is not one listing
+        // the line's family, or the plan listed without a price by the hour
+        // that is a number: an error, never "not offered", each said as it
+        // is.
+        let no_plans = "its reply lists no plans of the gRPC line";
+        let no_price = "its reply lists plan prod_grpc_1 of the gRPC line \
+                        without a price by the hour that is a number";
         let down = Stub::serve(|_: &Request| (503, json!({ "message": "down" }))).await;
+        let e = super::offered_line_plan(&down.api(), LineKind::Grpc, "prod_grpc_1")
+            .await
+            .expect_err("unread");
         assert!(
-            super::offered_line_plan(&down.api(), LineKind::Grpc, "prod_grpc_1")
-                .await
-                .is_err()
+            !e.message.contains(no_plans) && !e.message.contains(no_price),
+            "{}",
+            e.message
         );
-        for reply in [
+        let shape = [
             json!({}),
             json!({ "message": "maintenance" }),
             json!({ "families": [] }),
             json!({ "families": [{ "family": "shreds", "plans": [] }] }),
             json!({ "families": [{ "family": "grpc" }] }),
+        ];
+        let price = [
             json!({ "families": [{ "family": "grpc", "plans": [
                 { "productId": "prod_grpc_1", "hourlyCents": "12.5" }
             ] }] }),
@@ -6010,12 +6024,22 @@ mod tests {
             json!({ "families": [{ "family": "grpc", "plans": [
                 { "productId": "prod_grpc_1" }
             ] }] }),
-        ] {
+        ];
+        for (reply, (said, not_said)) in shape
+            .into_iter()
+            .map(|r| (r, (no_plans, no_price)))
+            .chain(price.into_iter().map(|r| (r, (no_price, no_plans))))
+        {
             let odd = Stub::serve(move |_: &Request| (200, reply.clone())).await;
             let e = super::offered_line_plan(&odd.api(), LineKind::Grpc, "prod_grpc_1")
                 .await
                 .expect_err("unread");
             assert_eq!(e.code, super::Code::Network);
+            assert!(
+                e.message.contains(said) && !e.message.contains(not_said),
+                "{}",
+                e.message
+            );
         }
         // The family listed without the plan: not offered.
         let without = Stub::serve(|_: &Request| {

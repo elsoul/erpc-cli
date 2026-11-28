@@ -12,6 +12,14 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Fixed
+
+- When the hourly catalogue lists the plan of a data line kept on this
+  machine without a price by the hour that is a number, `erpc worker deploy`
+  now stops saying so, naming the plan. Before, it said the catalogue's
+  reply lists no plans of the line. It stops as before, with `network`, the
+  line kept.
+
 ## [0.1.0-rc.9] - 2026-11-28
 
 ### Added
