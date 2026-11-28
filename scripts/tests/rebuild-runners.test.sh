@@ -124,10 +124,13 @@ fi
 #     command. The step's own script is run here against stub plans: it
 #     must run the plan's command, stop when the plan has none, stop when
 #     the command fails, and stop at a failing line of the command; and the
-#     step must contain `bash -e -c "$cmd"`. No other line of the job may
-#     contain the text cargo-auditable (or `cargo install … auditable`).
-#     This is a text check: an install hidden in a script or an expression
-#     would not be seen here, and would show as a mismatch on the tag.
+#     step must contain `bash -e -c "$cmd"`. No other line of the job that
+#     does not start with `#` may contain the text cargo-auditable (or
+#     `cargo install … auditable`); lines that start with `#` are not read
+#     here, and inside a `run:` block they can still be script text. This is
+#     a text check, a guard rather than a proof: an install hidden in a
+#     script, an expression or such a line is not seen here, and if it
+#     changed the rebuilt binary, the comparison on the tag would fail.
 step=$(printf '%s\n' "$job" | awk '
   /^      - name: install cargo-auditable as the release build does$/ { inside = 1; next }
   inside && /^      - / { exit }
@@ -154,9 +157,9 @@ if [ -n "$step" ]; then
     bash -c "$step" >/dev/null 2>&1
   [ -f "$tmp/after" ] || stops_ok=yes
 fi
-# Any other line of the job containing the text cargo-auditable (or
-# `cargo install … auditable`) fails the check; only the step's own name and
-# its stop line may contain it. Lines are matched whole against that fixed
+# Any other line of the job not starting with `#` and containing the text
+# cargo-auditable (or `cargo install … auditable`) fails the check; only the
+# step's own name and its stop line may contain it. Lines are matched whole against that fixed
 # list, never against patterns the file supplies.
 # shellcheck disable=SC2016   # the allowed lines are literal workflow text
 other=$(printf '%s\n' "$job" | grep -E 'cargo-auditable|cargo install[^|]*auditable' \
@@ -170,9 +173,9 @@ same_shell=no
 printf '%s\n' "$step" | grep -qxF 'bash -e -c "$cmd"' && same_shell=yes
 if [ "$ran_ok" = yes ] && [ "$refused_ok" = yes ] && [ "$failed_ok" = yes ] && [ "$stops_ok" = yes ] && [ "$same_shell" = yes ] && [ -z "$other" ] \
    && grep -q 'matrix.install_cargo_auditable.run' "$repo_root/.github/workflows/release.yml"; then
-  ok "the rebuild runs the plan's cargo-auditable install, and no other job line names cargo-auditable"
+  ok "the rebuild runs the plan's cargo-auditable install, and no other uncommented job line names cargo-auditable"
 else
-  bad "the rebuild runs the plan's cargo-auditable install, and no other job line names cargo-auditable" \
+  bad "the rebuild runs the plan's cargo-auditable install, and no other uncommented job line names cargo-auditable" \
       "runs the plan's command: $ran_ok; stops with none: $refused_ok; stops when it fails: $failed_ok; stops at a failing line: $stops_ok; contains bash -e -c: $same_shell; other installs: ${other:-none}"
 fi
 
