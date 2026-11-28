@@ -729,7 +729,8 @@ impl Owing {
 /// `fresh`) those kept here owed, through the signed-in `signed`: the plans
 /// read from the hourly catalogue through user-api, only when a line is to
 /// be asked. A line kept here owed whose plan the catalogue says it no
-/// longer offers is let go, and said; a catalogue that cannot be read stops
+/// longer offers (it lists the line's family without it) is let go, and
+/// said; a catalogue that cannot be read, or a reply that is not one, stops
 /// the run, the line kept.
 pub(crate) async fn owing(
     signed: &kept::Signed,
@@ -754,16 +755,27 @@ pub(crate) async fn owing(
 pub(crate) async fn kinds_kept_for(
     signed: &kept::Signed,
     (app, name): (&App, &str),
-) -> Result<Vec<LineKind>, CliError> {
+) -> Result<Vec<(LineKind, bool)>, CliError> {
     let uid = kept::Account::uid(signed).await?;
     let store = crate::account::session::beside_config(FILE).map_err(failed)?;
     kinds_kept_in(&store, &kept::pin_key(&uid, name, &app.env))
 }
 
 /// The kinds of the lines `store` keeps for the environment filed under
-/// `pin`: read only.
-pub(crate) fn kinds_kept_in(store: &Path, pin: &str) -> Result<Vec<LineKind>, CliError> {
-    Ok(kinds_kept(&load(store).map_err(failed)?, pin))
+/// `pin`, each with whether its start is asked (all but a start the
+/// account said bought a line not on the record, which is never asked or
+/// sent): read only.
+pub(crate) fn kinds_kept_in(store: &Path, pin: &str) -> Result<Vec<(LineKind, bool)>, CliError> {
+    let starts = load(store).map_err(failed)?;
+    Ok(LineKind::ALL
+        .into_iter()
+        .filter_map(|kind| {
+            starts
+                .starts
+                .get(&file_key(pin, kind))
+                .map(|line| (kind, !line.mismatched()))
+        })
+        .collect())
 }
 
 /// [`owing`] through `reach`, for the environment `env` filed under `pin`,

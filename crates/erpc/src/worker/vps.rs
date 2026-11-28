@@ -1605,17 +1605,35 @@ pub(crate) async fn line_plan(
 }
 
 /// The plan `id` of the hourly catalogue for a data line of `kind`, when
-/// the catalogue offers it; `None` when it does not. A catalogue that
-/// cannot be read is an error, never `None`.
+/// the catalogue offers it; `None` only when the catalogue lists the line's
+/// family of plans without it. A catalogue that cannot be read, or a reply
+/// that is not one listing that family, is an error, never `None`.
 pub(crate) async fn offered_line_plan(
     api: &Api,
     kind: LineKind,
     id: &str,
 ) -> Result<Option<crate::worker::line_start::Plan>, CliError> {
-    let Some((id, cents)) = catalog_plans(api, line_product(kind).family)
-        .await?
-        .into_iter()
-        .find(|(p, _)| p == id)
+    let family = line_product(kind).family;
+    let catalog = api.read(hourly::CATALOG_URL).await?;
+    let plans = catalog["families"]
+        .as_array()
+        .and_then(|families| {
+            families
+                .iter()
+                .find(|f| f["family"].as_str() == Some(family))
+        })
+        .and_then(|f| f["plans"].as_array())
+        .ok_or_else(|| {
+            CliError::new(
+                Code::Network,
+                t!("worker_first_deploy.catalog_unread", kind = kind.label()),
+            )
+        })?;
+    let Some((id, cents)) = plans
+        .iter()
+        .filter_map(|p| Some((p["productId"].as_str()?, p["hourlyCents"].as_f64()?)))
+        .find(|(p, _)| *p == id)
+        .map(|(p, cents)| (p.to_owned(), cents))
     else {
         return Ok(None);
     };
@@ -5964,12 +5982,40 @@ mod tests {
                 .expect("read")
                 .is_none()
         );
-        // A catalogue that cannot be read: an error, never "not offered".
+        // A catalogue that cannot be read, or a reply that is not one
+        // listing the line's family: an error, never "not offered".
         let down = Stub::serve(|_: &Request| (503, json!({ "message": "down" }))).await;
         assert!(
             super::offered_line_plan(&down.api(), LineKind::Grpc, "prod_grpc_1")
                 .await
                 .is_err()
+        );
+        for reply in [
+            json!({}),
+            json!({ "message": "maintenance" }),
+            json!({ "families": [] }),
+            json!({ "families": [{ "family": "shreds", "plans": [] }] }),
+            json!({ "families": [{ "family": "grpc" }] }),
+        ] {
+            let odd = Stub::serve(move |_: &Request| (200, reply.clone())).await;
+            let e = super::offered_line_plan(&odd.api(), LineKind::Grpc, "prod_grpc_1")
+                .await
+                .expect_err("unread");
+            assert_eq!(e.code, super::Code::Network);
+        }
+        // The family listed without the plan: not offered.
+        let without = Stub::serve(|_: &Request| {
+            (
+                200,
+                json!({ "families": [{ "family": "grpc", "plans": [] }] }),
+            )
+        })
+        .await;
+        assert!(
+            super::offered_line_plan(&without.api(), LineKind::Grpc, "prod_grpc_1")
+                .await
+                .expect("read")
+                .is_none()
         );
     }
 

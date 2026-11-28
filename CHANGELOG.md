@@ -67,44 +67,47 @@ whose version has no entry below.
   worker server start` alike.
 - A gRPC, Shreds or Unlimited RPC line asked on the first deploy has its
   plan read from the hourly catalogue before anything is bought (one not
-  offered is refused then) and its price, the catalogue's, asked right
-  after the server's (`--yes` says it), a no buying nothing; the lines
-  asked are kept on this machine (`worker_line_starts.json`) and started in
-  the account for the environment once its server is logged in to, each
-  only after a yes in that run (said under `--yes`): one that run's own
-  question agreed to is not asked again while its price is the one agreed
-  to; a later run asks it once more at the catalogue's price now, and asks
-  every other start, each line before any is sent (a no lets the line kept
-  here go, and the deploy goes on without it unless the app needs it, when
-  it stops, starting no line; once deployed to, erpc does not add a line
-  there yet). On a run again that buys the server, every line to be
-  started, one kept here from an earlier run too, is asked before the
-  server is bought, and `--yes` says the line prices only with
-  `--new-server`; a run again whose record names a server asks each line at
-  the terminal. A line kept here owed is let go only when the catalogue
-  says it no longer offers its plan; a catalogue that cannot be read stops
-  the run, the line kept. A line start kept on this machine under a key for
-  the same app and environment names refuses a deploy that would buy a
-  server, before anything is bought; one the account answered bought a
-  line it did not put on the record (`start_mismatch`) is never let go or
-  replaced, and stops only a run whose app needs that line (one that does
-  not goes on without it, the start kept and named on stderr).
+  offered is refused then) and its price, the catalogue's, asked right after
+  the server's (`--yes` says it), a no buying nothing; the lines asked are
+  kept on this machine (`worker_line_starts.json`) and started in the
+  account for the environment once its server is logged in to, each only
+  after a yes in that run (said under `--yes`): one that run's own question
+  agreed to is not asked again while its price is the one agreed to; a later
+  run asks it once more at the catalogue's price now, and asks every other
+  start, each line before any is sent (a no lets the line kept here go, and
+  the deploy goes on without it unless the app needs it, when it stops,
+  starting no line; once deployed to, erpc does not add a line there yet).
+  On a run again that buys the server, every line to be started, one kept
+  here from an earlier run too, is asked before the server is bought, and
+  `--yes` says the line prices only with `--new-server`; a run again whose
+  record names a server asks each line at the terminal (refused under
+  `--json`, but when the only line kept is a start the account said bought a
+  line not on the record, which asks nothing). A line kept here owed is let
+  go only when the catalogue says it no longer offers its plan (it lists the
+  line's family without it); a catalogue that cannot be read, or a reply
+  that is not one, stops the run, the line kept. A line start kept on this
+  machine under a key for the same app and environment names refuses a
+  deploy that would buy a server, before anything is bought; one the account
+  answered bought a line it did not put on the record (`start_mismatch`) is
+  never let go or replaced, and stops only a run whose app needs that line
+  (one that does not goes on without it, the start kept and named on
+  stderr).
 - Each line start is sent under a key kept on this machine before it is
   sent, as not to be sent again; the account's answer decides what becomes
-  of it, as its contract says (an answer that bought nothing lets the key
-  go and keeps the line asked; one that says to send it again, or none,
-  sends it again under the same key on a run again, which buys no second
-  line; any other keeps it, never sent again, the stop naming the start and
-  ERPC support, and a start after it, once nothing of the kind is open or
-  on record, comes only after a yes at a terminal to let it go, as a new
-  purchase). Every open start is read: one erpc cannot tell, two of the
-  kind, or one it did not keep to send again, refuses the run. The deploy
-  then waits for the line to be active. A first deploy that stopped after
-  its server was started, run again (with the line's flag, or plainly, a
-  line kept here for it), starts the lines before the deploy, once what
-  refuses the deploy is checked, and so does a deploy of an environment
-  `erpc worker move` took into the account, before its first deploy there;
-  `move` says so.
+  of it, as its contract says (an answer that bought nothing lets the key go
+  and keeps the line asked; one that says to send it again, or none, sends
+  it again under the same key on a run again, which buys no second line; any
+  other keeps it, never sent again, the stop naming `erpc worker status`,
+  and the start and ERPC support when the answer gives the start's id, and a
+  start after it, once nothing of the kind is open or on record, comes only
+  after a yes at a terminal to let it go, as a new purchase). Every open
+  start is read: one erpc cannot tell, two of the kind, or one it did not
+  keep to send again, refuses the run. The deploy then waits for the line to
+  be active. A first deploy that stopped after its server was started, run
+  again (with the line's flag, or plainly, a line kept here for it), starts
+  the lines before the deploy, once what refuses the deploy is checked, and
+  so does a deploy of an environment `erpc worker move` took into the
+  account, before its first deploy there; `move` says so.
 - The app picker's list of what a command picked at the terminal may do
   before a question of its own holds for the first deploy's lines: a first
   deploy that starts a new server in the account, with a `--plan` whose

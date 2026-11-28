@@ -266,8 +266,9 @@ pub(crate) trait Reach {
         fresh: bool,
     ) -> Result<Owing, CliError>;
     /// The kinds of the lines kept on this machine for environment
-    /// `app.env` of the app named `name`: read only.
-    async fn kept_kinds(&self, app: &App, name: &str) -> Result<Vec<LineKind>, CliError>;
+    /// `app.env` of the app named `name`, each with whether its start is
+    /// asked: read only.
+    async fn kept_kinds(&self, app: &App, name: &str) -> Result<Vec<(LineKind, bool)>, CliError>;
     /// Asks `question` at the terminal.
     fn confirm(&self, question: &str) -> Result<bool, String>;
     /// Whether a server start this machine kept for environment `app.env`
@@ -360,7 +361,7 @@ impl Reach for Live {
         crate::worker::server::kept_to_send_again(self.signed()?, app, name).await
     }
 
-    async fn kept_kinds(&self, app: &App, name: &str) -> Result<Vec<LineKind>, CliError> {
+    async fn kept_kinds(&self, app: &App, name: &str) -> Result<Vec<(LineKind, bool)>, CliError> {
         crate::worker::line_start::kinds_kept_for(self.signed()?, (app, name)).await
     }
 }
@@ -627,12 +628,15 @@ async fn owed(
         return Ok(None);
     }
     // Whether a line is asked or kept here, read only; nothing more before
-    // the terminal is known to be there.
-    if at.lines.is_empty() && reach.kept_kinds(app, &m.name).await?.is_empty() {
+    // the terminal is known to be there. One that is asked needs it; a start
+    // kept that bought a line not on the record is never asked, and asks
+    // for none.
+    let kept = reach.kept_kinds(app, &m.name).await?;
+    if at.lines.is_empty() && kept.is_empty() {
         return Ok(None);
     }
-    if nobody {
-        return Err(resume_needs_terminal(app));
+    if nobody && (!at.lines.is_empty() || kept.iter().any(|(_, asked)| *asked)) {
+        return Err(owed_needs_terminal(app));
     }
     let owing = reach.owing((app, &m.name), &at.lines, false).await?;
     if owing.kinds().is_empty() {
@@ -659,6 +663,22 @@ async fn owed(
             yes: yes && at.new_vps,
         }),
     }))
+}
+
+/// The refusal of a deploy whose record names a server and no deploy, with
+/// a line to ask, with nobody at a terminal, or under `--json`.
+fn owed_needs_terminal(app: &App) -> CliError {
+    CliError::new(
+        Code::NeedsTerminal,
+        t!(
+            "worker_first_deploy.owed_needs_terminal",
+            env = app.env.as_str()
+        ),
+    )
+    .hint(t!(
+        "worker_first_deploy.resume_needs_terminal_hint",
+        scope = app.scope()
+    ))
 }
 
 /// The refusal of a run again that starts something with nobody at a
@@ -1169,7 +1189,7 @@ mod tests {
             Ok(self.kept_server_start)
         }
 
-        async fn kept_kinds(&self, _: &App, name: &str) -> Result<Vec<LineKind>, CliError> {
+        async fn kept_kinds(&self, _: &App, name: &str) -> Result<Vec<(LineKind, bool)>, CliError> {
             self.calls.borrow_mut().push("kept_kinds");
             crate::worker::line_start::kinds_kept_in(
                 &self.store,
@@ -2124,7 +2144,7 @@ mod tests {
         assert_eq!(first, First::Owed);
         assert_eq!(
             *fake.calls.borrow(),
-            ["sign_in", "record", "owing", "ready"]
+            ["sign_in", "record", "kept_kinds", "owing", "ready"]
         );
         assert_eq!(fake.lines_kept(), [("grpc".to_owned(), false)]);
         // Refused first with nobody at a terminal, nothing kept.
@@ -2177,7 +2197,41 @@ mod tests {
             .await
             .expect_err("refused");
         assert_eq!(e.code, Code::NeedsTerminal);
+        assert!(
+            e.message.contains("with its ERPC Worker and no deploy yet")
+                && e.message.contains("asked at a terminal only")
+                && !e.message.contains("names no ERPC Worker"),
+            "{}",
+            e.message
+        );
         assert!(!fake.calls.borrow().contains(&"owing"));
+        // Only a start kept that bought a line not on the record: nothing
+        // to ask, so not refused for want of a terminal; the deploy goes on
+        // past it as at one.
+        let mismatch_dir = tempfile::tempdir().expect("a directory");
+        let mut fake = Fake::new(&mismatch_dir, &kept_toml());
+        fake.record = Some(record_with_server());
+        let text =
+            r#"{"starts": {"PIN grpc": {"product_id": "prod_grpc_1", "name": "Geyser gRPC Shared",
+            "price": "0.1250", "agreed": true, "key": "ffffffffffffffffffffffffffffffff",
+            "ip": "203.0.113.10", "start": "5d1e2f3a-4b5c-4d6e-8f70-819a2b3c4d5e",
+            "unsettled": "start_mismatch"}}}"#
+                .replace("PIN", &kept::pin_key("user-100001", "bot", "prod"));
+        std::fs::write(&fake.store, &text).expect("kept");
+        let next = go_next(&fake, &Where::default(), false, (true, false))
+            .await
+            .expect("owed");
+        assert_eq!(next.first, First::Owed);
+        assert!(next.lines.is_some_and(|l| !l.yes));
+        // With a line to ask beside it: refused as before.
+        let lines = Where {
+            lines: vec![(LineKind::Shreds, None)],
+            ..Where::default()
+        };
+        let e = go(&fake, &lines, false, (true, false))
+            .await
+            .expect_err("refused");
+        assert_eq!(e.code, Code::NeedsTerminal);
         // With anything else for a server (--new-server, --region,
         // --plan), on a record with no server, or once deployed to: as
         // before, refused by the deploy that follows.
