@@ -130,9 +130,9 @@ network namespace and available system configuration.
   file or a directory with its permission bits. Each comes from the one
   `lstat` the count makes of that path, without following a link, so the
   list reads nothing the count does not. All the paths together are at
-  most 1,536 characters, and the collector says how many references of
-  each kind it leaves out, judged or not and of any mode, without
-  reading the unjudged ones. These are `metadata.files` and
+  most 1,536 characters, and the collector says how many references to
+  an absolute path of each kind it leaves out, judged or not and of any
+  mode, without reading the unjudged ones. These are `metadata.files` and
   `metadata.files_more` in the collector's output. The CLI shows them
   and sends them nowhere: the billed request and `--json` are the same
   with them as without. Under the files listed, the report's "and N
@@ -274,10 +274,10 @@ three groups follow in that order, each left out when it is empty.
   over 64 KiB, so a key kept in those places is not found. When the
   search could not read everything, the line says "where readable"
   instead, beside what could not be read. No line calls the validator
-  identity keypair fine: the search judges the copies its walk finds,
-  the file the validator was given among them when it lies inside the
-  search's starting directories, but not one outside them, which it
-  reads for its digest alone; a copy others can read is a finding.
+  identity keypair fine: the search judges only the copies its walk
+  finds, and the file the validator was given only when the walk
+  reaches it; any other copy it reads for its digest alone. A copy
+  others can read is a finding.
 - **Could not check**: what is unknown and why (such as: this SSH login
   could not read it, the settings did not say, or the check reached a
   limit), each with what would let it be checked, as a command to run

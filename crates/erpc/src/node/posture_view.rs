@@ -774,10 +774,10 @@ impl View {
             );
         }
         // No line says the validator identity is fine: the search judges
-        // the copies its walk finds, the file the validator was given among
-        // them when it lies inside the search's roots, and not one outside
-        // them, which it reads for its digest alone. A copy others can read
-        // is a finding above; an owner-only copy says nothing.
+        // only the copies its walk finds, and the file the validator was
+        // given only when the walk reaches it; any other copy it reads for
+        // its digest alone. A copy others can read is a finding above; an
+        // owner-only copy says nothing.
         match keys.coverage {
             posture_keys::Coverage::Complete => {
                 if keys.groups.is_empty() {
