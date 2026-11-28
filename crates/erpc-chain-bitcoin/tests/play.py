@@ -16,6 +16,9 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+# All of stdin is read before anything can exit, the skip below too: a
+# child that exits first leaves its caller's write to a closed pipe.
+payload=json.load(sys.stdin)
 try:
     import yaml
     from ansible.parsing.dataloader import DataLoader
@@ -24,7 +27,6 @@ except ImportError:
     print('SKIP: pinned Ansible interpreter is required for actual play rendering')
     sys.exit(0)
 
-payload=json.load(sys.stdin)
 TEMP=tempfile.TemporaryDirectory()
 bundle=Path(TEMP.name).resolve()/'bundle';bundle.mkdir()
 with tarfile.open(sys.argv.pop(1),'r:gz') as archive:

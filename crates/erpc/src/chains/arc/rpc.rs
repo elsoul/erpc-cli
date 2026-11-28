@@ -693,6 +693,7 @@ mod tests {
         .unwrap();
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../erpc-chain-arc/tests/authority_play.py");
+        let payload = serde_json::to_string(&variables).unwrap();
         let mut child = std::process::Command::new("python3")
             .arg("-B")
             .arg(path)
@@ -701,16 +702,17 @@ mod tests {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(serde_json::to_string(&variables).unwrap().as_bytes())
-            .unwrap();
+        // Written beside the wait: a child that ends before it reads all of
+        // its input is reported with its exit status and output.
+        let mut stdin = child.stdin.take().unwrap();
+        let writer = std::thread::spawn(move || stdin.write_all(payload.as_bytes()));
         let output = child.wait_with_output().unwrap();
+        let written = writer.join().unwrap();
         assert!(
-            output.status.success(),
-            "{}",
+            written.is_ok() && output.status.success(),
+            "input: {written:?}; {}; stdout: {}; stderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
         if let Some(path) = std::env::var_os("ERPC_ARC_PUBLIC_TEST_VARS") {
