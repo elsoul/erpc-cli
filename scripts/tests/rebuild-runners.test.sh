@@ -120,9 +120,14 @@ else
 fi
 
 # 4b. cargo-auditable decides the format of the audit data it embeds, so
-#     the rebuild must install it exactly as release.yml does: with the
-#     plan's own command, and in no other way. The step's own script is run
-#     here against stub plans.
+#     the rebuild must install it as release.yml does, with the plan's own
+#     command. The step's own script is run here against stub plans: it
+#     must run the plan's command, stop when the plan has none, stop when
+#     the command fails, and stop at a failing line of the command; and the
+#     step must contain `bash -e -c "$cmd"`. No other line of the job may
+#     contain the text cargo-auditable (or `cargo install … auditable`).
+#     This is a text check: an install hidden in a script or an expression
+#     would not be seen here, and would show as a mismatch on the tag.
 step=$(printf '%s\n' "$job" | awk '
   /^      - name: install cargo-auditable as the release build does$/ { inside = 1; next }
   inside && /^      - / { exit }
@@ -137,7 +142,7 @@ stub_plan() { # $1 target, $2 command or empty
     jq -n --arg t "$1" '{ci:{github:{artifacts_matrix:{include:[{targets:[$t]}]}}}}'
   fi
 }
-ran_ok=no; refused_ok=no; failed_ok=no
+ran_ok=no; refused_ok=no; failed_ok=no; stops_ok=no
 if [ -n "$step" ]; then
   PLAN=$(stub_plan aarch64-unknown-linux-musl "touch $tmp/ran") TARGET=aarch64-unknown-linux-musl \
     bash -c "$step" >/dev/null 2>&1 && [ -f "$tmp/ran" ] && ran_ok=yes
@@ -145,25 +150,30 @@ if [ -n "$step" ]; then
     bash -c "$step" >/dev/null 2>&1 || refused_ok=yes
   PLAN=$(stub_plan aarch64-unknown-linux-musl "false") TARGET=aarch64-unknown-linux-musl \
     bash -c "$step" >/dev/null 2>&1 || failed_ok=yes
+  PLAN=$(stub_plan aarch64-unknown-linux-musl "false; touch $tmp/after") TARGET=aarch64-unknown-linux-musl \
+    bash -c "$step" >/dev/null 2>&1
+  [ -f "$tmp/after" ] || stops_ok=yes
 fi
-# Any other line that installs or names cargo-auditable fails the check;
-# only the step's own name and its stop line may name it. Lines are matched
-# whole against that fixed list, never against patterns the file supplies.
+# Any other line of the job containing the text cargo-auditable (or
+# `cargo install … auditable`) fails the check; only the step's own name and
+# its stop line may contain it. Lines are matched whole against that fixed
+# list, never against patterns the file supplies.
 # shellcheck disable=SC2016   # the allowed lines are literal workflow text
 other=$(printf '%s\n' "$job" | grep -E 'cargo-auditable|cargo install[^|]*auditable' \
   | grep -vxF -e '      - name: install cargo-auditable as the release build does' \
       -e '          [ -n "$cmd" ] || { echo "the plan gives no cargo-auditable install for $TARGET"; exit 1; }' \
   || true)
-# The plan's command runs as release.yml runs it: under bash -e.
+# The step contains the line that runs the plan's command under bash -e,
+# as release.yml runs it.
 same_shell=no
 # shellcheck disable=SC2016   # a literal line of the step's script
 printf '%s\n' "$step" | grep -qxF 'bash -e -c "$cmd"' && same_shell=yes
-if [ "$ran_ok" = yes ] && [ "$refused_ok" = yes ] && [ "$failed_ok" = yes ] && [ "$same_shell" = yes ] && [ -z "$other" ] \
+if [ "$ran_ok" = yes ] && [ "$refused_ok" = yes ] && [ "$failed_ok" = yes ] && [ "$stops_ok" = yes ] && [ "$same_shell" = yes ] && [ -z "$other" ] \
    && grep -q 'matrix.install_cargo_auditable.run' "$repo_root/.github/workflows/release.yml"; then
-  ok "the rebuild installs cargo-auditable with the plan's command, and in no other way"
+  ok "the rebuild runs the plan's cargo-auditable install, and no other job line names cargo-auditable"
 else
-  bad "the rebuild installs cargo-auditable with the plan's command, and in no other way" \
-      "runs the plan's command: $ran_ok; stops with none: $refused_ok; stops when it fails: $failed_ok; under bash -e: $same_shell; other installs: ${other:-none}"
+  bad "the rebuild runs the plan's cargo-auditable install, and no other job line names cargo-auditable" \
+      "runs the plan's command: $ran_ok; stops with none: $refused_ok; stops when it fails: $failed_ok; stops at a failing line: $stops_ok; contains bash -e -c: $same_shell; other installs: ${other:-none}"
 fi
 
 # 5. The rebuild embeds the worker agents as the release build does, or the
