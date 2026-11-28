@@ -1714,11 +1714,12 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       server, starts those lines before the deploy, each asked at a terminal
       (`--yes` does not answer them, as `--new-server` is not taken there;
       refused first under `--json` or with nobody there, saying the lines are
-      asked at a terminal only, unless the only one kept is a start the
-      account said bought a line not on the record, which is never asked),
-      once what refuses the deploy is checked (what it needs on this machine,
-      the names the account keeps, a server coming in or going out). So the
-      plain `erpc worker deploy` a stop names goes on with the lines asked.
+      asked at a terminal only, unless no line's flag is given and the only
+      one kept is a start the account said bought a line not on the record,
+      which is never asked), once what refuses the deploy is checked (what it
+      needs on this machine, the names the account keeps, a server coming in
+      or going out). So the plain `erpc worker deploy` a stop names goes on
+      with the lines asked.
     - A data line asked on the first deploy (`--grpc`, `--shreds`,
       `--unlimited`, each at its plan or the cheapest) is started in the
       ERPC account for the environment, once its server is logged in to:

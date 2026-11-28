@@ -2223,6 +2223,27 @@ mod tests {
             .expect("owed");
         assert_eq!(next.first, First::Owed);
         assert!(next.lines.is_some_and(|l| !l.yes));
+        // A start kept under a key that is to be asked (sent again here):
+        // refused, before the catalogue is read.
+        let resend_dir = tempfile::tempdir().expect("a directory");
+        let mut fake = Fake::new(&resend_dir, &kept_toml());
+        fake.record = Some(record_with_server());
+        let text =
+            r#"{"starts": {"PIN grpc": {"product_id": "prod_grpc_1", "name": "Geyser gRPC Shared",
+            "price": "0.1250", "agreed": true, "key": "ffffffffffffffffffffffffffffffff",
+            "ip": "203.0.113.10", "resend": true}}}"#
+                .replace("PIN", &kept::pin_key("user-100001", "bot", "prod"));
+        std::fs::write(&fake.store, &text).expect("kept");
+        let e = go(&fake, &Where::default(), false, (true, false))
+            .await
+            .expect_err("refused");
+        assert_eq!(e.code, Code::NeedsTerminal);
+        assert!(
+            e.message.contains("asked at a terminal only"),
+            "{}",
+            e.message
+        );
+        assert!(!fake.calls.borrow().contains(&"owing"));
         // With a line to ask beside it: refused as before.
         let lines = Where {
             lines: vec![(LineKind::Shreds, None)],

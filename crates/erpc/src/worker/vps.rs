@@ -1606,8 +1606,9 @@ pub(crate) async fn line_plan(
 
 /// The plan `id` of the hourly catalogue for a data line of `kind`, when
 /// the catalogue offers it; `None` only when the catalogue lists the line's
-/// family of plans without it. A catalogue that cannot be read, or a reply
-/// that is not one listing that family, is an error, never `None`.
+/// family of plans without it. A catalogue that cannot be read, a reply
+/// that is not one listing that family, or the plan listed with no price by
+/// the hour that reads, is an error, never `None`.
 pub(crate) async fn offered_line_plan(
     api: &Api,
     kind: LineKind,
@@ -1629,14 +1630,18 @@ pub(crate) async fn offered_line_plan(
                 t!("worker_first_deploy.catalog_unread", kind = kind.label()),
             )
         })?;
-    let Some((id, cents)) = plans
-        .iter()
-        .filter_map(|p| Some((p["productId"].as_str()?, p["hourlyCents"].as_f64()?)))
-        .find(|(p, _)| *p == id)
-        .map(|(p, cents)| (p.to_owned(), cents))
-    else {
+    let Some(row) = plans.iter().find(|p| p["productId"].as_str() == Some(id)) else {
         return Ok(None);
     };
+    // The plan listed with no price by the hour that reads: unread, never
+    // "not offered".
+    let cents = row["hourlyCents"].as_f64().ok_or_else(|| {
+        CliError::new(
+            Code::Network,
+            t!("worker_first_deploy.catalog_unread", kind = kind.label()),
+        )
+    })?;
+    let id = id.to_owned();
     let name = product_name(api, &id).await.unwrap_or_else(|| id.clone());
     Ok(Some(crate::worker::line_start::Plan { id, cents, name }))
 }
@@ -5996,6 +6001,15 @@ mod tests {
             json!({ "families": [] }),
             json!({ "families": [{ "family": "shreds", "plans": [] }] }),
             json!({ "families": [{ "family": "grpc" }] }),
+            json!({ "families": [{ "family": "grpc", "plans": [
+                { "productId": "prod_grpc_1", "hourlyCents": "12.5" }
+            ] }] }),
+            json!({ "families": [{ "family": "grpc", "plans": [
+                { "productId": "prod_grpc_1", "hourlyCents": null }
+            ] }] }),
+            json!({ "families": [{ "family": "grpc", "plans": [
+                { "productId": "prod_grpc_1" }
+            ] }] }),
         ] {
             let odd = Stub::serve(move |_: &Request| (200, reply.clone())).await;
             let e = super::offered_line_plan(&odd.api(), LineKind::Grpc, "prod_grpc_1")

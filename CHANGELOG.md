@@ -117,17 +117,19 @@ whose version has no entry below.
   here from an earlier run too, is asked before the server is bought, and
   `--yes` says the line prices only with `--new-server`; a run again whose
   record names a server asks each line at the terminal (refused under
-  `--json`, but when the only line kept is a start the account said bought a
-  line not on the record, which asks nothing). A line kept here owed is let
-  go only when the catalogue says it no longer offers its plan (it lists the
-  line's family without it); a catalogue that cannot be read, or a reply
-  that is not one, stops the run, the line kept. A line start kept on this
-  machine under a key for the same app and environment names refuses a
-  deploy that would buy a server, before anything is bought; one the account
-  answered bought a line it did not put on the record (`start_mismatch`) is
-  never let go or replaced, and stops only a run whose app needs that line
-  (one that does not goes on without it, the start kept and named on
-  stderr).
+  `--json`, but when no line's flag is given and the only line kept is a
+  start the account said bought a line not on the record, which asks
+  nothing). A line kept here owed is let go only when the catalogue says it
+  no longer offers its plan (it lists the line's family without it); a
+  catalogue that cannot be read, a reply that is not one, or the plan listed
+  with no price by the hour, stops the run, the line kept. A line start kept
+  on this machine under a key for the same app and environment names refuses
+  a first deploy in the ERPC account, or a run again that would buy the
+  server there, before anything is bought (a deploy kept in `erpc.toml` does
+  not read it); one the account answered bought a line it did not put on the
+  record (`start_mismatch`) is never let go or replaced, and stops only a
+  run whose app needs that line (one that does not goes on without it, the
+  start kept and named on stderr).
 - Each line start is sent under a key kept on this machine before it is
   sent, as not to be sent again; the account's answer decides what becomes
   of it, as its contract says (an answer that bought nothing lets the key go
