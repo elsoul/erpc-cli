@@ -12,6 +12,12 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Added
+
+- `erpc ai --security-check --details` prints, after the report, every
+  result the check read as a detailed list, the way the report printed
+  them before it was grouped. `--json` is the same with or without it.
+
 ### Changed
 
 - `erpc worker server start`, the first deploy's start and the take-in of a
@@ -42,6 +48,36 @@ whose version has no entry below.
   run. `status` of an environment kept in the account shows each server's
   price by the hour when the account gives it (`hourlyCents` under
   `--json`).
+- The Server Security Check's report is laid out for a person to read: a
+  line of counts, then what needs a look (each in a plain sentence, with
+  where and what to do, as a command when one fits), what is fine, and
+  what could not be checked with why and what would let it be checked,
+  then the charge and the most a report may reserve, in one line. Private
+  keys, seed phrases and secrets found in plain text head what needs a
+  look, since they can lose funds at once; the rest follows the order of
+  the findings ERPC ranked, and what it did not rank comes after in a
+  fixed order. It keeps to the evidence: a port is named by a service only
+  when one was seen on it, and counted once however many addresses it is
+  bound to; a port is inside the server only when no binding of it listens
+  beyond and the list of sockets was read whole; the firewall is said to
+  drop what it does not allow only when both input filters were read and
+  drop by default; credential sources are their owners' only when every
+  mode was read in settings read whole; a search that found no plain-text
+  key says so for where it looked, or where it could read; and no line
+  calls the validator identity fine, since the search judges only the
+  copies its walk finds. Findings about a service's environment files or
+  credential sources name the service, the path and its mode, on the
+  screen only: the collector now lists up to 8 of the references to the
+  paths it counts, from the same `lstat` the count makes, so it reads
+  nothing more, and says how many of each kind it leaves out; the billed
+  request is byte for byte what it was, with `--json` unchanged. No chmod
+  is offered for an environment file under `/etc/default` (a
+  distribution's defaults), as a command or in words, and SSH's advice
+  sets the value in a file SSH reads first. The marks and colours are
+  drawn only at a terminal that is not `TERM=dumb`, the colours not under
+  `NO_COLOR`; off a terminal the report is plain text. Words wrap to the
+  terminal's width (80 columns in plain text); a command on its own line
+  and a path never wrap.
 - The first `erpc worker deploy` that starts a new server in the ERPC
   account takes an app whose `erpc.toml` names a wallet, `--plan`, and a
   gRPC, Shreds or Unlimited RPC line, which went as before (kept in
