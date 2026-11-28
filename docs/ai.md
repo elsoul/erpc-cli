@@ -276,8 +276,7 @@ three groups follow in that order, each left out when it is empty.
   instead, beside what could not be read. No line calls the validator
   identity keypair fine: the search judges only the copies its walk
   finds, and the file the validator was given only when the walk
-  reaches it; any other copy it reads for its digest alone. A copy
-  others can read is a finding.
+  reaches it. A copy others can read is a finding.
 - **Could not check**: what is unknown and why (such as: this SSH login
   could not read it, the settings did not say, or the check reached a
   limit), each with what would let it be checked, as a command to run
