@@ -481,6 +481,13 @@ class PostureTests(unittest.TestCase):
         self.assertEqual(len(shown), POSTURE["FILES_SHOWN"])
         self.assertEqual(more, {"environment_file": 21 - POSTURE["FILES_SHOWN"], "credential": 0})
         self.assertEqual([entry["path"] for entry in shown][:2], ["/fixture/token", "/fixture/00"])
+        # Listed references past FILES_SHOWN are counted of their own kind,
+        # credential sources as such.
+        sources = {("credential", "ssh.service", f"/fixture/token{index:02}") for index in range(12)}
+        shown, more = files(sources, judged(sources))
+        self.assertEqual(len(shown), POSTURE["FILES_SHOWN"])
+        self.assertTrue(all(entry["source"] == "credential" for entry in shown))
+        self.assertEqual(more, {"environment_file": 0, "credential": 12 - POSTURE["FILES_SHOWN"]})
         # A path too long to show is left out; the budget takes as many as fit.
         long = {("environment_file", "ssh.service", "/" + "a" * limit)}
         self.assertEqual(files(long, judged(long)), ([], {"environment_file": 1, "credential": 0}))

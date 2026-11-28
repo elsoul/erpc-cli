@@ -130,9 +130,14 @@ network namespace and available system configuration.
   file or a directory with its permission bits. Each comes from the one
   `lstat` the count makes of that path, without following a link, so the
   list reads nothing the count does not. All the paths together are at
-  most 1,536 characters, and the collector says how many of each kind it
-  leaves out. The CLI shows them and sends them nowhere: the billed
-  request and `--json` are the same with them as without.
+  most 1,536 characters, and the collector says how many references of
+  each kind it leaves out, judged or not and of any mode, without
+  reading the unjudged ones. These are `metadata.files` and
+  `metadata.files_more` in the collector's output. The CLI shows them
+  and sends them nowhere: the billed request and `--json` are the same
+  with them as without. Under the files listed, the report's "and N
+  more" is that count of references, so it can differ from the count of
+  files in the sentence above it, which counts paths by their mode.
 - Security update counts from the local Debian or Ubuntu package cache.
 - Private keys and secrets kept in plain text. This part reads file
   contents: files under `/root`, `/home`, `/etc`, `/opt`, `/srv`,
@@ -269,9 +274,10 @@ three groups follow in that order, each left out when it is empty.
   over 64 KiB, so a key kept in those places is not found. When the
   search could not read everything, the line says "where readable"
   instead, beside what could not be read. No line calls the validator
-  identity keypair fine: the search judges only the copies its walk
-  finds, never the file the validator was given, which it reads for its
-  digest alone; a copy others can read is a finding.
+  identity keypair fine: the search judges the copies its walk finds,
+  the file the validator was given among them when it lies inside the
+  search's starting directories, but not one outside them, which it
+  reads for its digest alone; a copy others can read is a finding.
 - **Could not check**: what is unknown and why (such as: this SSH login
   could not read it, the settings did not say, or the check reached a
   limit), each with what would let it be checked, as a command to run
@@ -280,17 +286,16 @@ three groups follow in that order, each left out when it is empty.
   and other logins are not checked. A ranked finding about something
   listed here adds nothing to the first group.
 
-The report keeps to the evidence: a port is named by a
-service only when the collector saw that service on it, a port that
-listens beyond the server is said to listen, never to be reachable, and
-the line under such ports says the firewall drops what it does not allow
-only when both the IPv4 and the IPv6 input filters were read and drop by
-default. fail2ban's missing jail is said as seen (no jail named `sshd`),
-and a firewall whose default lets connections in but whose rules drop
-some is said as that. The last line is the charge and the most a report
-may reserve (28,160 ERPC AI tokens), or, when nothing was charged or the
-charge could not be confirmed, the same lines as before (the latter with
-the request ID).
+The report keeps to the evidence: a port is named by a service only when
+the collector saw that service on it, a port that listens beyond the
+server is said to listen, never to be reachable, and the line under such
+ports says the firewall drops what it does not allow only when both the
+IPv4 and the IPv6 input filters were read and drop by default. fail2ban's
+missing jail is said as seen (no jail named `sshd`), and a firewall whose
+default lets connections in but whose rules drop some is said as that. The
+last line is the charge and the most a report may reserve (28,160 ERPC AI
+tokens), or, when nothing was charged or the charge could not be
+confirmed, the same lines as before (the latter with the request ID).
 
 The marks before the groups' headings (⚠, ✓, ?) and the colours are
 drawn only when standard output is a terminal that is not `TERM=dumb`;
