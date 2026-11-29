@@ -8,9 +8,13 @@
 //! record once the app runs.
 //!
 //! So far a deploy there ships a release to the server the account names,
-//! and changes no line. It buys nothing here: a server the account names
-//! none for is started before, by the first deploy
-//! ([`crate::worker::first_deploy`]) or `erpc worker server start`. Every
+//! and changes no line: it hands the app the lines the account's record
+//! holds in use, a UDP Forwarding line among them once it is pointed at the
+//! server, whose port the server's firewall opens to the addresses the
+//! record says it sends from. It buys nothing here: a server the account
+//! names none for is started before, by the first deploy
+//! ([`crate::worker::first_deploy`]) or `erpc worker server start`, and it
+//! starts or points no UDP Forwarding line. Every
 //! write replaces the whole
 //! environment, so each is built from the record the account last answered
 //! with, changing only what this deploy changed, and expects that record's
@@ -40,15 +44,17 @@ pub(crate) const NAMES_MAX: usize = 128;
 const ALLOW_MAX: usize = crate::worker::firewall::ACCOUNT_SSH_MAX;
 
 /// Refuses the options a deploy to an environment kept in the account
-/// does not take yet: choose a server, take a UDP Forwarding line, forget
-/// a line, or keep the environment elsewhere, each before the account or
-/// the server is reached; and `--new-server`, `--region`, `--plan` and a
-/// gRPC, Shreds or Unlimited line's flag, which the first deploy takes
-/// while the account's record names nothing for the environment (a line's
-/// flag too while it names a server and no deploy)
-/// ([`crate::worker::first_deploy`], which clears them once it started the
-/// server or owes the lines), only once that record was read and names
-/// what they are not taken with.
+/// does not take yet: choose a server, start or point a UDP Forwarding
+/// line (`--udp`, `--udp-port`, `--udp-region`), forget a line, or keep the
+/// environment elsewhere, each before the account or the server is
+/// reached; and `--new-server`, `--region`, `--plan` and a gRPC, Shreds or
+/// Unlimited line's flag, which the first deploy takes while the account's
+/// record names nothing for the environment (a line's flag too while it
+/// names a server and no deploy) ([`crate::worker::first_deploy`], which
+/// clears them once it started the server or owes the lines), only once
+/// that record was read and names what they are not taken with.
+/// `--udp-any-source` is taken, and refused only once the record is read
+/// and holds no UDP Forwarding line in use ([`ready`]).
 pub(crate) fn refuse_options(at: &Where, app: &App) -> Result<(), CliError> {
     let asked = at.host.is_some()
         || at.user.is_some()
@@ -61,7 +67,6 @@ pub(crate) fn refuse_options(at: &Where, app: &App) -> Result<(), CliError> {
         || !at.lines.is_empty()
         || at.udp_port.is_some()
         || at.udp_region.is_some()
-        || at.udp_any_source
         || at.vault.is_some()
         || at.inline
         || !at.forget_lines.is_empty();
@@ -82,12 +87,6 @@ pub(crate) fn refuse_record(app: &App, record: &EnvDetail) -> Result<(), CliErro
     record_carried(app, record).map_err(nothing_deployed)
 }
 
-/// What a deploy of the environment `kept` keeps in the account goes on
-/// with, or why it does not, before anything is built, bought or changed:
-/// a record it can carry ([`refuse_record`]), lists of who may reach SSH
-/// and the app that erpc puts on the server as they are (the account
-/// holds them to none of erpc.toml's checks where they are written), and
-/// the lines in use ([`with_lines`]).
 /// [`ready`], and what changed in the account's list of who may reach the
 /// app since this machine last put it on the server, said on stderr before
 /// the deploy acts, and agreed to (`--yes`, or a yes at a terminal) when
@@ -96,9 +95,9 @@ pub(crate) fn ready_shown(
     app: &App,
     kept: &Kept,
     pins: &std::path::Path,
-    yes: bool,
+    (yes, any_source): (bool, bool),
 ) -> Result<Manifest, CliError> {
-    let m = ready(app, kept)?;
+    let m = ready(app, kept, any_source)?;
     if let Some(line) = crate::worker::firewall::app_changes_of(kept, pins, app) {
         crate::node::common::Say { quiet: false }.line(&line);
         crate::node::common::go_ahead(yes, &t!("worker_deploy_account.nothing_deployed_yet"))?;
@@ -106,7 +105,14 @@ pub(crate) fn ready_shown(
     Ok(m)
 }
 
-pub(crate) fn ready(app: &App, kept: &Kept) -> Result<Manifest, CliError> {
+/// What a deploy of the environment `kept` keeps in the account goes on
+/// with, or why it does not, before anything is built, bought or changed:
+/// a record it can carry ([`refuse_record`]), lists of who may reach SSH
+/// and the app that erpc puts on the server as they are (the account
+/// holds them to none of erpc.toml's checks where they are written), the
+/// lines in use ([`with_lines`]), and, when `--udp-any-source` is asked
+/// (`any_source`), a UDP Forwarding line among them, whose port it opens.
+pub(crate) fn ready(app: &App, kept: &Kept, any_source: bool) -> Result<Manifest, CliError> {
     refuse_record(app, &kept.record)?;
     let env = crate::worker::env_of(&kept.manifest, app)?;
     crate::worker::firewall::account_lists_usable(
@@ -116,7 +122,27 @@ pub(crate) fn ready(app: &App, kept: &Kept) -> Result<Manifest, CliError> {
         &app.scope(),
     )
     .map_err(nothing_deployed)?;
-    with_lines(app, kept)
+    let m = with_lines(app, kept)?;
+    let has_udp = m
+        .env
+        .get(&app.env)
+        .is_some_and(|env| env.lines.iter().any(|l| l.kind == LineKind::Udp));
+    if any_source && !has_udp {
+        return Err(nothing_deployed(
+            CliError::new(
+                Code::Usage,
+                t!(
+                    "worker_deploy_account.any_source_alone",
+                    env = app.env.as_str()
+                ),
+            )
+            .hint(t!(
+                "worker_deploy_account.any_source_alone_hint",
+                scope = app.scope()
+            )),
+        ));
+    }
+    Ok(m)
 }
 
 /// `e`, said as refused before anything was deployed.
@@ -148,18 +174,57 @@ pub(crate) fn ended(state: &account::State) -> bool {
 
 /// `kept`'s manifest, with the lines the account names that are in use, so
 /// that the app is handed their endpoints as it is for an environment kept
-/// in `erpc.toml`. A line is named by the account's own id: this
-/// environment is never saved to `erpc.toml`. An ended line is left out.
-/// Refused: a UDP Forwarding line, a line not ready yet or not active (held
-/// for maintenance, or ending), a kind this erpc does not know, two lines
-/// of one kind, and an endpoint not in its form.
+/// in `erpc.toml`, and the server's firewall opens a UDP Forwarding line's
+/// port to the addresses it sends from. A line is named by the account's
+/// own id: this environment is never saved to `erpc.toml`. An ended line is
+/// left out. Refused as [`lines_in_use`] refuses a line, and a UDP
+/// Forwarding line whose port is SSH's or the app's own (`run.port`), as a
+/// deploy that points one refuses its port ([`deploy::udp_port_taken`]).
+///
+/// [`deploy::udp_port_taken`]: crate::worker::deploy::udp_port_taken
 pub(crate) fn with_lines(app: &App, kept: &Kept) -> Result<Manifest, CliError> {
     let mut m = kept.manifest.clone();
     let lines = lines_in_use(app, &kept.record).map_err(nothing_deployed)?;
+    udp_port_clear(app, &kept.record, m.run.port, &lines).map_err(nothing_deployed)?;
     if let Some(env) = m.env.get_mut(&app.env) {
         env.lines = lines;
     }
     Ok(m)
+}
+
+/// Refuses a UDP Forwarding line among `lines` whose port the server has in
+/// use: SSH's, as `record` gives it, or the app's own (`run_port`). Its
+/// port is the line's, which erpc cannot change there yet.
+fn udp_port_clear(
+    app: &App,
+    record: &EnvDetail,
+    run_port: Option<u16>,
+    lines: &[Line],
+) -> Result<(), CliError> {
+    let ports = crate::worker::deploy::Ports {
+        ssh: record.facts.ssh_port.unwrap_or(22),
+        run: run_port,
+        others_udp: Vec::new(),
+    };
+    for line in lines.iter().filter(|l| l.kind == LineKind::Udp) {
+        let Some(port) = crate::worker::vps::udp_port(line) else {
+            continue;
+        };
+        if let Some(taken) = crate::worker::deploy::udp_port_taken(port, &ports) {
+            return Err(failed(t!(
+                "worker_deploy_account.udp_port_taken",
+                env = app.env.as_str(),
+                id = kept::shown(&line.id),
+                port,
+                taken
+            ))
+            .hint(t!(
+                "worker_deploy_account.udp_port_hint",
+                scope = app.scope()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Why a line in `state`, not active, is not handed to the app, with what
@@ -220,14 +285,27 @@ fn not_active(app: &App, (kind, id): (&str, &str), state: &account::State) -> Cl
 }
 
 /// The lines `record` names that are in use, as [`with_lines`] hands them
-/// to the app, or why one cannot be.
+/// to the app, or why one cannot be: a line not active (said by its
+/// state), with no endpoint yet, of a kind this erpc does not know, with an
+/// endpoint not in its form, or a second of a kind. A UDP Forwarding line
+/// pointed at no server yet is refused before its state is read, and not
+/// said to come up by itself: erpc cannot point one kept in the account
+/// yet. One active is handed over as [`udp_line`] reads it.
 pub(crate) fn lines_in_use(app: &App, record: &EnvDetail) -> Result<Vec<Line>, CliError> {
     let env = app.env.as_str();
     let mut lines: Vec<Line> = Vec::new();
     for l in record.lines.iter().filter(|l| !ended(&l.state)) {
-        if l.kind == account::LineKind::Udp {
-            return Err(failed(t!("worker_deploy_account.udp", env))
-                .hint(t!("worker_deploy_account.line_hint", scope = app.scope())));
+        let udp = l.kind == account::LineKind::Udp;
+        if udp && udp_unpointed(l) {
+            return Err(failed(t!(
+                "worker_deploy_account.udp_pending",
+                env,
+                id = kept::shown(&l.id)
+            ))
+            .hint(t!(
+                "worker_deploy_account.udp_pending_hint",
+                scope = app.scope()
+            )));
         }
         let kind = l.kind.as_str();
         let hint = || t!("worker_deploy_account.line_hint", scope = app.scope());
@@ -235,6 +313,14 @@ pub(crate) fn lines_in_use(app: &App, record: &EnvDetail) -> Result<Vec<Line>, C
         // erpc never says to end a line whose state could come back.
         if l.state != account::State::Active {
             return Err(not_active(app, (kind, &kept::shown(&l.id)), &l.state));
+        }
+        if udp {
+            let line = udp_line(app, record, l)?;
+            if lines.iter().any(|have| have.kind == LineKind::Udp) {
+                return Err(failed(t!("worker_deploy_account.line_twice", env, kind)).hint(hint()));
+            }
+            lines.push(line);
+            continue;
         }
         let Some(given) = l
             .endpoint
@@ -286,6 +372,94 @@ pub(crate) fn lines_in_use(app: &App, record: &EnvDetail) -> Result<Vec<Line>, C
         });
     }
     Ok(lines)
+}
+
+/// Whether UDP Forwarding line `l` is pointed at no server yet: the account
+/// says it is pending, or gives it no destination.
+fn udp_unpointed(l: &account::Line) -> bool {
+    l.pending || l.endpoint.as_deref().is_none_or(|e| e.trim().is_empty())
+}
+
+/// UDP Forwarding line `l` of `record`, pointed at a server, as an
+/// environment kept in `erpc.toml` has one: the app binds `0.0.0.0:<port>`
+/// (`SHREDS_UDP_BIND`), the port the line sends to, and the server's
+/// firewall lets in on that port the addresses it sends from, each read as
+/// an IPv4 address ([`crate::worker::vps::udp_sources_given`]); none named,
+/// none, and the port then stays closed unless `--udp-any-source` opens it
+/// ([`crate::worker::firewall::udp_opening`]). The account gives where the
+/// line sends to (`<address>:<port>`), not where the app binds. Its state
+/// is not read here. Refused: a destination not an IPv4 address and a port
+/// above 0; one that is not the environment's server, the address the
+/// record gives for it (`host`), which the deploy reaches and whose
+/// firewall it opens; a source that is not an IPv4 address.
+fn udp_line(app: &App, record: &EnvDetail, l: &account::Line) -> Result<Line, CliError> {
+    let env = app.env.as_str();
+    let id = kept::shown(&l.id);
+    let given = l.endpoint.as_deref().unwrap_or_default().trim();
+    let Some(destination) = given
+        .parse::<std::net::SocketAddrV4>()
+        .ok()
+        .filter(|d| d.port() != 0)
+    else {
+        return Err(failed(t!(
+            "worker_deploy_account.udp_destination",
+            env,
+            id,
+            destination = kept::shown(given)
+        ))
+        .hint(t!("worker_deploy_account.line_hint", scope = app.scope())));
+    };
+    let server = record.facts.host.as_deref().unwrap_or_default();
+    if server.parse::<std::net::Ipv4Addr>().ok() != Some(*destination.ip()) {
+        return Err(failed(t!(
+            "worker_deploy_account.udp_elsewhere",
+            env,
+            id,
+            destination,
+            host = kept::shown(server)
+        ))
+        .hint(t!(
+            "worker_deploy_account.udp_elsewhere_hint",
+            scope = app.scope()
+        )));
+    }
+    let sources = crate::worker::vps::udp_sources_given(l.sources.as_deref().unwrap_or_default())
+        .map_err(|source| {
+        failed(t!(
+            "worker_deploy_account.udp_bad_source",
+            env,
+            id,
+            source = kept::shown(&source)
+        ))
+        .hint(t!("worker_deploy_account.line_hint", scope = app.scope()))
+    })?;
+    Ok(Line {
+        kind: LineKind::Udp,
+        id: l.id.clone(),
+        endpoint: format!("0.0.0.0:{}", destination.port()),
+        hourly: l.hourly,
+        sources,
+    })
+}
+
+/// The UDP Forwarding line `record` holds, not ended, as the firewall
+/// commands open its port: as a deploy hands it ([`udp_line`]), whatever
+/// its state, as `erpc.toml`'s firewall commands open the port of the line
+/// on record. `Ok(None)` when it holds none, or one pointed at no server
+/// yet, whose port stays closed as a pending line's does in `erpc.toml`;
+/// the refusal, for one a deploy refuses, whose port stays closed too.
+pub(crate) fn udp_for_firewall(app: &App, record: &EnvDetail) -> Result<Option<Line>, CliError> {
+    let Some(l) = record
+        .lines
+        .iter()
+        .find(|l| l.kind == account::LineKind::Udp && !ended(&l.state))
+    else {
+        return Ok(None);
+    };
+    if udp_unpointed(l) {
+        return Ok(None);
+    }
+    udp_line(app, record, l).map(Some)
 }
 
 /// Who may reach SSH as the account keeps it: each address with its prefix
@@ -746,7 +920,7 @@ mod tests {
         // gRPC and Shreds are normally ended at once, and one still
         // suspended may come back with credit: said both ways, to act now,
         // never that credit cannot bring it back nor that it surely does.
-        // (A UDP Forwarding line is refused before.)
+        // (A UDP Forwarding line suspended is said as any other state.)
         for kind in ["grpc", "shreds"] {
             let said = hint(kind);
             assert!(
@@ -903,10 +1077,16 @@ mod tests {
         pending.lines[0].endpoint = None;
         let e = with_lines(&app(), &kept(pending)).expect_err("refused");
         assert!(e.message.contains("no endpoint yet"), "{}", e.message);
+        // A UDP Forwarding line is read as the account gives one: an
+        // endpoint in another line's form is not where it sends.
         let mut udp = record();
         udp.lines[0].kind = account::LineKind::Udp;
         let e = with_lines(&app(), &kept(udp)).expect_err("refused");
-        assert!(e.message.contains("UDP Forwarding"), "{}", e.message);
+        assert!(
+            e.message.contains("UDP Forwarding") && e.message.contains("not an IPv4 address"),
+            "{}",
+            e.message
+        );
     }
 
     #[test]
@@ -1012,7 +1192,7 @@ mod tests {
         let pins = dir.path().join("worker_account.json");
         let fake = Fake::new(fresh.clone());
         // Nothing in it stops the deploy before anything is deployed.
-        let m = ready(&app(), &kept(fresh)).expect("goes on");
+        let m = ready(&app(), &kept(fresh), false).expect("goes on");
         assert!(m.env["prod"].firewall.ssh_allow.is_empty());
         // The deploy writes who may reach SSH (the address it runs from),
         // records that the app runs, then the deploy.
@@ -1504,7 +1684,7 @@ mod tests {
     fn a_deploy_stops_before_anything_at_lists_erpc_would_not_put_on_the_server() {
         let mut ok = record();
         ok.facts.firewall = account::Firewall::new(vec!["198.51.100.7/32".to_owned()], Vec::new());
-        ready(&app(), &kept(ok)).expect("ready");
+        ready(&app(), &kept(ok), false).expect("ready");
         for (ssh, app_allow, said) in [
             // Everyone on the app's list, and no WAF in front of it.
             (vec!["198.51.100.7/32"], vec!["0.0.0.0/0"], "everyone"),
@@ -1516,7 +1696,7 @@ mod tests {
                 ssh.iter().map(|&a| a.to_owned()).collect(),
                 app_allow.iter().map(|&a: &&str| a.to_owned()).collect(),
             );
-            let e = ready(&app(), &kept(r)).expect_err("refused");
+            let e = ready(&app(), &kept(r), false).expect_err("refused");
             assert!(e.message.contains("nothing was deployed"), "{}", e.message);
             assert!(e.message.contains(said), "{}", e.message);
             assert!(e.hint.unwrap_or_default().contains("firewall deny"));
@@ -1554,11 +1734,11 @@ mod tests {
         let held = kept(r.clone());
         // Shown, and asked: with no terminal here, refused without --yes.
         let _ = crate::node::common::heard::take_printed();
-        let e = ready_shown(&app(), &held, &pins, false).expect_err("asked");
+        let e = ready_shown(&app(), &held, &pins, (false, false)).expect_err("asked");
         assert_eq!(e.code, Code::NeedsTerminal);
         let printed = crate::node::common::heard::take_printed().join("\n");
         assert!(printed.contains("198.51.100.30/32"), "{printed}");
-        ready_shown(&app(), &held, &pins, true).expect("--yes takes it");
+        ready_shown(&app(), &held, &pins, (true, false)).expect("--yes takes it");
         // A write the account refuses records nothing; one it takes does.
         let key = kept::pin_key("user-100001", "bot", "prod");
         let fake = Fake::new(r.clone());
@@ -1582,7 +1762,13 @@ mod tests {
             Some(vec!["198.51.100.30/32".to_owned()])
         );
         // Nothing new since: not asked again.
-        ready_shown(&app(), &kept(fake.env.borrow().clone()), &pins, false).expect("nothing new");
+        ready_shown(
+            &app(),
+            &kept(fake.env.borrow().clone()),
+            &pins,
+            (false, false),
+        )
+        .expect("nothing new");
         // Unpinned, it is forgotten too.
         kept::unpin(&pins, &key).expect("unpinned");
         assert_eq!(kept::app_seen(&pins, &key).expect("read"), None);
@@ -1638,5 +1824,340 @@ mod tests {
                 "::ffff:cb00:7108/128"
             ]
         );
+    }
+
+    const UDP_ID: &str = "5e3a9c71-2b8d-4f60-a1e7-3c9d0b4f8a26";
+
+    /// `record()` with its gone line as a UDP Forwarding line in `state`,
+    /// sending to `endpoint` (`None`: pending, pointed at no server) from
+    /// `sources` as the account gives them.
+    fn with_udp(state: &str, endpoint: Option<&str>, sources: Option<&[&str]>) -> EnvDetail {
+        let mut r = record();
+        r.lines[1] = serde_json::from_value(json!({
+            "id": UDP_ID, "kind": "udp", "hourly": true, "pending": endpoint.is_none(),
+            "state": state, "endpoint": endpoint, "sources": sources
+        }))
+        .expect("a line");
+        r
+    }
+
+    /// The UDP Forwarding line `with_lines` hands the app, if any.
+    fn udp_of(m: &Manifest) -> Option<Line> {
+        m.env["prod"]
+            .lines
+            .iter()
+            .find(|l| l.kind == LineKind::Udp)
+            .cloned()
+    }
+
+    #[test]
+    fn a_udp_line_pointed_at_the_server_is_handed_over_as_erpc_toml_hands_one() {
+        use crate::worker::firewall::{Ask, say_udp, udp_opening};
+        let given = ["198.51.100.21", " 198.51.100.20 ", "198.51.100.21", ""];
+        let m = with_lines(
+            &app(),
+            &kept(with_udp("active", Some("203.0.113.10:10001"), Some(&given))),
+        )
+        .expect("handed over");
+        let env = &m.env["prod"];
+        let line = udp_of(&m).expect("a UDP line");
+        // The app binds the port the line sends to, on every address, and
+        // the line is named by the account's id, billed as it says.
+        assert_eq!(line.endpoint, "0.0.0.0:10001");
+        assert_eq!(line.id, UDP_ID);
+        assert!(line.hourly);
+        assert!(
+            env.line_vars()
+                .any(|v| v == ("SHREDS_UDP_BIND", "0.0.0.0:10001"))
+        );
+        // Each source read as IPv4, sorted, once; an empty one names none.
+        let sources: Vec<std::net::Ipv4Addr> = ["198.51.100.20", "198.51.100.21"]
+            .map(|a| a.parse().expect("an address"))
+            .to_vec();
+        assert_eq!(line.sources, sources);
+        // The firewall opens its port to them, as for erpc.toml's line.
+        let opening = udp_opening(env, false).expect("opened");
+        assert_eq!((opening.port, &opening.allow), (10001, &sources));
+        assert!(!opening.any_source);
+        // None named: the port stays closed, unless --udp-any-source, as
+        // for erpc.toml's line; and what is said names the account and
+        // the flag a deploy there takes, never --udp.
+        for sources in [None, Some(&[][..]), Some(&[" "][..])] {
+            let m = with_lines(
+                &app(),
+                &kept(with_udp("active", Some("203.0.113.10:10001"), sources)),
+            )
+            .expect("handed over");
+            let env = &m.env["prod"];
+            assert!(udp_line_unnamed(env), "{sources:?}");
+            assert_eq!(udp_opening(env, false), None, "{sources:?}");
+            let any = udp_opening(env, true).expect("open to any");
+            assert!(any.any_source && any.allow.is_empty() && any.port == 10001);
+            let scope = app().scope();
+            let closed = say_udp(
+                env,
+                Ask {
+                    udp_any_source: false,
+                    scope: &scope,
+                },
+            );
+            assert!(
+                closed.contains("the ERPC account names no address")
+                    && closed.contains(&format!("`erpc worker deploy{scope} --udp-any-source`")),
+                "{closed}"
+            );
+            assert!(
+                !closed.contains("--udp ") && !closed.contains("user-api"),
+                "{closed}"
+            );
+            let open = say_udp(
+                env,
+                Ask {
+                    udp_any_source: true,
+                    scope: &scope,
+                },
+            );
+            assert!(
+                open.contains("any IPv4 address") && open.contains("the ERPC account names none"),
+                "{open}"
+            );
+        }
+        // An erpc.toml line says user-api, as before.
+        let unnamed = with_lines(
+            &app(),
+            &kept(with_udp("active", Some("203.0.113.10:10001"), None)),
+        )
+        .expect("handed over");
+        let mut toml = unnamed.env["prod"].clone();
+        toml.account = false;
+        let scope = app().scope();
+        let said = say_udp(
+            &toml,
+            Ask {
+                udp_any_source: false,
+                scope: &scope,
+            },
+        );
+        assert!(
+            said.contains("user-api") && said.contains("--udp --udp-any-source"),
+            "{said}"
+        );
+    }
+
+    /// Whether `env`'s UDP Forwarding line names no address it sends from.
+    fn udp_line_unnamed(env: &erpc_worker::manifest::Env) -> bool {
+        env.lines
+            .iter()
+            .any(|l| l.kind == LineKind::Udp && l.sources.is_empty())
+    }
+
+    #[test]
+    fn a_udp_line_a_deploy_cannot_hand_over_stops_it_before_anything_and_ends_nothing() {
+        let refused = |r: EnvDetail| {
+            let e = with_lines(&app(), &kept(r)).expect_err("refused");
+            assert!(e.message.contains("nothing was deployed"), "{}", e.message);
+            let hint = e.hint.clone().unwrap_or_default();
+            for end in ["end it", "cancel", "ended on"] {
+                assert!(!hint.contains(end), "{end}: {hint}");
+            }
+            e
+        };
+        // Pointed at no server, whatever its state: erpc cannot point one
+        // there, and it is not said to come up by itself.
+        for state in ["active", "provisioning", "applying"] {
+            let e = refused(with_udp(state, None, None));
+            assert!(
+                e.message.contains("pointed at no server yet") && e.message.contains(UDP_ID),
+                "{state}: {}",
+                e.message
+            );
+            assert!(!e.message.contains("being set up"), "{}", e.message);
+            assert!(e.hint.unwrap_or_default().contains("ERPC support"));
+        }
+        let mut empty = with_udp("active", Some(" "), None);
+        empty.lines[1].pending = false;
+        assert!(refused(empty).message.contains("pointed at no server yet"));
+        // Pointed, and not active: said by its state, as any line.
+        let e = refused(with_udp("maintenance", Some("203.0.113.10:10001"), None));
+        assert!(e.message.contains("in state maintenance"), "{}", e.message);
+        let e = refused(with_udp("applying", Some("203.0.113.10:10001"), None));
+        assert!(e.message.contains("still being set up"), "{}", e.message);
+        // Where it sends, not an IPv4 address and a port above 0.
+        for endpoint in [
+            "203.0.113.10",
+            "203.0.113.10:0",
+            "203.0.113.10:99999",
+            "[2001:db8::1]:10001",
+            "udp.example.net:10001",
+        ] {
+            let e = refused(with_udp("active", Some(endpoint), None));
+            assert!(
+                e.message.contains("not an IPv4 address and port") && e.message.contains(endpoint),
+                "{endpoint}: {}",
+                e.message
+            );
+        }
+        // Another server than the one the record names, whose firewall the
+        // deploy opens: stopped, saying both.
+        let e = refused(with_udp("active", Some("198.51.100.66:10001"), None));
+        assert!(
+            e.message.contains("198.51.100.66:10001") && e.message.contains("at 203.0.113.10"),
+            "{}",
+            e.message
+        );
+        assert!(e.hint.unwrap_or_default().contains("ERPC support"));
+        // A server address that is not IPv4 is no line's destination.
+        let mut named = with_udp("active", Some("203.0.113.10:10001"), None);
+        named.facts.host = Some("worker.example.net".to_owned());
+        let e = refused(named);
+        assert!(e.message.contains("worker.example.net"), "{}", e.message);
+        // A source that is not an IPv4 address: said, cleaned, and nothing
+        // opened for any of them.
+        for (bad, said) in [
+            ("198.51.100.300", "`198.51.100.300`"),
+            ("2001:db8::1", "`2001:db8::1`"),
+            ("198.51.100.1\u{1b}[2K", "`198.51.100.1[2K`"),
+        ] {
+            let e = refused(with_udp(
+                "active",
+                Some("203.0.113.10:10001"),
+                Some(&["198.51.100.20", bad]),
+            ));
+            assert!(
+                e.message.contains("not an IPv4 address") && e.message.contains(said),
+                "{}",
+                e.message
+            );
+            assert!(!e.message.contains('\u{1b}'), "{}", e.message);
+        }
+        // Its port is SSH's (22, or the one the record gives) or the app's
+        // own: refused, with no flag a deploy there does not take.
+        let mut ssh = with_udp("active", Some("203.0.113.10:2222"), None);
+        ssh.facts.ssh_port = Some(2222);
+        for (r, taken) in [
+            (
+                with_udp("active", Some("203.0.113.10:22"), None),
+                "SSH port",
+            ),
+            (ssh, "SSH port"),
+            (
+                with_udp("active", Some("203.0.113.10:8080"), None),
+                "the app's own port",
+            ),
+        ] {
+            let e = refused(r);
+            assert!(e.message.contains(taken), "{}", e.message);
+            assert!(!e.hint.unwrap_or_default().contains("--udp-port"));
+        }
+        // Two of them: refused, not the last one taken.
+        let mut twice = with_udp("active", Some("203.0.113.10:10001"), None);
+        twice.lines[0] = twice.lines[1].clone();
+        assert!(refused(twice).message.contains("two udp lines"));
+    }
+
+    #[test]
+    fn udp_any_source_is_taken_on_a_deploy_there_only_with_a_udp_line_in_use() {
+        // Before the record is read, it is taken; the flags that start or
+        // point a line are not.
+        let any = Where {
+            udp_any_source: true,
+            ..Where::default()
+        };
+        refuse_options(&any, &app()).expect("taken");
+        for at in [
+            Where {
+                lines: vec![(LineKind::Udp, None)],
+                ..any.clone()
+            },
+            Where {
+                udp_port: Some(20_000),
+                ..any.clone()
+            },
+            Where {
+                udp_region: Some("tokyo".to_owned()),
+                ..any.clone()
+            },
+        ] {
+            let e = refuse_options(&at, &app()).expect_err("refused");
+            assert!(e.message.contains("UDP Forwarding"), "{}", e.message);
+        }
+        // Once it is read: refused when it holds no UDP line, before
+        // anything is deployed; taken when it holds one in use. (Lists
+        // erpc puts on the server as they are.)
+        let lists = |mut r: EnvDetail| {
+            r.facts.firewall =
+                account::Firewall::new(vec!["198.51.100.7/32".to_owned()], Vec::new());
+            r
+        };
+        let e = ready(&app(), &kept(lists(record())), true).expect_err("refused");
+        assert_eq!(e.code, Code::Usage);
+        assert!(
+            e.message.contains("--udp-any-source")
+                && e.message.contains("holds none")
+                && e.message.contains("nothing was deployed"),
+            "{}",
+            e.message
+        );
+        assert!(
+            e.hint
+                .unwrap_or_default()
+                .contains("deploy without --udp-any-source")
+        );
+        ready(&app(), &kept(lists(record())), false).expect("not asked");
+        let pointed = with_udp("active", Some("203.0.113.10:10001"), None);
+        let m = ready(&app(), &kept(lists(pointed)), true).expect("taken");
+        assert!(udp_of(&m).is_some());
+        // A cancelled one is ended: none in use.
+        let mut cancelled = with_udp("active", Some("203.0.113.10:10001"), None);
+        cancelled.lines[1].state = account::State::from("cancelled");
+        let e = ready(&app(), &kept(lists(cancelled)), true).expect_err("refused");
+        assert!(e.message.contains("holds none"), "{}", e.message);
+    }
+
+    #[test]
+    fn the_firewall_commands_open_a_pointed_udp_lines_port_whatever_its_state() {
+        let found = |r: &EnvDetail| udp_for_firewall(&app(), r);
+        // None, or one pointed at no server: no port.
+        assert_eq!(found(&record()).expect("read"), None);
+        assert_eq!(
+            found(&with_udp("provisioning", None, None)).expect("read"),
+            None
+        );
+        // Pointed at the server, active or not: its port, to its sources.
+        for state in ["active", "maintenance", "suspended"] {
+            let line = found(&with_udp(
+                state,
+                Some("203.0.113.10:10001"),
+                Some(&["198.51.100.20"]),
+            ))
+            .expect("read")
+            .expect("a line");
+            assert_eq!(line.endpoint, "0.0.0.0:10001", "{state}");
+            assert_eq!(line.sources.len(), 1, "{state}");
+        }
+        // Ended: none.
+        assert_eq!(
+            found(&with_udp("cancelled", Some("203.0.113.10:10001"), None)).expect("read"),
+            None
+        );
+        // One a deploy refuses for where it sends: the refusal, said.
+        let e =
+            found(&with_udp("active", Some("198.51.100.66:10001"), None)).expect_err("elsewhere");
+        assert!(e.message.contains("198.51.100.66:10001"), "{}", e.message);
+    }
+
+    #[tokio::test]
+    async fn a_udp_line_pointed_elsewhere_during_the_build_hands_nothing_over() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let pins = dir.path().join("worker_account.json");
+        let pointed = with_udp("active", Some("203.0.113.10:10001"), None);
+        let held = kept(pointed.clone());
+        let fake = Fake::new(pointed);
+        fake.env.borrow_mut().lines[1].endpoint = Some("198.51.100.66:10001".to_owned());
+        let mut d = Deploying::new(&fake, "bot", &held, pins);
+        let e = d.record_runs(&app()).await.expect_err("refused");
+        assert!(e.message.contains("were not handed over"), "{}", e.message);
+        assert!(e.message.contains("198.51.100.66:10001"), "{}", e.message);
+        assert!(fake.written.borrow().is_empty());
     }
 }

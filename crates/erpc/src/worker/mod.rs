@@ -461,7 +461,10 @@ pub(crate) enum Action {
         /// The ERPC region the shreds are sent from (default: the server's).
         #[arg(long, value_name = "REGION", requires = "udp")]
         udp_region: Option<String>,
-        /// Open the UDP port to any IPv4 address when ERPC names no address the line sends from. Without this the port then stays closed: a port open to any address takes in whatever anyone sends it, and the firewall is all that tells the line's shreds from a stranger's.
+        /// Open the UDP port to any IPv4 address when ERPC names no address the line sends from, for this deploy: with --udp, or alone for an environment kept in the ERPC account, whose record holds the UDP Forwarding line. Without this the port then stays closed: a port open to any address takes in whatever anyone sends it, and the firewall is all that tells the line's shreds from a stranger's.
+        // Without --udp it is taken for an environment kept in the ERPC
+        // account alone: a command line refused for it is read again
+        // without the requirement ([`any_source_alone`]).
         #[arg(long, requires = "udp")]
         udp_any_source: bool,
         /// For a new environment: keep its server facts in this 1Password
@@ -662,6 +665,38 @@ pub(crate) enum Action {
     },
 }
 
+/// `command`, with `erpc worker deploy --udp-any-source` not requiring
+/// `--udp`: how a command line refused for want of `--udp` is read again,
+/// and taken only when [`any_source_for_account`] says so.
+pub(crate) fn any_source_alone(command: clap::Command) -> clap::Command {
+    command.mut_subcommand("worker", |worker| {
+        worker.mut_subcommand("deploy", |deploy| {
+            deploy.mut_arg("udp_any_source", |a| {
+                a.requires(clap::builder::Resettable::Reset)
+            })
+        })
+    })
+}
+
+/// Whether `action` is `erpc worker deploy --udp-any-source` without
+/// `--udp` for an environment `erpc.toml` keeps in the ERPC account: there
+/// it applies to the UDP Forwarding line the account's record holds, which
+/// a deploy there takes in place of `--udp` ([`deploy_account::ready`]
+/// refuses it when the record holds none in use). Anywhere else, and when
+/// `erpc.toml` cannot be read, it is not.
+pub(crate) fn any_source_for_account(action: &Action) -> bool {
+    let Action::Deploy {
+        app,
+        udp: false,
+        udp_any_source: true,
+        ..
+    } = action
+    else {
+        return false;
+    };
+    load(&app.dir).is_ok_and(|(_, m)| account::kept_there(&m, &app.env))
+}
+
 /// `erpc worker deploy` of an environment kept in the account, through
 /// `api`, with this machine's pins at `pins`: refused, or what changed in
 /// its app's list said and agreed to ([`crate::worker::deploy_account::ready_shown`]),
@@ -674,7 +709,7 @@ async fn deploy_kept<A: crate::worker::account::Account>(
     (api, kept): (&A, &crate::worker::account::Kept),
     pins: &Path,
 ) -> Outcome {
-    match crate::worker::deploy_account::ready_shown(app, kept, pins, yes) {
+    match crate::worker::deploy_account::ready_shown(app, kept, pins, (yes, at.udp_any_source)) {
         Ok(m) => {
             let at = deploy::Where {
                 kept: Some(m),
@@ -4537,6 +4572,30 @@ mod tests {
         .await;
         assert!(
             matches!(&said, Outcome::Error(e) if e.code == crate::cli::error::Code::NeedsTerminal),
+            "{said:?}"
+        );
+        assert!(fake.log.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_deploy_kept_in_the_account_refuses_udp_any_source_with_no_udp_line_before_it_acts() {
+        use crate::worker::account::stand_in::Fake;
+        let dir = tempfile::tempdir().expect("a directory");
+        let pins = dir.path().join("worker_account.json");
+        let kept = kept_with(&[]);
+        let fake = Fake::new(kept.record.clone());
+        let app = super::App::at(dir.path().join("bot").to_str().expect("a path"), "prod");
+        // The record holds no UDP Forwarding line: refused once it is read,
+        // before the deploy acts, under --yes too.
+        let at = super::deploy::Where {
+            udp_any_source: true,
+            ..super::deploy::Where::default()
+        };
+        let said = super::deploy_kept(false, &app, at, true, (&fake, &kept), &pins).await;
+        assert!(
+            matches!(&said, Outcome::Error(e)
+                if e.code == crate::cli::error::Code::Usage
+                    && e.message.contains("--udp-any-source")),
             "{said:?}"
         );
         assert!(fake.log.borrow().is_empty());

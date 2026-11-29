@@ -12,6 +12,49 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Added
+
+- `erpc worker deploy` to an environment kept in the ERPC account hands the
+  app a UDP Forwarding line the account's record holds once it is active and
+  pointed at the server: `SHREDS_UDP_BIND` as `0.0.0.0:<port>`, the port the
+  line sends to, with that port opened in the server's firewall, for IPv4
+  only, to the addresses the record says the line sends from (none named:
+  closed, unless `--udp-any-source`). There `--udp-any-source` is taken
+  without `--udp`, only while the record holds such a line; refused once the
+  record is read otherwise. A line pointed at no server, sending to another
+  address than the server the record names, sending to SSH's port or
+  `run.port`, or naming a sending address that is not IPv4 stops the deploy
+  before anything is built or shipped, as the record's other refusals do,
+  with the line's id and ERPC support, and never a word to end it. A deploy there still starts and points no UDP
+  Forwarding line: `--udp`, `--udp-port` and `--udp-region` stay refused.
+- `erpc worker move --to account` takes in a UDP Forwarding line pointed at
+  the server, by its product id, as it takes the other lines. What the
+  account then answers for it must be active, send to the moved server's
+  address and name its sending addresses as IPv4 addresses, or the move
+  stops part way with `erpc.toml` as it was. A line pointed at no server yet
+  is refused before anything is written, with `erpc worker deploy --udp`
+  to point it first.
+
+### Changed
+
+- `erpc worker firewall list`, `allow`, `deny` and `sync` of an environment
+  kept in the ERPC account put the port of the UDP Forwarding line its
+  record holds, pointed at the server, on the server as a deploy there opens
+  it, to the addresses the record names, whatever the line's state; one
+  pointed at no server has none, and one sending elsewhere, or given in a
+  form erpc does not read, has its port closed, said as a warning. `list`
+  shows the port, and `list --json` answers `udp` there as it does for an
+  environment kept in `erpc.toml`.
+- For an environment kept in `erpc.toml`, or a directory with none,
+  `erpc worker deploy --udp-any-source` without `--udp` is refused as
+  before, in clap's same words and with the same exit status (2).
+- What erpc says of UDP Forwarding on the ERPC account's path follows: the
+  move's note before its yes, a deploy's refusal of the options it does not
+  take, the hint for a missing `SHREDS_UDP_BIND`, the first deploy's note
+  (a deploy there starts no UDP Forwarding line yet), the firewall's lines
+  for a line that names no sending address (the account names none;
+  `deploy --udp-any-source` opens it), and `--udp-any-source`'s help.
+
 ## [0.1.0-rc.9] - 2026-11-28
 
 ### Added

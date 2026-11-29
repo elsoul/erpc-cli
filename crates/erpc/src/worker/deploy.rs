@@ -725,26 +725,36 @@ where
 /// The ports of the server a UDP Forwarding line's port is checked
 /// against.
 #[derive(Debug, Default)]
-struct Ports {
+pub(crate) struct Ports {
     /// SSH's.
-    ssh: u16,
+    pub(crate) ssh: u16,
     /// The app's own (`run.port`).
-    run: Option<u16>,
+    pub(crate) run: Option<u16>,
     /// The UDP ports the server's other workers receive on, by worker, as
     /// its firewall has them.
-    others_udp: Vec<(String, u16)>,
+    pub(crate) others_udp: Vec<(String, u16)>,
 }
 
-/// Refuses a UDP port the server has in use already: SSH's, the app's own
-/// (`run.port`), or the one another worker on the server receives on.
-fn udp_port_free(port: u16, ports: &Ports) -> Result<(), CliError> {
-    let taken = if port == ports.ssh {
-        t!("worker_deploy.line.udp_port_ssh")
+/// What of the server has UDP port `port` in use already, said: SSH's, the
+/// app's own (`run.port`), or the one another worker on the server receives
+/// on; `None` when nothing does.
+pub(crate) fn udp_port_taken(port: u16, ports: &Ports) -> Option<String> {
+    if port == ports.ssh {
+        Some(t!("worker_deploy.line.udp_port_ssh"))
     } else if ports.run == Some(port) {
-        t!("worker_deploy.line.udp_port_app")
-    } else if let Some((worker, _)) = ports.others_udp.iter().find(|(_, p)| *p == port) {
-        t!("worker_deploy.line.udp_port_worker", worker)
+        Some(t!("worker_deploy.line.udp_port_app"))
     } else {
+        ports
+            .others_udp
+            .iter()
+            .find(|(_, p)| *p == port)
+            .map(|(worker, _)| t!("worker_deploy.line.udp_port_worker", worker))
+    }
+}
+
+/// Refuses a UDP port the server has in use already ([`udp_port_taken`]).
+fn udp_port_free(port: u16, ports: &Ports) -> Result<(), CliError> {
+    let Some(taken) = udp_port_taken(port, ports) else {
         return Ok(());
     };
     Err(CliError::new(
@@ -1197,7 +1207,10 @@ fn sources_said(sources: &[Ipv4Addr]) -> String {
 /// in what the record says. One that is pending has nothing to read yet; a
 /// read that fails (a source that is not an IPv4 address is one), or a
 /// line user-api no longer lists, is said, and the record kept. `session`
-/// is asked for only when there is a line to read.
+/// is asked for only when there is a line to read. An environment kept in
+/// the ERPC account has none to read here: its line is the account's, read
+/// with its record before the deploy began, and user-api knows it by no
+/// number of its own.
 async fn refresh_udp_sources<S>(
     session: impl FnOnce() -> S,
     env: &mut Env,
@@ -1210,7 +1223,7 @@ where
     let Some(line) = env
         .lines
         .iter()
-        .find(|l| l.kind == LineKind::Udp && !l.is_pending())
+        .find(|l| l.kind == LineKind::Udp && !l.is_pending() && !env.account)
         .cloned()
     else {
         return Ok(());
@@ -2165,9 +2178,11 @@ fn app_ready_in(
             .join(", ");
         // A line's setting comes from the line's flag, not from a secret.
         let hint = match LineKind::ALL.into_iter().find(|k| k.setting() == first) {
-            // An environment kept in the account takes no UDP Forwarding
-            // line yet, and another line's flag only before its first
-            // deploy there: its lines are the account's.
+            // A deploy to an environment kept in the account starts no UDP
+            // Forwarding line yet (it hands the app one the account's
+            // record holds, pointed at the server), and takes another
+            // line's flag only before its first deploy there: its lines
+            // are the account's.
             Some(LineKind::Udp) if at.kept.is_some() => {
                 t!("worker_deploy_account.missing_udp_line_hint", first)
             }
@@ -2585,7 +2600,8 @@ async fn run<A: Account>(
         lines(at, &ports, &server, &mut env, step).await
     };
     // A UDP Forwarding line on record that was not asked for again still
-    // sends: where from is read again, since ERPC may have moved it.
+    // sends: where from is read again, since ERPC may have moved it (one
+    // the ERPC account's record names, with that record).
     if lined.is_ok() && !udp_asked {
         refresh_udp_sources(Api::open, &mut env, &kept, say).await?;
     }
@@ -3123,7 +3139,8 @@ mod tests {
 
     /// An environment kept in the account: a setting a line gives, missing,
     /// names the line's flag, which starts one there before its first
-    /// deploy; a UDP Forwarding line's says erpc does not start one there.
+    /// deploy; a UDP Forwarding line's says erpc does not start one there,
+    /// and hands the app one the record holds pointed at the server.
     #[test]
     fn a_missing_line_setting_of_an_environment_kept_in_the_account_names_what_starts_it() {
         use super::{Where, app_ready_in};
@@ -3141,7 +3158,7 @@ mod tests {
             ),
             (
                 "SHREDS_UDP_BIND",
-                "erpc does not start a UDP Forwarding line there yet".to_owned(),
+                "erpc does not start one there yet; it hands the app one the record holds pointed at the server".to_owned(),
             ),
         ] {
             let text = format!(
@@ -5380,6 +5397,19 @@ mod tests {
         super::refresh_udp_sources(never, &mut pending, &record, &quiet)
             .await
             .expect("nothing to do");
+        // A pointed line the ERPC account's record names was read with that
+        // record: user-api is not asked, and nothing is kept here.
+        let mut kept = Env {
+            account: true,
+            lines: vec![udp_line("0.0.0.0:10001", &["198.51.100.20"])],
+            ..Env::default()
+        };
+        let before = kept.clone();
+        let never = || async { panic!("no session is needed for the account's line") };
+        super::refresh_udp_sources(never, &mut kept, &record, &quiet)
+            .await
+            .expect("nothing to do");
+        assert_eq!(kept, before);
     }
 
     #[tokio::test]

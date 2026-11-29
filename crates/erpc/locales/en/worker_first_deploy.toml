@@ -7,7 +7,7 @@ question = "Run {app} on a new {worker} in your ERPC account, for environment {e
 note = "Running {app} on a new {worker} in your ERPC account, for environment {env}, in {region}, at €{price} an hour from ERPC Credit. It is charged by the hour until it is ended, one hour at the least. erpc.toml keeps environment {env} in the ERPC account from then on (`account = true`), and this deploy waits for it to be ready, logs in to it once after a yes at this terminal, and deploys to it. To end it from erpc: `erpc worker delete --release-server{scope}`, at a terminal, which deletes the environment's record with it, and the app's when it is the app's last environment there."
 new_option = "Start a new hourly ERPC Worker in your ERPC account (the cheapest size, near {region}), with its price shown first"
 as_before = "environment {env} is kept in erpc.toml, as before, and not in the ERPC account: {why}"
-why_lines = "a deploy of an environment kept in the ERPC account takes no UDP Forwarding line, and no --forget-line, yet"
+why_lines = "a deploy of an environment kept in the ERPC account starts no UDP Forwarding line, and takes no --forget-line, yet"
 free_one = "{worker} in {region}"
 free_none = "nothing"
 plan_not_free = "{worker} in {region}, the size --plan names, is not free now (free now: {free}); nothing was started"

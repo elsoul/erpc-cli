@@ -136,7 +136,7 @@ fn way(env: Option<&Env>, at: &Where, (json, terminal): (bool, bool)) -> Way {
     if !at.new_vps && !terminal {
         return Way::AsBefore;
     }
-    // The account's deploy takes no UDP Forwarding line yet; the other
+    // The account's deploy starts no UDP Forwarding line yet; the other
     // data lines are started in the account.
     if udp_or_forget(at) {
         return Way::Said(Why::Lines);
@@ -148,7 +148,10 @@ fn way(env: Option<&Env>, at: &Where, (json, terminal): (bool, bool)) -> Way {
 }
 
 /// Whether `at` asks for a UDP Forwarding line, or one of its options, or
-/// forgets a line: what a deploy the account way does not take yet.
+/// forgets a line: what a deploy the account way does not start with yet.
+/// `--udp-any-source` alone, which a deploy there takes for a UDP
+/// Forwarding line the record holds, goes on to that deploy as before
+/// ([`crate::worker::deploy_account::ready`]).
 fn udp_or_forget(at: &Where) -> bool {
     at.lines.iter().any(|(kind, _)| *kind == LineKind::Udp)
         || at.udp_port.is_some()
@@ -519,8 +522,9 @@ async fn resume(
 ) -> Result<Next, CliError> {
     let mut start = at.clone();
     after_started(&mut start);
-    // What a deploy there does not take is refused as before, unread; a
-    // UDP Forwarding line among them.
+    // What a deploy there does not take goes on as before, unread, to be
+    // refused there; a UDP Forwarding line's options among them, and
+    // `--udp-any-source`, which that deploy checks against the record.
     if udp_or_forget(at) || crate::worker::deploy_account::refuse_options(&start, app).is_err() {
         return Ok(Next::without_lines(First::AsBefore));
     }

@@ -21,8 +21,9 @@
 //!
 //! It refuses what it cannot carry over whole: a start with no outcome yet
 //! (whose purchase the account would lose track of), a UDP Forwarding line
-//! (whose source addresses the account does not give yet, which the
-//! server's firewall needs), an environment a 1Password item keeps (which
+//! pointed at no server yet (which erpc cannot point once it is kept there,
+//! and the move takes in one pointed at the server, checked as the deploy
+//! after reads it), an environment a 1Password item keeps (which
 //! every checkout reads, and which would have to tell all of them), and an
 //! account that does not yet let this sign-in end the servers and lines of
 //! an environment kept there (a moved environment could then not be ended).
@@ -100,6 +101,20 @@ fn number(id: &str, what: &str) -> Result<u64, CliError> {
         .ok_or_else(|| failed(t!("worker_move.not_a_number", what, id)))
 }
 
+/// The UDP Forwarding line `env` has on record pointed at no server yet:
+/// moved so, it would stay so, since a deploy to an environment kept in the
+/// account cannot point one yet.
+fn unpointed_udp(env: &Env) -> Option<&erpc_worker::manifest::Line> {
+    env.lines
+        .iter()
+        .find(|l| l.kind == LineKind::Udp && l.is_pending())
+}
+
+/// The refusal of [`unpointed_udp`]'s `line` of environment `env`.
+fn unpointed_said(env: &str, line: &erpc_worker::manifest::Line) -> String {
+    t!("worker_move.udp", env, id = line.id.as_str())
+}
+
 /// What moving environment `env_name` of `m`, its facts `env` as
 /// `erpc.toml` has them, takes to the account, or why it cannot be moved.
 pub(crate) fn plan(m: &Manifest, env_name: &str, env: &Env) -> Result<Plan, CliError> {
@@ -112,8 +127,11 @@ pub(crate) fn plan(m: &Manifest, env_name: &str, env: &Env) -> Result<Plan, CliE
         ))
         .hint(t!("worker_move.starting_hint", env = env_name)));
     }
-    if env.lines.iter().any(|l| l.kind == LineKind::Udp) {
-        return Err(failed(t!("worker_move.udp", env = env_name)));
+    // A UDP Forwarding line pointed at no server would stay so once moved:
+    // a deploy there cannot point one yet (refused, with how to point it,
+    // before this is planned).
+    if let Some(line) = unpointed_udp(env) {
+        return Err(failed(unpointed_said(env_name, line)));
     }
     // A backup's keys would go into the account's record, where deleting
     // the environment does not revoke them.
@@ -133,7 +151,8 @@ pub(crate) fn plan(m: &Manifest, env_name: &str, env: &Env) -> Result<Plan, CliE
                 LineKind::Grpc => account::LineKind::Grpc,
                 LineKind::Shreds => account::LineKind::Shreds,
                 LineKind::Unlimited => account::LineKind::Unlimited,
-                LineKind::Udp => unreachable!("refused above"),
+                // Pointed at the server: one pending is refused above.
+                LineKind::Udp => account::LineKind::Udp,
             };
             Ok((kind, number(&l.id, l.kind.label())?))
         })
@@ -791,6 +810,12 @@ pub(crate) async fn run(json: bool, app: &App, yes: bool) -> Result<(Value, Stri
         return Err(failed(t!("worker_move.backup", env = app.env.as_str()))
             .hint(t!("worker_move.backup_hint", scope = app.scope())));
     }
+    // A UDP Forwarding line pointed at no server: a deploy here points it
+    // first.
+    if let Some(line) = unpointed_udp(&in_file) {
+        return Err(failed(unpointed_said(&app.env, line))
+            .hint(t!("worker_move.udp_hint", scope = app.scope())));
+    }
     let mut plan = plan(&file, &app.env, &in_file)?;
     plan.scope = app.scope();
     ask(app, &plan, yes, json)?;
@@ -1164,6 +1189,11 @@ mod tests {
         lose_adopt_once: RefCell<bool>,
         /// The servers the price was asked of, by kind and number.
         priced_for: RefCell<Vec<(ServerKind, u64)>>,
+        /// What the account answers of a UDP Forwarding line taken in,
+        /// over its row: where it sends, whether it is pending, where it
+        /// sends from. None: pointed at 203.0.113.10:10001, from
+        /// 198.51.100.20.
+        udp_answer: Option<Value>,
     }
 
     /// How a call cut off fails: with no answer, its sign-in's session
@@ -1222,10 +1252,25 @@ mod tests {
                 .borrow()
                 .iter()
                 .map(|(kind, _)| {
-                    json!({ "id": "c47a1e09-3b6d-4c28-a5f1-98e2d0b7a314", "kind": kind,
-                            "hourly": true, "pending": false,
+                    let mut row = json!({ "id": "c47a1e09-3b6d-4c28-a5f1-98e2d0b7a314",
+                            "kind": kind, "hourly": true, "pending": false,
                             "state": self.line_state.unwrap_or("active"),
-                            "endpoint": endpoint })
+                            "endpoint": endpoint });
+                    // A UDP Forwarding line: where it sends, as the account
+                    // gives it, and where it sends from.
+                    if kind == "udp" {
+                        row["endpoint"] = json!("203.0.113.10:10001");
+                        row["sources"] = json!(["198.51.100.20"]);
+                        for (k, v) in self
+                            .udp_answer
+                            .iter()
+                            .filter_map(Value::as_object)
+                            .flatten()
+                        {
+                            row[k] = v.clone();
+                        }
+                    }
+                    row
                 })
                 .chain(self.held_lines.iter().cloned())
                 .collect();
@@ -1584,13 +1629,27 @@ mod tests {
         );
         let e = plan(&starting, "prod", &starting.env["prod"]).expect_err("refused");
         assert!(e.message.contains("no outcome yet"), "{}", e.message);
-        // A UDP Forwarding line.
+        // A UDP Forwarding line pointed at no server yet: once moved,
+        // nothing could point it.
         let udp = manifest(
             "host = \"203.0.113.10\"\n\
-             lines = [{ kind = \"udp\", id = \"300003\", endpoint = \"0.0.0.0:10001\", hourly = true }]\n",
+             lines = [{ kind = \"udp\", id = \"300003\", endpoint = \"\", hourly = true }]\n",
         );
         let e = plan(&udp, "prod", &udp.env["prod"]).expect_err("refused");
-        assert!(e.message.contains("UDP Forwarding"), "{}", e.message);
+        assert!(
+            e.message.contains("UDP Forwarding line 300003")
+                && e.message.contains("pointed at no server yet"),
+            "{}",
+            e.message
+        );
+        // One pointed at the server is taken in, by its number, as udp.
+        let pointed = manifest(
+            "host = \"203.0.113.10\"\n\
+             lines = [{ kind = \"udp\", id = \"300004\", endpoint = \"0.0.0.0:10001\", hourly = true, \
+             sources = [\"198.51.100.20\"] }]\n",
+        );
+        let planned = plan(&pointed, "prod", &pointed.env["prod"]).expect("a plan");
+        assert_eq!(planned.lines, [(account::LineKind::Udp, 300_004)]);
     }
 
     #[test]
@@ -2677,7 +2736,7 @@ mod tests {
             kept: _,
         } = Where::default();
         let app = App::at("apps/bot", "prod");
-        let refused: [(&str, Set); 20] = [
+        let refused: [(&str, Set); 19] = [
             ("--host", |w| w.host = Some("203.0.113.10".to_owned())),
             ("--user", |w| w.user = Some("ubuntu".to_owned())),
             ("--port", |w| w.port = Some(2222)),
@@ -2704,7 +2763,6 @@ mod tests {
             ("--udp-region", |w| {
                 w.udp_region = Some("frankfurt".to_owned());
             }),
-            ("--udp-any-source", |w| w.udp_any_source = true),
             ("--vault", |w| w.vault = Some("Private".to_owned())),
             ("--inline", |w| w.inline = true),
             ("--forget-line", |w| {
@@ -2773,6 +2831,8 @@ mod tests {
                             "its server cannot be chosen, no line can be taken off the record, nor added once it is deployed to",
                             "a deploy cannot bring it back into erpc.toml or 1Password",
                             "a deploy is refused while a line on the account's record that has not ended is not active",
+                            "--udp-any-source only while the account's record holds a UDP Forwarding line in use",
+                            "and while a UDP Forwarding line there is pointed at no server or at another than the environment's",
                         ],
                     ),
                     (
@@ -2844,6 +2904,8 @@ mod tests {
                             "サーバーを選ぶことも、回線を記録から外すことも、デプロイした後に回線を足すこともできず",
                             "deploy で erpc.toml や 1Password に戻すこともできません",
                             "アカウントの記録に、終了しておらず active でもない回線がある間は、deploy は断られます",
+                            "--udp-any-source はアカウントの記録に使用中の UDP Forwarding 回線がある間だけ受け",
+                            "UDP Forwarding 回線がどのサーバーにも向いていないか、環境のサーバー以外に向いている間も同じです",
                         ],
                     ),
                     (
@@ -2917,6 +2979,8 @@ mod tests {
                             "无法选择其服务器，无法将线路从记录中移除，部署之后也无法添加线路",
                             "deploy 也无法再把它改回由 erpc.toml 或 1Password 保管",
                             "账户记录中有尚未终止且不处于 active 的线路时，deploy 会被拒绝",
+                            "只有在账户记录中有正在使用的 UDP Forwarding 线路时才接受 --udp-any-source",
+                            "其中的 UDP Forwarding 线路尚未指向任何服务器或指向该环境服务器以外的地方时也是如此",
                         ],
                     ),
                     (
@@ -2988,6 +3052,8 @@ mod tests {
                             "сервер нельзя выбрать, линию нельзя убрать из записей, а после развёртывания и добавить",
                             "а deploy не может вернуть окружение в erpc.toml или 1Password",
                             "deploy отклоняется, пока в записи аккаунта есть незавершённая линия не в состоянии active",
+                            "--udp-any-source — только пока в записи аккаунта есть используемая линия UDP Forwarding",
+                            "пока линия UDP Forwarding в ней не направлена ни на один сервер или направлена не на сервер окружения",
                         ],
                     ),
                     (
@@ -3061,7 +3127,9 @@ mod tests {
                     "{lang:?}: {command} not said: {loses}"
                 );
             }
-            // The deploy part names every option refused there.
+            // The deploy part names every option refused there, and
+            // --udp-any-source, which is taken before the record is read
+            // and refused after it when it holds no UDP line in use.
             let deploy = flags_in(&part("worker_move.loses_deploy"));
             for (flag, _) in refused.iter().filter(|(f, _)| !f.is_empty()) {
                 assert!(
@@ -3069,6 +3137,12 @@ mod tests {
                     "{lang:?}: {flag} not in the deploy part"
                 );
             }
+            assert!(deploy.contains("--udp-any-source"), "{lang:?}");
+            let any = Where {
+                udp_any_source: true,
+                ..Where::default()
+            };
+            assert!(crate::worker::deploy_account::refuse_options(&any, &app).is_ok());
             for (key, words) in [
                 ("worker_move.loses_access", &["--yes", "--json"][..]),
                 ("worker_move.loses_commands", &["16", "firewall"][..]),
@@ -3106,7 +3180,16 @@ mod tests {
                 .iter()
                 .filter(|(f, _)| !f.is_empty())
                 .map(|(f, _)| (*f).to_owned())
-                .chain(["--release-server", "--forget", "--yes", "--json"].map(ToOwned::to_owned))
+                .chain(
+                    [
+                        "--release-server",
+                        "--forget",
+                        "--yes",
+                        "--json",
+                        "--udp-any-source",
+                    ]
+                    .map(ToOwned::to_owned),
+                )
                 .collect();
             assert!(said.is_subset(&known), "{lang:?}: {said:?}");
         }
@@ -3312,6 +3395,152 @@ mod tests {
         .expect_err("refused");
         assert!(e.message.contains("was not moved"), "{}", e.message);
         assert!(fake.calls.borrow().is_empty());
+    }
+
+    /// `deployed_text()` with a UDP Forwarding line besides its gRPC line,
+    /// pointed at the server (`endpoint`, erpc.toml's `0.0.0.0:<port>`).
+    fn udp_text(endpoint: &str) -> String {
+        deployed_text().replace(
+            "hourly = true }]",
+            &format!(
+                "hourly = true }}, {{ kind = \"udp\", id = \"300004\", endpoint = \"{endpoint}\", \
+                 hourly = true, sources = [\"198.51.100.20\"] }}]"
+            ),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_pointed_udp_line_is_taken_in_and_read_as_the_deploy_after_reads_it() {
+        let m = manifest(&udp_text("0.0.0.0:10001"));
+        let plan = plan_of(&m);
+        assert!(plan.lines.contains(&(account::LineKind::Udp, 300_004)));
+        let app = App::at("apps/bot", "prod");
+        // Taken in by its number, as udp; the account's answer points it
+        // at the moved server: the commands after the move take it.
+        let fake = Fake::default();
+        let (_, detail) = take_in(&fake, &plan, false, &mut PriceAsk::yes())
+            .await
+            .expect("taken in");
+        assert!(fake.lines.borrow().contains(&("udp".to_owned(), 300_004)));
+        works_once_moved(&app, &detail).expect("works");
+        // Sending elsewhere than the moved server's address, pointed at no
+        // server, or not active: stopped part way, with the move's hint.
+        for (answer, said) in [
+            (
+                json!({ "endpoint": "198.51.100.66:10001" }),
+                "not to the environment's server at 203.0.113.10",
+            ),
+            (
+                json!({ "endpoint": null, "pending": true }),
+                "pointed at no server yet",
+            ),
+            (json!({ "state": "applying" }), "still being set up"),
+            (
+                json!({ "sources": ["198.51.100.300"] }),
+                "not an IPv4 address",
+            ),
+        ] {
+            let fake = Fake {
+                udp_answer: Some(answer.clone()),
+                ..Fake::default()
+            };
+            let (_, detail) = take_in(&fake, &plan, false, &mut PriceAsk::yes())
+                .await
+                .expect("taken in");
+            let e = part_way(
+                "prod",
+                works_once_moved(&app, &detail).expect_err("refused"),
+                false,
+            );
+            assert!(
+                e.message.contains("stopped part way") && e.message.contains(said),
+                "{answer}: {}",
+                e.message
+            );
+            assert_eq!(e.hint, Some(t!("worker_move.part_way_hint")), "{answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_udp_line_the_account_points_elsewhere_leaves_erpc_toml_as_it_was() {
+        let text = format!(
+            "name = \"bot\"\nchain = \"solana\"\ntemplate = \"solana/hello@1\"\n[env.prod]\n{}",
+            udp_text("0.0.0.0:10001")
+        );
+        let (dir, path) = checkout(&text);
+        let pins = dir.path().join("worker_account.json");
+        let app = App::at(dir.path(), "prod");
+        let m = Manifest::load(&path).expect("erpc.toml");
+        let plan = plan(&m, "prod", &m.env["prod"]).expect("a plan");
+        let fake = Fake {
+            udp_answer: Some(json!({ "endpoint": "198.51.100.66:10001" })),
+            ..Fake::default()
+        };
+        let read = Read {
+            path: &path,
+            read: &m,
+        };
+        let e = run_with(
+            &app,
+            &plan,
+            read,
+            (&fake, &pins),
+            (|| Ok(false), &mut PriceAsk::yes()),
+        )
+        .await
+        .expect_err("stopped");
+        assert!(e.message.contains("198.51.100.66:10001"), "{}", e.message);
+        assert_eq!(std::fs::read_to_string(&path).expect("erpc.toml"), text);
+        assert!(!pins.exists());
+        // As the account answers it, pointed at the moved server: moved.
+        let fake = Fake::default();
+        let read = Read {
+            path: &path,
+            read: &m,
+        };
+        let (answer, _) = run_with(
+            &app,
+            &plan,
+            read,
+            (&fake, &pins),
+            (|| Ok(false), &mut PriceAsk::yes()),
+        )
+        .await
+        .expect("moved");
+        assert_eq!(answer["moved"], json!(true));
+        assert_eq!(answer["lines"], json!(2));
+    }
+
+    #[tokio::test]
+    async fn a_udp_line_pointed_at_no_server_is_not_moved_and_nothing_is_reached() {
+        let text = format!(
+            "name = \"bot\"\nchain = \"solana\"\n[env.prod]\n{}",
+            udp_text("")
+        );
+        let (dir, path) = checkout(&text);
+        let e = run(true, &App::at(dir.path(), "prod"), true)
+            .await
+            .expect_err("refused");
+        assert!(
+            e.message.contains("UDP Forwarding line 300004")
+                && e.message.contains("pointed at no server yet"),
+            "{}",
+            e.message
+        );
+        // The way out points it here first; it ends nothing.
+        let hint = e.hint.unwrap_or_default();
+        let scope = App::at(dir.path(), "prod").scope();
+        assert!(
+            hint.contains(&format!("`erpc worker deploy{scope} --udp`")),
+            "{hint}"
+        );
+        // Read without the app's path, which may hold any word.
+        let words = hint.replace(&scope, "");
+        assert!(
+            !words.contains("end") && !words.contains("cancel"),
+            "{hint}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
     }
 
     #[tokio::test]
