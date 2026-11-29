@@ -538,9 +538,12 @@ app, keys in the keychain or the keystore cannot be read elsewhere: suggest 1Pas
   code ending in `REGION_UNAVAILABLE`), a conflict, or user-api busy or not answering, deploy
   again (with `--udp-region` for another region): a line on record is taken up (it is charged
   meanwhile: the account bills a UDP Forwarding line from its purchase). Any other refusal
-  (`INVALID_DESTINATION`, for one) comes back the same: tell the user, do not retry, and offer to end the line alone
+  (`INVALID_DESTINATION`, for one) comes back the same: tell the user and do not retry. For a
+  line other than one this deploy took up instead of buying, offer to end the line alone
   (`end_hourly_product` in `erpc ai`, or the dashboard; then `--forget-line <id>`), not
-  `delete --release-server`, which ends the server and the app too.
+  `delete --release-server`, which ends the server and the app too. For one this deploy took
+  up instead of buying, do not offer to end it: the deploy says it is charged as before, and
+  that `--forget-line <id>` takes it off the record, which ends nothing; relay that.
 - "UDP Forwarding line … on record is …, and --udp-plan … is …": the environment's line is the
   other product. Keeping it is a deploy without `--udp-plan`; switching is the user's choice to
   end it first; it comes before anything is bought. "UDP Forwarding line … is cancelled":
