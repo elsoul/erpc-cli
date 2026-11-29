@@ -287,8 +287,10 @@ ERPC's documentation (`read_skill`), asks the person to choose
   `point_udp_line`, `top_up_credit`, `create_credit_wallet`, `secure_vps`
   and `restrict_ssh` change the account, spend credit or EURC, or change a
   server. `point_udp_line` sends one of the account's UDP Forwarding lines
-  to a public IPv4 address and port the person confirms (a Premium line is
-  charged from then on); it changes no firewall. Each asks
+  to a public IPv4 address and port the person confirms (pointing it changes
+  where the line sends, not what it costs: the account bills a UDP
+  Forwarding line, Standard or Premium, from its purchase); it changes no
+  firewall. Each asks
   the person first, with the cursor on no, every time; allowing every
   command (below) does not change that.
 - **A new VPS's address reaches the model.** `wait_until_ready` returns the

@@ -66,8 +66,9 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
   leader's raw shreds over UDP to an address and UDP port of the user's own server. Its start
   takes no fields; the line is then pointed with `point_udp_line` (the line's id from
   `my_services` or the start's `subscriptionId`, the server's public IPv4 address and port,
-  and the region it sends from), which asks the person. Standard is charged from its start,
-  pointed or not; Premium from when it is pointed. `point_udp_line` changes no firewall: the
+  and the region it sends from), which asks the person. The account bills a UDP Forwarding
+  line, Standard or Premium, from its purchase, pointed or not, until it is ended.
+  `point_udp_line` changes no firewall: the
   server has to let in the addresses the line sends from (`sourceIp`, `sourceIps` in
   `my_services`) on that port. For an app deployed with `erpc worker`, `erpc worker deploy
   --udp` starts, points and opens the firewall in one step: suggest that instead. When

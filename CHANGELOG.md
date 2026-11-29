@@ -27,6 +27,38 @@ whose version has no entry below.
   GitHub Release (`erpc.cdx.xml`) lists the crates erpc depends on in a
   Linux build, each with the SPDX expression of its licence, while a crate
   only the macOS or Windows binary uses is not in it.
+- `erpc ai` and `erpc worker deploy --udp` no longer say that a UDP
+  Forwarding Premium line is charged only once it is pointed and active:
+  the account bills a UDP Forwarding line from its purchase, Standard and
+  Premium alike. `point_udp_line` now says a Premium line is charged by the
+  hour already, pointed or not, as it says of a Standard one, and so do its
+  description, what a deploy's summary says of a line pointed at no server,
+  `docs/worker.md` and the skills. A Premium deploy (`--udp-plan` naming
+  Premium) now finds an hourly Premium line of the account pointed at no
+  server as a Standard deploy finds a Standard one: under `--yes` it stops
+  before anything is bought, naming the line; at a terminal it asks whether
+  to take the line up (a yes points it at this server and buys nothing; a no
+  goes on to buy a new one, as before); with nobody to answer it goes on to
+  the new line's start, as before.
+- A UDP Forwarding line that `erpc worker deploy --udp` took up at a
+  terminal in place of a new one (the account's line pointed at no server,
+  taken up on a yes) is no longer offered to be ended when a step after that
+  fails: user-api does not list it, or it cannot be pointed at the server or
+  does not become active. Before, the deploy took it for a line it had
+  bought and offered to end it, asking the person, although the line was
+  started before the deploy and may be in use elsewhere. Now the hint says
+  it as it is: pointed or not, it is charged by the hour as before, and it
+  is on record. When user-api refuses for good to point it at the server,
+  the hint no longer calls it better ended: it says the refusal comes back
+  the same and that `--forget-line` takes it off the record, which ends
+  nothing. A line the deploy bought is offered to be ended as before.
+- When `erpc worker deploy --udp --yes` stops for the account's UDP
+  Forwarding line pointed at no server, its hint no longer tells the person
+  to end that line first. It names only ways that end nothing: the same
+  deploy at a terminal without `--yes`, which asks whether to take the line
+  up and, if not, whether to start a new one; pointing the line where it
+  belongs (`erpc ai`, or the dashboard), since this stop is only for a line
+  pointed at no server; or a deploy without `--udp`.
 
 ## [0.1.0-rc.9] - 2026-11-28
 
