@@ -128,7 +128,7 @@ destination = "{destination}（从 {region} 发送）"
 otherwise = "若不接管"
 a_second = "接下来会询问是否开通新线路；如果这条线路是另一个应用的部署开通的，请在此回答“否”"
 not_under_yes = "该账户有此前已开通、尚未指向任何服务器的 {name} 线路 {id}；本次部署是否接管它，不由 --yes 决定：它可能属于另一个应用"
-not_under_yes_hint = "在终端运行本次部署，会询问是否接管；若没有任何应用在用线路 {id}，先终止它（`erpc ai` 或控制面板），再重新运行"
+not_under_yes_hint = "不加 --yes 在终端运行本次部署，会询问是否接管线路 {id}（它将指向此服务器，不会为它购买任何东西），若不接管，再询问是否另外开通一条新线路。这种停止只针对尚未指向任何服务器的线路：如果线路 {id} 另有用处，请将其指向那里（`erpc ai` 或控制面板）。或者不加 --udp 部署，这样不会开通 UDP Forwarding 线路"
 
 [worker]
 bare = "ERPC Worker"

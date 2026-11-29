@@ -417,7 +417,7 @@ mod tests {
             charges_of(&of(&env, &snapshot(&premium)))[1],
             Charge::At(139.0)
         );
-        // Not yet charged (a Premium line is charged once it is pointed),
+        // Not among the charges (the credit snapshot can be behind a start),
         // or the same id as another product: not on the list.
         let other = json!([
             { "productType": "grpc", "userProductId": 400_004, "hourlyCents": 34 },

@@ -612,8 +612,8 @@ fn and_hint(e: CliError, more: String) -> CliError {
 
 /// Refuses a server address UDP Forwarding cannot send to: one that is not
 /// a public IPv4 address ([`erpc_api::udp::is_public_destination`]).
-/// user-api would refuse to point the line there, after a Standard line
-/// was started and charged.
+/// user-api would refuse to point the line there, after the line was
+/// bought: the account bills a UDP Forwarding line from its purchase.
 fn udp_public(ip: Ipv4Addr) -> Result<(), CliError> {
     if erpc_api::udp::is_public_destination(ip) {
         return Ok(());
@@ -793,10 +793,12 @@ struct Step<'a> {
     say: &'a Say,
 }
 
-/// Ends line `id` of `kind`, started by this deploy, after a step failed
-/// with `e`: asked as every end is, since the line is charged from its
-/// start and the step that failed may not pass on a second try. Ended, it
-/// leaves the record; kept, the hint says how to carry on with it.
+/// Ends line `id` of `kind`, bought by this deploy ([`Came::Bought`]),
+/// after a step failed with `e`: asked as every end is, since the line is
+/// charged from its purchase and the step that failed may not pass on a
+/// second try. Ended, it leaves the record; kept, the hint says how to
+/// carry on with it. Never for a line this deploy did not buy
+/// ([`taken_up_kept`]).
 async fn end_started(
     api: &Api,
     (kind, id): (LineKind, &str),
@@ -856,29 +858,90 @@ fn end_said(e: CliError, ended: Ended, id: &str, scope: &str) -> CliError {
     }
 }
 
-/// What becomes of line `id` of `kind` whose wait failed with `e`, `new`
-/// when this deploy started it.
+/// How the deploy came by a data line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Came {
+    /// On record from an earlier deploy, and taken up again.
+    OnRecord,
+    /// The account's UDP Forwarding line pointed nowhere, started before
+    /// this deploy and taken up by it on the person's yes in place of a
+    /// new one ([`vps::Got::TakenUp`]): this deploy bought nothing for it,
+    /// and it may be in use elsewhere.
+    TakenUp,
+    /// Bought by this deploy.
+    Bought,
+}
+
+/// Whether a line of `kind` that this deploy came by so (`came`) is
+/// offered to be ended when a step after its start fails: only one it
+/// bought, and not an Unlimited RPC, which cannot be ended while it is
+/// being set up.
+fn offered_to_end(kind: LineKind, came: Came) -> bool {
+    came == Came::Bought && kind != LineKind::Unlimited
+}
+
+/// Line `id`, taken up by this deploy and not bought by it
+/// ([`Came::TakenUp`]), after a step failed with `e`: it is not offered to
+/// be ended, and the hint says it as it is. When user-api refused to point
+/// it for good, the step's own hint (that the line is better ended) gives
+/// way to one that says the refusal comes back the same and names only
+/// `--forget-line`, which ends nothing; and the next deploy is not said to
+/// carry on with it ([`AfterWait::KeptRefused`]).
+fn taken_up_kept(e: CliError, id: &str, scope: &str) -> AfterWait {
+    if vps::is_refused_for_good(&e) {
+        let hint = t!("worker_deploy.line.taken_up_refused", id, scope);
+        return AfterWait::KeptRefused(e.hint(hint));
+    }
+    AfterWait::Said(and_hint(e, t!("worker_deploy.line.taken_up_kept", id)))
+}
+
+/// What becomes of line `id` of `kind` after a step that followed its
+/// start failed with `e` (it was not seen, or its wait failed), by how this
+/// deploy came by it (`came`).
 #[derive(Debug)]
 enum AfterWait {
-    /// Cancelled while it was waited for, started here or before: charged
-    /// no more, and neither to be ended nor waited for again; its own hint
-    /// says what is left to do.
+    /// Cancelled while it was waited for, however the deploy came by it:
+    /// charged no more, and neither to be ended nor waited for again; its
+    /// own hint says what is left to do.
     Cancelled(CliError),
-    /// Started here: offered to be ended ([`end_started`]).
+    /// Bought here: offered to be ended ([`end_started`]).
     EndStarted(CliError),
-    /// On record from before, or an Unlimited RPC, which cannot be ended
-    /// while it is being set up: said with what to do about it.
+    /// Taken up here, and refused for good ([`taken_up_kept`]): said as it
+    /// is, not offered to be ended, and not named among what the next
+    /// deploy is said to carry on with, since it would be refused the same.
+    KeptRefused(CliError),
+    /// On record from before, taken up here ([`taken_up_kept`]), or an
+    /// Unlimited RPC, which cannot be ended while it is being set up: said
+    /// with what to do about it.
     Said(CliError),
 }
 
-/// Decides [`AfterWait`], in this order: a cancelled UDP Forwarding line
-/// first, since one this deploy started is no longer one to end.
-fn after_wait(kind: LineKind, id: &str, new: bool, e: CliError, scope: &str) -> AfterWait {
+/// Decides [`AfterWait`] for a line user-api did not show after its start
+/// ([`vps::first_sight`] failed with `e`): one this deploy bought is
+/// offered to be ended, one it took up is said as it is, and an Unlimited
+/// RPC's error is left as it is.
+fn after_first_sight(kind: LineKind, id: &str, came: Came, e: CliError, scope: &str) -> AfterWait {
+    if offered_to_end(kind, came) {
+        return AfterWait::EndStarted(e);
+    }
+    if came == Came::TakenUp {
+        return taken_up_kept(e, id, scope);
+    }
+    AfterWait::Said(e)
+}
+
+/// Decides [`AfterWait`] for a line whose wait failed with `e`, in this
+/// order: a cancelled UDP Forwarding line first, since one this deploy
+/// bought is no longer one to end.
+fn after_wait(kind: LineKind, id: &str, came: Came, e: CliError, scope: &str) -> AfterWait {
     if kind == LineKind::Udp && vps::is_udp_cancelled(&e, id) {
         return AfterWait::Cancelled(e);
     }
-    if new && kind != LineKind::Unlimited {
+    if offered_to_end(kind, came) {
         return AfterWait::EndStarted(e);
+    }
+    if came == Came::TakenUp {
+        return taken_up_kept(e, id, scope);
     }
     // Refused for good: waiting again does not help; ending it does.
     if kind == LineKind::Udp && vps::is_refused_for_good(&e) {
@@ -936,10 +999,12 @@ async fn udp_before_lines(
 /// request on record first ([`LineStart`]). A new line goes into erpc.toml
 /// as soon as user-api names it, before it is active, so a deploy that
 /// stops waiting leaves it on record: the next one takes it up, and
-/// `delete --release-server` ends it. A new gRPC, Shreds or UDP Forwarding
-/// line that user-api does not list after its start, or that does not
-/// become active, is offered to be ended at once; an Unlimited RPC cannot
-/// be ended while it is being set up.
+/// `delete --release-server` ends it. A gRPC, Shreds or UDP Forwarding
+/// line this deploy bought that user-api does not list after its start, or
+/// that does not become active, is offered to be ended at once; an
+/// Unlimited RPC cannot be ended while it is being set up, and a UDP
+/// Forwarding line taken up in place of a new one was not bought by this
+/// deploy and is not its to end ([`Came`]).
 async fn lines(
     at: &Where,
     ports: &Ports,
@@ -976,10 +1041,10 @@ async fn lines_with(
     for (kind, plan) in at.lines() {
         let target = line_target(kind, at, ip, region, &env.lines);
         let (known, next) = line_next(api, kind, env, record, say).await?;
-        let (id, hourly, new) = match (known, next) {
+        let (id, hourly, came) = match (known, next) {
             (Some(line), LineNext::TakeUp) => {
                 say.line(&t!("worker_deploy.line.taking_up", id = line.id));
-                (line.id, line.hourly, false)
+                (line.id, line.hourly, Came::OnRecord)
             }
             (Some(line), LineNext::Wait(why)) => {
                 let (name, id, why) = (line_name(kind, &line.id), &line.id, why.says());
@@ -998,18 +1063,24 @@ async fn lines_with(
                     on_record,
                     scope,
                 };
-                let id = vps::start_line(api, kind, &target, plan, scope, say, &mut start).await?;
+                let got = vps::start_line(api, kind, &target, plan, scope, say, &mut start).await?;
+                let came = match got {
+                    vps::Got::Bought(_) => Came::Bought,
+                    vps::Got::TakenUp(_) => Came::TakenUp,
+                };
+                let id = got.into_id();
                 match vps::first_sight(api, kind, &id, true, scope).await {
                     Ok(line) => keep(env, line, record)?,
-                    // Started and charged, and user-api does not show it:
+                    // Bought and charged, and user-api does not show it:
                     // offered to be ended, as one that never becomes active
-                    // is.
-                    Err(e) if kind != LineKind::Unlimited => {
-                        return Err(end_started(api, (kind, &id), env, step, e).await);
+                    // is. One taken up was started before this deploy, and
+                    // is not its to end.
+                    Err(e) => {
+                        let decided = after_first_sight(kind, &id, came, e, scope);
+                        return Err(settle(api, (kind, &id), env, step, decided).await);
                     }
-                    Err(e) => return Err(e),
                 }
-                (id, true, true)
+                (id, true, came)
             }
         };
         say.line(&t!("worker_deploy.line.waiting", id));
@@ -1033,19 +1104,34 @@ async fn lines_with(
                 keep(env, line, record)?;
             }
             Err(e) => {
-                return Err(match after_wait(kind, &id, new, e, scope) {
-                    AfterWait::Cancelled(e) => {
-                        let ended = line_name(kind, &id);
-                        on_record.borrow_mut().retain(|w| *w != ended);
-                        e
-                    }
-                    AfterWait::EndStarted(e) => end_started(api, (kind, &id), env, step, e).await,
-                    AfterWait::Said(e) => e,
-                });
+                let decided = after_wait(kind, &id, came, e, scope);
+                return Err(settle(api, (kind, &id), env, step, decided).await);
             }
         }
     }
     Ok(())
+}
+
+/// Does what was decided of line `id` of `kind` after a step failed
+/// ([`AfterWait`]), and returns the error to stop with: one cancelled, or
+/// taken up and refused for good, is no longer among what this deploy says
+/// is charged and carried on with; one bought here is offered to be ended.
+async fn settle(
+    api: &Api,
+    (kind, id): (LineKind, &str),
+    env: &mut Env,
+    step: Step<'_>,
+    decided: AfterWait,
+) -> CliError {
+    match decided {
+        AfterWait::Cancelled(e) | AfterWait::KeptRefused(e) => {
+            let gone = line_name(kind, id);
+            step.on_record.borrow_mut().retain(|w| *w != gone);
+            e
+        }
+        AfterWait::EndStarted(e) => end_started(api, (kind, id), env, step, e).await,
+        AfterWait::Said(e) => e,
+    }
 }
 
 /// Takes lines `ids` off `env`'s record, as the operator asked, and
@@ -1169,10 +1255,10 @@ impl LineNext {
         let Some((hourly, pending)) = on_record else {
             return Self::Buy;
         };
-        // A UDP Forwarding line is charged from the start (Standard) or
-        // once it is pointed at the server (Premium), which is what taking
-        // it up does: one on record that user-api lists is taken up whether
-        // or not the charges show it yet.
+        // The account bills a UDP Forwarding line from its purchase,
+        // pointed or not, and taking it up is what points it at the server:
+        // one on record that user-api lists is taken up whether or not the
+        // charges show it yet.
         if matches!(kind, LineKind::Udp) && pending && listed {
             return Self::TakeUp;
         }
@@ -4164,8 +4250,8 @@ mod tests {
         use super::{LineNext, WaitWhy};
         let udp =
             |on_record, listed, charged| LineNext::of(LineKind::Udp, on_record, listed, charged);
-        // Pointing it at the server is what taking it up does, and what
-        // makes Premium charged: listed is enough, charged or not.
+        // Pointing it at the server is what taking it up does: listed is
+        // enough, whether or not the charges show it yet.
         assert_eq!(udp(Some((true, true)), true, false), LineNext::TakeUp);
         assert_eq!(udp(Some((true, true)), true, true), LineNext::TakeUp);
         assert_eq!(udp(Some((false, true)), true, false), LineNext::TakeUp);
@@ -4564,6 +4650,209 @@ mod tests {
             "{hint}"
         );
         assert!(on_record.borrow().is_empty(), "{:?}", on_record.borrow());
+    }
+
+    /// A server at a public address, bought by the deploy: a public
+    /// resolver stands for one, since the documentation ranges are refused.
+    fn public_server() -> super::Server {
+        let key = HostKey::parse(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+        )
+        .expect("key");
+        super::Server {
+            target: erpc_ssh::Target {
+                host: "8.8.8.8".to_owned(),
+                port: 22,
+                user: "root".to_owned(),
+                host_key: key,
+                identity: erpc_ssh::Identity::File("/nonexistent/key".into()),
+            },
+            resource: bought(),
+        }
+    }
+
+    /// user-api with Standard line 42 of the account pointed nowhere, which
+    /// refuses to point it (`INVALID_DESTINATION`); and, once the list has
+    /// been read twice (before the server's lines, and at the UDP step,
+    /// where the line is offered), refuses the list too when
+    /// `list_refused_after`.
+    async fn with_line_42_to_take_up(list_refused_after: bool) -> crate::worker::vps::stub::Stub {
+        use crate::worker::vps::stub::{Request, Stub};
+        let mut reads = 0;
+        Stub::serve(move |request: &Request| match request.path.as_str() {
+            "/v3/billing/hourly-catalog" => (
+                200,
+                json!({ "families": [
+                    { "family": "udp-forwarding",
+                      "plans": [{ "productId": "prod_standard", "hourlyCents": 69.0 }] },
+                ] }),
+            ),
+            "/v3/udp-forwarding/my" => {
+                reads += 1;
+                if list_refused_after && reads > 2 {
+                    return (
+                        403,
+                        json!({ "success": false, "code": "ROUTE_NOT_ALLOWED",
+                                "message": "this route is not open to erpc-cli" }),
+                    );
+                }
+                (
+                    200,
+                    json!({ "success": true, "data": [{
+                        "id": 42, "productKey": "one_hop_direct", "billingCycle": "hourly",
+                        "status": "provisioning", "region": null, "destination": null,
+                    }] }),
+                )
+            }
+            "/v3/udp-forwarding/destination" => (
+                400,
+                json!({ "success": false, "code": "INVALID_DESTINATION",
+                        "message": "destination is not allowed" }),
+            ),
+            _ => (200, json!({ "success": true, "data": [] })),
+        })
+        .await
+    }
+
+    /// A UDP Forwarding line the deploy took up in place of a new one, on
+    /// the person's yes, was started before it and not bought by it: when
+    /// a step after that fails (user-api refuses the list the line is
+    /// looked for in, or refuses to point it at the server), it is never
+    /// offered to be ended. The hint says it is charged as before and on
+    /// record, and nothing reads the charges an end would read first.
+    #[tokio::test]
+    async fn a_line_taken_up_in_place_of_a_new_one_is_never_offered_to_be_ended() {
+        let server = public_server();
+        let ports = super::Ports {
+            ssh: 22,
+            run: Some(3000),
+            others_udp: Vec::new(),
+        };
+        let at = super::Where {
+            lines: vec![(LineKind::Udp, None)],
+            ..super::Where::default()
+        };
+        let quiet = crate::node::common::Say { quiet: true };
+        let scope = " --env default";
+        for at_first_sight in [true, false] {
+            let stub = with_line_42_to_take_up(at_first_sight).await;
+            let (_dir, path) = app_on_disk();
+            let record = super::EnvRecord {
+                path: &path,
+                app: "bot",
+                env: "default",
+            };
+            let on_record = RefCell::new(Vec::new());
+            let step = super::Step {
+                record: &record,
+                on_record: &on_record,
+                scope,
+                say: &quiet,
+            };
+            let mut env = Env::default();
+            let api = stub.api().with_person(true);
+            let e = super::lines_with(&api, &at, &ports, &server, &mut env, step)
+                .await
+                .expect_err("the step after the take-up fails");
+            let failed = if at_first_sight {
+                "ROUTE_NOT_ALLOWED"
+            } else {
+                "could not point UDP Forwarding line 42"
+            };
+            assert!(e.message.contains(failed), "{}", e.message);
+            // Asked once, to take it up; nothing about ending it.
+            assert_eq!(api.person_asked().len(), 1, "{:?}", api.person_asked());
+            let hint = e.hint.unwrap_or_default();
+            // At first sight the list's own hint stays, and the line is said
+            // as it is after it; refused for good (INVALID_DESTINATION), the
+            // hint is one that ends nothing, not that it is better ended.
+            if at_first_sight {
+                let kept = t!("worker_deploy.line.taken_up_kept", id = "42");
+                assert!(hint.ends_with(&kept), "{hint}");
+            } else {
+                let refused = t!("worker_deploy.line.taken_up_refused", id = "42", scope);
+                assert_eq!(hint, refused);
+            }
+            for offered in [
+                t!("worker_deploy.line.not_ended", id = "42", scope),
+                t!("worker_deploy.line.udp_end_alone", id = "42", scope),
+                t!("worker_deploy.line.ended", id = "42"),
+                t!("worker_vps.line.udp_point_hint_end"),
+            ] {
+                assert!(!hint.contains(&offered), "{hint}");
+            }
+            // An end reads the credit snapshot first, for the line's
+            // product: nothing did. Nothing was started either.
+            let asked = stub.asked();
+            assert!(
+                !asked.iter().any(|a| a.contains("credit-snapshot")),
+                "{asked:?}"
+            );
+            assert!(stub.seen().iter().all(|r| r.method != "POST"), "{asked:?}");
+            // It stays on record. Among what this deploy says is charged
+            // and carried on with when it stops, only while deploying again
+            // could point it.
+            assert_eq!(
+                env.lines.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(),
+                ["42"]
+            );
+            let named: &[&str] = if at_first_sight {
+                &["UDP Forwarding line 42"]
+            } else {
+                &[]
+            };
+            assert_eq!(*on_record.borrow(), named);
+        }
+    }
+
+    /// A line user-api does not show after its start: one this deploy
+    /// bought is offered to be ended (not an Unlimited RPC, whose error is
+    /// left as it is); one it took up is said as it is, never offered.
+    #[test]
+    fn a_line_not_seen_after_its_start_is_offered_to_be_ended_only_when_bought() {
+        use super::{AfterWait, Came, after_first_sight};
+        let scope = " --env staging";
+        let unseen = || super::failed("line 7 is not listed").hint("its own hint");
+        for kind in [LineKind::Udp, LineKind::Grpc, LineKind::Shreds] {
+            let decided = after_first_sight(kind, "7", Came::Bought, unseen(), scope);
+            assert!(
+                matches!(decided, AfterWait::EndStarted(_)),
+                "{kind:?}: {decided:?}"
+            );
+        }
+        let AfterWait::Said(e) =
+            after_first_sight(LineKind::Unlimited, "7", Came::Bought, unseen(), scope)
+        else {
+            panic!("Unlimited: said");
+        };
+        assert_eq!(e.hint.as_deref(), Some("its own hint"));
+        let kept = t!("worker_deploy.line.taken_up_kept", id = "7");
+        let AfterWait::Said(e) =
+            after_first_sight(LineKind::Udp, "7", Came::TakenUp, unseen(), scope)
+        else {
+            panic!("taken up: said");
+        };
+        assert_eq!(e.hint, Some(format!("its own hint\n{kept}")));
+    }
+
+    /// The only line offered to be ended when a step after its start
+    /// fails is one this deploy bought, and not an Unlimited RPC.
+    #[test]
+    fn only_a_line_this_deploy_bought_is_offered_to_be_ended() {
+        use super::{Came, offered_to_end};
+        for kind in [LineKind::Udp, LineKind::Grpc, LineKind::Shreds] {
+            assert!(offered_to_end(kind, Came::Bought), "{kind:?}");
+        }
+        assert!(!offered_to_end(LineKind::Unlimited, Came::Bought));
+        for kind in [
+            LineKind::Udp,
+            LineKind::Grpc,
+            LineKind::Shreds,
+            LineKind::Unlimited,
+        ] {
+            assert!(!offered_to_end(kind, Came::TakenUp), "{kind:?}");
+            assert!(!offered_to_end(kind, Came::OnRecord), "{kind:?}");
+        }
     }
 
     /// What the UDP step would be refused for is asked before the server
@@ -4996,13 +5285,14 @@ mod tests {
 
     /// What becomes of a line whose wait failed, in the order the line step
     /// asks: a UDP Forwarding line cancelled meanwhile first, one this
-    /// deploy started included, which is then not offered to be ended; a
-    /// line this deploy started is offered to be ended; one from before, or
-    /// an Unlimited RPC, is said with what to do, after the hint of the
+    /// deploy bought included, which is then not offered to be ended; a
+    /// line this deploy bought is offered to be ended; one it took up
+    /// instead of buying is never, and is said as it is; one from before,
+    /// or an Unlimited RPC, is said with what to do, after the hint of the
     /// step that failed.
     #[test]
     fn a_failed_wait_is_decided_in_order_and_keeps_the_steps_own_hint() {
-        use super::{AfterWait, after_wait};
+        use super::{AfterWait, Came, after_wait};
         let scope = " --env staging";
         let cancelled = || super::failed(t!("worker_vps.line.udp_cancelled", id = "7"));
         let for_good = || {
@@ -5010,29 +5300,53 @@ mod tests {
                 .hint(t!("worker_vps.line.udp_point_hint_end"))
         };
         let other = || super::failed("not active in time").hint("its own hint");
-        for new in [true, false] {
-            let decided = after_wait(LineKind::Udp, "7", new, cancelled(), scope);
+        for came in [Came::Bought, Came::TakenUp, Came::OnRecord] {
+            let decided = after_wait(LineKind::Udp, "7", came, cancelled(), scope);
             assert!(
                 matches!(decided, AfterWait::Cancelled(_)),
-                "{new}: {decided:?}"
+                "{came:?}: {decided:?}"
             );
         }
         for kind in [LineKind::Udp, LineKind::Grpc, LineKind::Shreds] {
-            let decided = after_wait(kind, "7", true, for_good(), scope);
+            let decided = after_wait(kind, "7", Came::Bought, for_good(), scope);
             assert!(
                 matches!(decided, AfterWait::EndStarted(_)),
                 "{kind:?}: {decided:?}"
             );
         }
-        let AfterWait::Said(e) = after_wait(LineKind::Udp, "7", false, for_good(), scope) else {
+        let AfterWait::Said(e) = after_wait(LineKind::Udp, "7", Came::OnRecord, for_good(), scope)
+        else {
             panic!("said");
         };
         let alone = t!("worker_deploy.line.udp_end_alone", id = "7", scope);
         let own = t!("worker_vps.line.udp_point_hint_end");
         assert_eq!(e.hint, Some(format!("{own}\n{alone}")));
+        // Taken up, not bought: never offered to be ended, and said as it
+        // is. Refused for good, the step's own hint (that the line is
+        // better ended) gives way to one that ends nothing.
+        let kept = t!("worker_deploy.line.taken_up_kept", id = "7");
+        let AfterWait::Said(e) = after_wait(LineKind::Udp, "7", Came::TakenUp, other(), scope)
+        else {
+            panic!("taken up: said");
+        };
+        assert_eq!(e.hint, Some(format!("its own hint\n{kept}")));
+        let AfterWait::KeptRefused(e) =
+            after_wait(LineKind::Udp, "7", Came::TakenUp, for_good(), scope)
+        else {
+            panic!("taken up, refused for good: kept");
+        };
+        let refused = t!("worker_deploy.line.taken_up_refused", id = "7", scope);
+        assert_eq!(e.hint.as_deref(), Some(refused.as_str()));
+        assert!(
+            refused.contains("--forget-line 7") && !refused.contains("better ended"),
+            "{refused}"
+        );
         let waiting = t!("worker_deploy.line.still_waiting", id = "7", scope);
-        for (kind, new) in [(LineKind::Grpc, false), (LineKind::Unlimited, true)] {
-            let AfterWait::Said(e) = after_wait(kind, "7", new, other(), scope) else {
+        for (kind, came) in [
+            (LineKind::Grpc, Came::OnRecord),
+            (LineKind::Unlimited, Came::Bought),
+        ] {
+            let AfterWait::Said(e) = after_wait(kind, "7", came, other(), scope) else {
                 panic!("{kind:?} said");
             };
             assert_eq!(e.hint, Some(format!("its own hint\n{waiting}")), "{kind:?}");
@@ -5294,7 +5608,7 @@ mod tests {
             "{open}"
         );
         // Pending: never pointed at the server. It was left out before,
-        // though a Standard line is charged from its start.
+        // though the account bills a UDP Forwarding line from its purchase.
         let pending = udp_line("", &[]);
         let charged = said(&pending, false, Some(true));
         assert!(
@@ -5305,12 +5619,22 @@ mod tests {
                 && charged.contains("`erpc worker deploy --env staging --udp`"),
             "{charged}"
         );
+        // The charges do not show it: they say so, and not that it is not
+        // charged, of either product.
         let uncharged = said(&pending, false, Some(false));
-        assert!(uncharged.contains("do not show it now"), "{uncharged}");
-        // The charges could not be read: what each product is charged.
+        assert!(
+            uncharged.contains("do not show this one now")
+                && uncharged.contains("bills a UDP Forwarding line from its purchase")
+                && !uncharged.contains("Premium"),
+            "{uncharged}"
+        );
+        // The charges could not be read: charged from its purchase, pointed
+        // or not, whichever its product.
         let unknown = said(&pending, false, None);
         assert!(
-            unknown.contains("A Standard line is charged by the hour from its start"),
+            unknown.contains(
+                "bills a UDP Forwarding line by the hour from its purchase, pointed or not"
+            ) && !unknown.contains("Premium"),
             "{unknown}"
         );
         // Said in the run's language, as the rest of the summary is.
@@ -5410,6 +5734,68 @@ mod tests {
             .await
             .expect("nothing to do");
         assert_eq!(kept, before);
+    }
+
+    /// What was decided of a line after a failed step is done: one bought
+    /// is offered to be ended (a stubbed session has no one to ask, so the
+    /// offer reads the charges and ends nothing); one taken up and refused
+    /// for good leaves what the deploy says is carried on with; one said
+    /// as it is stays there, and nothing is read.
+    #[tokio::test]
+    async fn what_was_decided_of_a_line_after_a_failed_step_is_done() {
+        use super::AfterWait;
+        use crate::worker::vps::stub::{Request, Stub};
+        let quiet = crate::node::common::Say { quiet: true };
+        let (_dir, path) = app_on_disk();
+        let record = super::EnvRecord {
+            path: &path,
+            app: "bot",
+            env: "default",
+        };
+        let failed = || super::failed("the step failed");
+        for (decided, offered, named) in [
+            (AfterWait::EndStarted(failed()), true, true),
+            (AfterWait::KeptRefused(failed()), false, false),
+            (AfterWait::Cancelled(failed()), false, false),
+            (AfterWait::Said(failed()), false, true),
+        ] {
+            let stub = Stub::serve(|request: &Request| match request.path.as_str() {
+                "/v3/user/credit-snapshot" => (
+                    200,
+                    json!({ "message": { "hourlyResources": [
+                        { "productType": "one_hop_direct", "userProductId": 7 },
+                    ] } }),
+                ),
+                _ => (200, json!({ "success": true, "data": [] })),
+            })
+            .await;
+            let on_record = RefCell::new(vec!["UDP Forwarding line 7".to_owned()]);
+            let step = super::Step {
+                record: &record,
+                on_record: &on_record,
+                scope: " --env staging",
+                say: &quiet,
+            };
+            let mut env = Env {
+                lines: vec![udp_line("", &[])],
+                ..Env::default()
+            };
+            let what = format!("{decided:?}");
+            let e = super::settle(&stub.api(), (LineKind::Udp, "7"), &mut env, step, decided).await;
+            let hint = e.hint.unwrap_or_default();
+            assert_eq!(
+                hint.contains("line 7 was not ended"),
+                offered,
+                "{what}: {hint}"
+            );
+            assert_eq!(
+                stub.asked().iter().any(|a| a.contains("credit-snapshot")),
+                offered,
+                "{what}"
+            );
+            assert_eq!(!on_record.borrow().is_empty(), named, "{what}");
+            assert_eq!(env.lines.len(), 1, "{what}");
+        }
     }
 
     #[tokio::test]

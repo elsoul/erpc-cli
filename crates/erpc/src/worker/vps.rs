@@ -474,6 +474,25 @@ impl Confirm for Accepted {
     }
 }
 
+/// In a test: a person at a terminal who answers every question put to
+/// them with `yes`, and keeps each one's text.
+#[cfg(test)]
+struct TestPerson {
+    yes: bool,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+#[cfg(test)]
+impl Confirm for TestPerson {
+    fn confirm<'a>(
+        &'a self,
+        ask: &'a erpc_ai::confirm::Confirmation,
+    ) -> core::pin::Pin<Box<dyn Future<Output = bool> + 'a>> {
+        self.asked.lock().expect("asked").push(ask.text());
+        Box::pin(async move { self.yes })
+    }
+}
+
 /// What [`Accepted`] says in place of the question: what would have been
 /// asked, and that `--yes` answered it.
 fn accepted_text(asked: &str) -> String {
@@ -499,6 +518,11 @@ pub(crate) struct Api {
     /// is never pointed elsewhere.
     #[cfg(test)]
     stub: Option<std::net::SocketAddr>,
+    /// In a test, the person at a terminal ([`Api::with_person`]). Only
+    /// the offer to take up a line pointed nowhere is put to them: a
+    /// stubbed session still refuses every start and every end.
+    #[cfg(test)]
+    person: Option<TestPerson>,
 }
 
 impl Api {
@@ -522,6 +546,8 @@ impl Api {
             accepted: Accepted,
             #[cfg(test)]
             stub: None,
+            #[cfg(test)]
+            person: None,
         })
     }
 
@@ -557,6 +583,7 @@ impl Api {
             release: None,
             accepted: Accepted,
             stub: None,
+            person: None,
         }
     }
 
@@ -568,6 +595,38 @@ impl Api {
             stub: Some(stub),
             ..Self::offline()
         }
+    }
+
+    /// The same stubbed session, with a person at a terminal who says yes
+    /// (`yes`) or no to the offer to take up a line pointed nowhere
+    /// ([`take_up_unpointed`]). A start and an end are still refused
+    /// before they are sent.
+    #[cfg(test)]
+    pub(crate) fn with_person(mut self, yes: bool) -> Self {
+        self.person = Some(TestPerson {
+            yes,
+            asked: std::sync::Mutex::new(Vec::new()),
+        });
+        self
+    }
+
+    /// What the person [`Api::with_person`] gave was asked, in order.
+    #[cfg(test)]
+    pub(crate) fn person_asked(&self) -> Vec<String> {
+        self.person
+            .as_ref()
+            .map_or_else(Vec::new, |p| p.asked.lock().expect("asked").clone())
+    }
+
+    /// Who is asked to take up a line pointed nowhere when the person at
+    /// the terminal answers ([`Answerer::Person`]): they, or in a test the
+    /// one [`Api::with_person`] gave.
+    fn person(&self) -> &dyn Confirm {
+        #[cfg(test)]
+        if let Some(person) = &self.person {
+            return person;
+        }
+        &self.confirm
     }
 
     /// The confirmation `who` gives.
@@ -623,11 +682,12 @@ impl Api {
     }
 
     /// Who answers a start now: `--yes`, the person at the terminal, or
-    /// nobody. A stubbed session has no terminal.
+    /// nobody. A stubbed session has no terminal, unless a test gave it a
+    /// person ([`Api::with_person`]).
     fn start_answerer(&self) -> Option<Answerer> {
         #[cfg(test)]
         if self.stub.is_some() {
-            return answerer(Asked::Start, self.yes, false);
+            return answerer(Asked::Start, self.yes, self.person.is_some());
         }
         answerer(
             Asked::Start,
@@ -2720,17 +2780,14 @@ pub(crate) fn udp_no_region() -> CliError {
     failed(t!("worker_vps.line.udp_no_region")).hint(t!("worker_vps.line.udp_no_region_hint"))
 }
 
-/// The account's line of `family` that is started and pointed nowhere, if
-/// it has one, other than `except` (the environment's own on record): what a deploy that stopped before pointing it leaves, or a
-/// start from the dashboard or `erpc ai` not pointed yet. Standard only,
-/// billed by the hour and
-/// neither cancelled nor suspended: such a line is charged from its start,
-/// so starting another beside it would pay for two. (A Premium line is
-/// charged only once it is pointed.)
-fn unpointed_udp_line(family: &UdpFamily, rows: &[Value], except: Option<&str>) -> Option<String> {
-    if !family.charged_from_start {
-        return None;
-    }
+/// The line in `rows` (one product's list of the account's lines) that is
+/// started and pointed nowhere, if there is one, other than `except` (the
+/// environment's own on record): what a deploy that stopped before
+/// pointing it leaves, or a start from the dashboard or `erpc ai` not
+/// pointed yet. Billed by the hour and neither cancelled nor suspended:
+/// the account bills a UDP Forwarding line, Standard or Premium, from its
+/// purchase, so starting another beside it would pay for two.
+fn unpointed_udp_line(rows: &[Value], except: Option<&str>) -> Option<String> {
     rows.iter()
         .find(|row| {
             row["billingCycle"].as_str() == Some("hourly")
@@ -2897,7 +2954,7 @@ pub(crate) async fn udp_ready(api: &Api, check: &UdpCheck<'_>) -> Result<(), Cli
         .await
         .map_err(|e| list_refused(&e, check.nothing_bought))?;
     if !check.pending
-        && let Some(id) = unpointed_udp_line(chosen.family, &listed, check.on_record)
+        && let Some(id) = unpointed_udp_line(&listed, check.on_record)
         && Unpointed::by(api.start_answerer()) == Unpointed::Refuse
     {
         let name = chosen.family.name;
@@ -2960,14 +3017,14 @@ async fn udp_start(
     let unpointed = record
         .pending()
         .is_none()
-        .then(|| unpointed_udp_line(chosen.family, &listed, None))
+        .then(|| unpointed_udp_line(&listed, None))
         .flatten();
     if let Some(id) = unpointed {
         let name = chosen.family.name;
         match Unpointed::by(api.start_answerer()) {
             Unpointed::Ask => {
                 let to = (destination.as_str(), region);
-                if take_up_unpointed(&api.confirm, chosen.family, &id, to).await {
+                if take_up_unpointed(api.person(), chosen.family, &id, to).await {
                     record.named(&id)?;
                     say.line(&t!("worker_vps.line.udp_taken_up", id));
                     return Ok(UdpStart::TakenUp(id));
@@ -2996,12 +3053,34 @@ async fn udp_start(
     Ok(UdpStart::Buy(chosen.family, chosen.id.clone()))
 }
 
+/// The line [`start_line`] came to, by its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Got {
+    /// Bought by this start.
+    Bought(String),
+    /// The account's UDP Forwarding line pointed nowhere, started before
+    /// and taken up on the person's yes in place of a new one
+    /// ([`take_up_unpointed`]): nothing was bought, and it is charged as
+    /// it was before.
+    TakenUp(String),
+}
+
+impl Got {
+    pub(crate) fn into_id(self) -> String {
+        match self {
+            Self::Bought(id) | Self::TakenUp(id) => id,
+        }
+    }
+}
+
 /// Starts an hourly data line of `kind` for the server `target` names,
 /// once its price is answered (by the person, or by `--yes` on a deploy,
 /// which says it). It may not be active yet, nor let the server in (nor,
 /// for UDP Forwarding, send to it): [`wait_line`] sees to that. Its
 /// request goes through `record`, as a VPS's does ([`buy`]), and so does
-/// the line user-api names.
+/// the line user-api names. For UDP Forwarding, the account's line
+/// pointed nowhere may be taken up in its place, and nothing bought
+/// ([`Got::TakenUp`]).
 pub(crate) async fn start_line(
     api: &Api,
     kind: LineKind,
@@ -3010,7 +3089,7 @@ pub(crate) async fn start_line(
     scope: &str,
     say: &Say,
     record: &mut dyn LineRecord,
-) -> Result<String, CliError> {
+) -> Result<Got, CliError> {
     let product = line_product(kind);
     let ip = target.ip;
     // What makes it this purchase, besides its family and plan: an
@@ -3020,7 +3099,7 @@ pub(crate) async fn start_line(
     // port or region is still the same purchase.
     let (family, chosen_id, fields, region, let_in) = match kind {
         LineKind::Udp => match udp_start(api, target, asked_plan, record, say).await? {
-            UdpStart::TakenUp(id) => return Ok(id),
+            UdpStart::TakenUp(id) => return Ok(Got::TakenUp(id)),
             // The start route takes no body: the product's one plan is
             // what is started, so the plan chosen names the family.
             UdpStart::Buy(family, product) => (family.family, product, json!({}), None, None),
@@ -3101,7 +3180,7 @@ pub(crate) async fn start_line(
         say.line(&t!("worker_vps.line.warned", warning));
     }
     say.line(&t!("worker_vps.line.started", kind = kind.label(), id));
-    Ok(id)
+    Ok(Got::Bought(id))
 }
 
 /// Says what line is about to be bought, for the kinds that let `ip` in.
@@ -5495,13 +5574,12 @@ mod tests {
     }
 
     #[test]
-    fn only_an_hourly_standard_line_pointed_nowhere_is_offered_in_place_of_a_new_one() {
+    fn only_an_hourly_line_pointed_nowhere_is_offered_in_place_of_a_new_one() {
         use super::unpointed_udp_line;
-        let (standard, premium) = (&UDP_FAMILIES[0], &UDP_FAMILIES[1]);
         let row = |id: i64, status: &str, destination: Value| json!({ "id": id, "billingCycle": "hourly", "status": status, "destination": destination });
         let unpointed = row(42, "provisioning", Value::Null);
         assert_eq!(
-            unpointed_udp_line(standard, std::slice::from_ref(&unpointed), None).as_deref(),
+            unpointed_udp_line(std::slice::from_ref(&unpointed), None).as_deref(),
             Some("42")
         );
         // The first such line, past the ones that send somewhere or ended.
@@ -5512,22 +5590,14 @@ mod tests {
             row(44, "active", json!("")),
             unpointed.clone(),
         ];
-        assert_eq!(
-            unpointed_udp_line(standard, &rows, None).as_deref(),
-            Some("44")
-        );
+        assert_eq!(unpointed_udp_line(&rows, None).as_deref(), Some("44"));
         // Not the environment's own line on record: the deploy takes it up.
-        assert_eq!(
-            unpointed_udp_line(standard, &rows, Some("44")).as_deref(),
-            Some("42")
-        );
+        assert_eq!(unpointed_udp_line(&rows, Some("44")).as_deref(), Some("42"));
         // Not one billed otherwise, which erpc would then end by the hour.
         let monthly =
             json!({ "id": 45, "billingCycle": "monthly", "status": "active", "destination": null });
-        assert_eq!(unpointed_udp_line(standard, &[monthly], None), None);
-        // Not a Premium line: it is not charged until it is pointed.
-        assert_eq!(unpointed_udp_line(premium, &[unpointed], None), None);
-        assert_eq!(unpointed_udp_line(standard, &[], None), None);
+        assert_eq!(unpointed_udp_line(&[monthly], None), None);
+        assert_eq!(unpointed_udp_line(&[], None), None);
     }
 
     #[test]

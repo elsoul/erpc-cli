@@ -240,7 +240,12 @@ async fn take_lines(
             async |named| {
                 let mut record = Unrecorded(named);
                 let plan = plan.as_deref();
-                vps::start_line(api, kind, &target, plan, "", say, &mut record).await
+                // A run takes gRPC and Shreds lines only, and a start takes
+                // up a line in place of a new one for UDP Forwarding alone:
+                // what a run's start gets, it bought.
+                vps::start_line(api, kind, &target, plan, "", say, &mut record)
+                    .await
+                    .map(vps::Got::into_id)
             },
             async |id, hourly| vps::wait_line(api, kind, id, &target, hourly, say).await,
         )
