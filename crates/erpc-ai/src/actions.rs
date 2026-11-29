@@ -526,18 +526,6 @@ fn udp_question(
         (Some(to), None) if !to.is_empty() => to.to_owned(),
         _ => t!("confirm.udp.nowhere"),
     };
-    // A Premium line is charged once it is pointed and active: one that is
-    // already is charged as a Standard line is.
-    let pointed_and_active = row.get("status").and_then(Value::as_str) == Some("active")
-        && row
-            .get("destination")
-            .and_then(Value::as_str)
-            .is_some_and(|d| !d.is_empty());
-    let charged = if family.charged_from_start || pointed_and_active {
-        t!("confirm.udp.charged_already")
-    } else {
-        t!("confirm.udp.charged_when_pointed")
-    };
     let destination = destination.to_string();
     Confirmation {
         title: t!("confirm.udp.title", name = family.name, id, destination),
@@ -547,7 +535,13 @@ fn udp_question(
                 t!("confirm.udp.to", destination, region),
             ),
             (t!("confirm.label.points_now"), now),
-            (t!("confirm.label.charged"), charged),
+            // The account bills a UDP Forwarding line, of either product,
+            // from its purchase: pointing it changes where it sends, not
+            // what it costs.
+            (
+                t!("confirm.label.charged"),
+                t!("confirm.udp.charged_already"),
+            ),
             (
                 t!("confirm.label.note"),
                 t!(
@@ -1401,8 +1395,8 @@ mod tests {
                 .expect_err("no id")
                 .contains("subscriptionId")
         );
-        // Nobody to ask: refused before user-api is asked anything, since a
-        // Premium line pointed is a line charged.
+        // Nobody to ask: refused before user-api is asked anything, since
+        // where a line sends is the person's to say.
         assert_eq!(
             super::point_udp_line(&client, &token, &point("8.8.8.8:10001"), None).await,
             Err(super::NO_ONE_TO_ASK.to_owned())
@@ -1427,12 +1421,16 @@ mod tests {
                 && standard.contains("UDP port 10001"),
             "{standard}"
         );
-        // Premium: charged from when it is pointed, unless it is already.
+        // Premium: charged already too, pointed or not. The account bills
+        // a line of either product from its purchase.
         let premium = said(&FAMILIES[1], &unpointed);
         assert!(
-            premium.contains("from when it is pointed and active"),
+            premium.contains("UDP Forwarding Premium line 42")
+                && premium.contains("no server yet")
+                && premium.contains("by the hour already, pointed or not"),
             "{premium}"
         );
+        assert!(!premium.contains("from when it is pointed"), "{premium}");
         let moved = json!({
             "status": "active", "destination": "203.0.113.9:10001", "region": "frankfurt",
         });

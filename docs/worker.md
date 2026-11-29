@@ -865,23 +865,35 @@ erpc starts them for the server and gives the app their endpoints:
     slot's leader, and an app of your own has to do as much.
   - **Pointing it at the server:** erpc sets the line's destination to the
     server's address and port and waits up to 10 minutes for it to be
-    active. Premium is charged only from then, Standard from the start; so a
-    line started and not yet pointed (a deploy that stopped there) is taken
-    up by the next deploy whether or not it is charged yet, and every
-    deploy's summary names it and says whether it is charged. A line just
-    started that user-api then does not list, or that does not become
-    active, is offered to be ended at once.
-  - **A line started elsewhere:** an hourly Standard line of the account
-    that is pointed nowhere (a deploy that stopped before pointing it, or
-    one started from the dashboard or `erpc ai` and not pointed yet) is
-    offered in place of a new one, and taken up only on your yes at a
-    terminal. Under `--yes` the deploy stops instead, before anything is
-    bought, and names the line:
-    whether it is this app's or another's is not a price `--yes` accepts.
-    Take it up at a terminal, or end it if nothing uses it, and deploy
-    again. While a start of this deploy's is on record no such line is
-    offered: the start is sent again with its key, which finds the line it
-    made.
+    active. The account bills a UDP Forwarding line from its purchase,
+    Standard and Premium alike, pointed or not, until it is ended; so a
+    line started and not yet pointed (a deploy that stopped there) is
+    charged, and is taken up by the next deploy whether or not the
+    account's charges show it yet, and every deploy's summary names it and
+    says whether the charges show it. A line this deploy bought that
+    user-api then does not list, or that does not become active, is offered
+    to be ended at once.
+  - **A line started elsewhere:** an hourly line of the account, of the
+    product the deploy would buy (Standard or Premium), that is pointed
+    nowhere (a deploy that stopped before pointing it, or one started from
+    the dashboard or `erpc ai` and not pointed yet) is offered in place of
+    a new one, and taken up only on your yes at a terminal: it is then
+    pointed at this server, and nothing is bought for it. If you say no, a
+    new line is asked about next. Under `--yes` the deploy stops instead,
+    before anything is bought, and names the line: whether it is this
+    app's or another's is not a price `--yes` accepts. Deploy at a terminal
+    without `--yes`, which asks; point the line where it belongs (`erpc
+    ai`, or the dashboard), since this stop is only for a line pointed at
+    no server; or deploy without `--udp`. With nobody at a terminal to answer
+    and no `--yes`, the deploy goes on to the new line's start, which is
+    then refused for want of someone to say yes to its price. While a start
+    of this deploy's is on record no such line is offered: the start is
+    sent again with its key, which finds the line it made. A line taken up
+    so was not bought by this deploy, so it is never offered to be ended if
+    a step after that fails: the deploy says it is charged as before,
+    pointed or not, and on record; when user-api refuses for good to point
+    it at the server, the hint says so and that `--forget-line <id>` takes
+    it off the record, which ends nothing.
   - **Not on this machine:** `erpc worker run` does not take `--udp`. The
     shreds go to one public IPv4 address, and a laptop behind NAT cannot
     receive them.
@@ -2724,14 +2736,14 @@ ones a worker meets most:
 | `WAF: <state>, and its config on the server does not read (…)` (in `status`, `firewall list`) | The agent installed on the server does not take the WAF's config file | `erpc worker deploy` writes it again. Until then the port is opened no wider, as under other rules: it stays open to those it was open to, and `firewall deny` still narrows or closes it |
 | `WAF: not running (<state>)` (in `status`) | The WAF's unit ended and systemd did not bring it back, or it was stopped on the server | `erpc worker logs --waf` shows why; `erpc worker deploy` starts it again |
 | `could not let <ip> in to line <id>` | user-api did not take the Unlimited RPC's whitelist | Deploy again; the line is on record and is taken up |
-| `could not point UDP Forwarding line <id> at <ip>:<port> from <region>` | user-api did not take the line's destination; the code at the end says why. It may pass later when it is the region's (`REGION_DOWN`, or a code ending in `REGION_UNAVAILABLE`), a conflict, a change too soon or a request timed out (409, 429, 408), user-api failing or not answering (a 5xx, no reply, a reply it could not read), or a session to sign in again (`erpc login` first); any other refusal comes back the same (`INVALID_DESTINATION`, an address user-api does not send to although erpc took it for a public one; a route closed to the sign-in) | The hint says which. A line this deploy started is offered to be ended at once, to the person at the terminal (with nobody there it is kept, and the hint says how to end it). One that may pass: deploy again; a line on record is taken up (Standard is charged meanwhile, Premium only once it is pointed); for a region `--udp-region` names another. One that comes back the same: end the line alone (`erpc ai`, or the dashboard), then `--forget-line <id>` takes it off the record, as the hint says; `erpc worker delete --release-server` ends it with the server and everything else |
+| `could not point UDP Forwarding line <id> at <ip>:<port> from <region>` | user-api did not take the line's destination; the code at the end says why. It may pass later when it is the region's (`REGION_DOWN`, or a code ending in `REGION_UNAVAILABLE`), a conflict, a change too soon or a request timed out (409, 429, 408), user-api failing or not answering (a 5xx, no reply, a reply it could not read), or a session to sign in again (`erpc login` first); any other refusal comes back the same (`INVALID_DESTINATION`, an address user-api does not send to although erpc took it for a public one; a route closed to the sign-in) | The hint says which. A line this deploy bought is offered to be ended at once, to the person at the terminal (with nobody there it is kept, and the hint says how to end it); one it took up instead of buying is not, and the hint says it is charged as before, pointed or not, and on record (refused for good, that `--forget-line <id>` takes it off the record, which ends nothing). One that may pass: deploy again; a line on record is taken up (it is charged meanwhile: the account bills a UDP Forwarding line from its purchase); for a region `--udp-region` names another. One that comes back the same, for a line other than one taken up instead of bought: end the line alone (`erpc ai`, or the dashboard), then `--forget-line <id>` takes it off the record, as the hint says; `erpc worker delete --release-server` ends it with the server and everything else |
 | `UDP Forwarding sends only to a public IPv4 address, and the server is at <ip>` | A server behind NAT, on a private network, on a carrier or Tailscale address (`100.64.0.0/10`), or in a range set aside for documentation, benchmarks or other special purposes (`192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `240.0.0.0/4`) | Nothing was started for UDP. Deploy `--udp` to a server with a public IPv4 address |
 | `UDP Forwarding line <id> on record is <product>, and --udp-plan <plan> is <other product>: a line keeps its product` | The environment's UDP Forwarding line is of the other product than `--udp-plan` names; refused before anything is bought | Deploy without `--udp-plan` to keep the line; for the other product, end it (`erpc ai`, or the dashboard), then deploy with `--forget-line <id> --udp --udp-plan <plan>` |
 | `UDP Forwarding line <id> is cancelled` | The environment's UDP Forwarding line on record has ended (in the dashboard, say); refused before anything is bought, or found so while it was waited for | It is charged no more. `--forget-line <id>` takes it off the record; deploy with `--udp` again for a new one |
 | `<line> <id> is suspended` | user-api suspended the line on record; a UDP Forwarding line is refused so before anything is bought | The dashboard says why |
 | `UDP Forwarding Standard: user-api refused the request (403): …; this deploy started nothing` | user-api does not let erpc's sign-in reach the UDP Forwarding routes | Nothing to undo. Signing in again does not change it; the dashboard starts and points UDP Forwarding lines, and the other lines are not affected |
 | `UDP Forwarding Standard: user-api refused the request …; no UDP Forwarding line was started` | The same refusal, at the UDP step of a deploy that had bought its server or other lines already (the list was readable before, and was refused then) | What else is charged is named after it; deploy again to carry on with it, or `erpc worker delete --release-server` to end it |
-| `the account has UDP Forwarding Standard line <id>, started before and pointed at no server, and --yes does not decide …` | A deploy under `--yes` found an unpointed hourly Standard line it could take up instead of starting one | Deploy at a terminal, which asks whether to take it up; or end the line (`erpc ai`, the dashboard) if nothing uses it, and deploy again |
+| `the account has UDP Forwarding Standard line <id>, started before and pointed at no server, and --yes does not decide …` (or `UDP Forwarding Premium line`) | A deploy under `--yes` found an unpointed hourly line of the product it would buy, which it could take up instead of starting one | Deploy at a terminal without `--yes`, which asks whether to take it up (pointed at this server, nothing bought) and, if not, whether to start a new one; or point the line where it belongs (`erpc ai`, the dashboard), since this stop is only for a line pointed at no server; or deploy without `--udp` |
 | `UDP port <port> stays closed: user-api names no address the line sends from` | The line is active and user-api lists no source address for it | Deploy with `--udp` again once it names them; or `deploy --udp --udp-any-source` to open the port to any IPv4 address |
 | `user-api names … as an address UDP Forwarding line <id> sends from, and that is not an IPv4 address` | A source erpc cannot write a firewall rule for | Nothing was opened; deploy again, and tell ERPC support if it stays |
 | `<region> is not a UDP Forwarding Standard region` | Neither the server's region nor `--udp-region` is one the plan sends from; dublin is Premium's alone | `--udp-region <another>`, or `--udp-plan` with Premium's product id for dublin |

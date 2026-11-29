@@ -30,9 +30,6 @@ pub struct Family {
     pub destination_url: &'static str,
     /// The regions it sends from.
     pub regions: &'static [&'static str],
-    /// Whether a line is charged from its start, pointed or not (Standard),
-    /// or only once it is pointed and active (Premium).
-    pub charged_from_start: bool,
 }
 
 /// Standard first: the cheaper one, and the one every account is sold.
@@ -53,7 +50,6 @@ pub const FAMILIES: [Family; 2] = [
             "tokyo",
             "singapore",
         ],
-        charged_from_start: true,
     },
     Family {
         family: "udp-forwarding-premium",
@@ -70,7 +66,6 @@ pub const FAMILIES: [Family; 2] = [
             "singapore",
             "dublin",
         ],
-        charged_from_start: false,
     },
 ];
 
@@ -118,9 +113,9 @@ pub fn is_row_of(row: &Value, id: &str) -> bool {
 /// three documentation ranges (`192.0.2.0/24`, `198.51.100.0/24`,
 /// `203.0.113.0/24`), 6to4 relay anycast (`192.88.99.0/24`), benchmarking
 /// (`198.18.0.0/15`) and the reserved `240.0.0.0/4`. user-api refuses
-/// those (`INVALID_DESTINATION`), and a Standard line is charged from its
-/// start, so `deploy --udp` and `erpc ai` refuse them before anything is
-/// started. user-api can still refuse an address that passes, for reasons
+/// those (`INVALID_DESTINATION`), and the account bills a UDP Forwarding
+/// line from its purchase, so `deploy --udp` and `erpc ai` refuse them
+/// before anything is started. user-api can still refuse an address that passes, for reasons
 /// of its own that no check here can know; its code then says why.
 #[must_use]
 pub fn is_public_destination(ip: std::net::Ipv4Addr) -> bool {
@@ -201,8 +196,6 @@ mod tests {
         assert!(!FAMILIES[0].regions.contains(&"dublin"));
         assert_eq!(regions().len(), 7);
         assert_eq!(regions().last(), Some(&"dublin"));
-        // Standard is charged from its start, Premium once it is pointed.
-        assert!(FAMILIES[0].charged_from_start && !FAMILIES[1].charged_from_start);
         // Both families are ones erpc knows how to start and end.
         for f in &FAMILIES {
             assert!(crate::hourly::find(f.family).is_some(), "{}", f.family);

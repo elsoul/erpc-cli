@@ -2704,8 +2704,9 @@ mod tests {
     }
 
     /// A UDP Forwarding line is released by the same rule, charged as
-    /// either of its products. One never pointed at the server (a Premium
-    /// line is not charged until it is) is ended, never dropped.
+    /// either of its products. One never pointed at the server is ended,
+    /// never dropped: the account bills a UDP Forwarding line from its
+    /// purchase, pointed or not.
     #[test]
     fn a_udp_forwarding_line_is_released_as_the_other_lines_are() {
         let line = |endpoint: &str| Line {

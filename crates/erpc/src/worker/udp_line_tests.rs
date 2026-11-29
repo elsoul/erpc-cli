@@ -632,6 +632,23 @@ async fn with_an_unpointed_line() -> Stub {
     .await
 }
 
+/// The account's Premium list with line 8 in it, charged by the hour and
+/// pointed nowhere, and a Standard list with none: what a Premium deploy
+/// that stopped before pointing its line, or a Premium start from the
+/// dashboard, leaves.
+async fn with_an_unpointed_premium_line() -> Stub {
+    Stub::serve(|request: &Request| match request.path.as_str() {
+        CATALOG => catalog(),
+        STANDARD_MY => list(&[]),
+        PREMIUM_MY => list(&[json!({
+            "id": 8, "productKey": "udp_forwarding_premium", "billingCycle": "hourly",
+            "status": "provisioning", "region": null, "destination": null, "sourceIps": [],
+        })]),
+        _ => (404, json!({})),
+    })
+    .await
+}
+
 fn bought(start: super::UdpStart) -> (&'static str, String) {
     match start {
         super::UdpStart::Buy(family, product) => (family.family, product),
@@ -756,7 +773,7 @@ async fn what_a_udp_start_would_be_refused_for_is_asked_before_anything_is_bough
         .expect_err("named");
     assert!(e.message.contains("line 42"), "{}", e.message);
     // Not with a start on record, nor with nobody to answer, nor for
-    // Premium, which is charged only once it is pointed.
+    // Premium, whose own list has no such line here.
     let api = unpointed.api().accepting(true);
     assert!(
         super::udp_ready(
@@ -931,5 +948,173 @@ async fn an_own_line_that_ended_or_was_suspended_is_refused_before_anything_is_b
             .await
             .expect_err(status);
         assert!(e.message.contains(said), "{status}: {}", e.message);
+    }
+}
+
+/// The account bills a UDP Forwarding line from its purchase, Standard and
+/// Premium alike: a Premium deploy that finds a Premium line pointed
+/// nowhere is stopped for it under --yes as a Standard one is, before
+/// anything is bought, and the hint names only ways that end nothing.
+#[tokio::test]
+async fn under_yes_an_unpointed_premium_line_stops_a_premium_deploy_before_anything_is_bought() {
+    let stub = with_an_unpointed_premium_line().await;
+    let api = stub.api().accepting(true);
+    let premium = super::UdpCheck {
+        plan: Some("prod_premium"),
+        ..before()
+    };
+    let checked = super::udp_ready(&api, &premium)
+        .await
+        .expect_err("refused before the server is bought");
+    let mut kept = Kept::default();
+    let started = super::udp_start(&api, &target(), Some("prod_premium"), &mut kept, &QUIET)
+        .await
+        .err()
+        .expect("refused at the UDP step");
+    for refused in [&checked, &started] {
+        assert!(
+            refused.message.contains("UDP Forwarding Premium line 8")
+                && refused.message.contains("--yes does not decide"),
+            "{}",
+            refused.message
+        );
+        let hint = refused.hint.as_deref().unwrap_or_default();
+        assert!(
+            hint.contains("at a terminal without --yes")
+                && hint.contains("line 8")
+                && hint.contains("deploy without --udp"),
+            "{hint}"
+        );
+    }
+    assert!(kept.named.is_empty() && kept.start.is_none());
+    // A Standard deploy reads Standard's list, which has no such line.
+    assert!(super::udp_ready(&api, &before()).await.is_ok());
+    let standard = super::udp_start(&api, &target(), None, &mut kept, &QUIET)
+        .await
+        .expect("goes on to the start");
+    assert_eq!(
+        bought(standard),
+        ("udp-forwarding", "prod_standard".to_owned())
+    );
+    // Only reads: nothing was sent that starts or points a line.
+    assert!(stub.seen().iter().all(|r| r.method == "GET"));
+    assert!(stub.asked().contains(&format!("GET {PREMIUM_MY}")));
+}
+
+/// What `--yes` is told to do instead of the deploy it refused names no
+/// way that ends anything, in any language: ending a line is never the
+/// way on it gives.
+#[test]
+fn the_way_on_from_an_unpointed_line_under_yes_ends_nothing() {
+    use crate::worker::deploy::said_in;
+    use erpc_core::i18n::Lang;
+    let said = |lang| said_in!(lang, t!("worker_vps.adopt.not_under_yes_hint", id = "8"));
+    let en = said(Lang::En);
+    assert!(
+        en.contains("at a terminal without --yes")
+            && en.contains("nothing is bought for it")
+            && en.contains("point it there (`erpc ai`, or the dashboard)")
+            && en.contains("deploy without --udp"),
+        "{en}"
+    );
+    // The glossary's word for ending a paid product, in each language.
+    for (lang, end) in [
+        (Lang::En, "end it"),
+        (Lang::Ja, "終了"),
+        (Lang::Zh, "终止"),
+        (Lang::Ru, "заверш"),
+    ] {
+        let hint = said(lang);
+        assert!(
+            !hint.contains(end) && !hint.contains("cancel"),
+            "{lang:?}: {hint}"
+        );
+        assert!(
+            hint.contains(" 8") && hint.contains("--yes") && hint.contains("--udp"),
+            "{lang:?}: {hint}"
+        );
+    }
+}
+
+/// At a terminal, the account's line pointed nowhere, of the product the
+/// deploy would buy, is offered in place of a new one: a yes takes it up,
+/// puts it on record and buys nothing; a no goes on to buy a new one, as
+/// with nobody to answer.
+#[tokio::test]
+async fn at_a_terminal_an_unpointed_line_of_either_product_is_taken_up_on_a_yes_only() {
+    for (stub, plan, id, name, family, product) in [
+        (
+            with_an_unpointed_line().await,
+            None,
+            "42",
+            "UDP Forwarding Standard",
+            "udp-forwarding",
+            "prod_standard",
+        ),
+        (
+            with_an_unpointed_premium_line().await,
+            Some("prod_premium"),
+            "8",
+            "UDP Forwarding Premium",
+            "udp-forwarding-premium",
+            "prod_premium",
+        ),
+    ] {
+        // Not refused before the server is bought: the person is asked
+        // when the line is started.
+        let check = super::UdpCheck { plan, ..before() };
+        let at_a_terminal = stub.api().with_person(true);
+        assert!(
+            super::udp_ready(&at_a_terminal, &check).await.is_ok(),
+            "{name}"
+        );
+        assert!(at_a_terminal.person_asked().is_empty(), "{name}");
+        // Yes: taken up and on record, and nothing bought.
+        let mut kept = Kept::default();
+        let got = super::start_line(
+            &at_a_terminal,
+            LineKind::Udp,
+            &target(),
+            plan,
+            "",
+            &QUIET,
+            &mut kept,
+        )
+        .await
+        .expect("taken up");
+        assert_eq!(got, super::Got::TakenUp(id.to_owned()), "{name}");
+        assert_eq!(kept.named, [id], "{name}");
+        assert!(kept.start.is_none(), "{name}");
+        let asked = at_a_terminal.person_asked();
+        assert_eq!(asked.len(), 1, "{name}: {asked:?}");
+        assert!(
+            asked[0].contains(&format!("{name} line {id}"))
+                && asked[0].contains("by the hour already")
+                && asked[0].contains("203.0.113.10:10001 from tokyo"),
+            "{}",
+            asked[0]
+        );
+        // No: nothing taken up, and the new line is bought as it would be
+        // with nobody to answer.
+        let declined = stub.api().with_person(false);
+        let mut kept = Kept::default();
+        let start = super::udp_start(&declined, &target(), plan, &mut kept, &QUIET)
+            .await
+            .expect("goes on to the start");
+        assert_eq!(bought(start), (family, product.to_owned()), "{name}");
+        assert!(kept.named.is_empty() && kept.start.is_none(), "{name}");
+        assert_eq!(declined.person_asked().len(), 1, "{name}");
+        // Nobody to answer: not asked, and bought as before.
+        let start = super::udp_start(&stub.api(), &target(), plan, &mut kept, &QUIET)
+            .await
+            .expect("goes on to the start");
+        assert_eq!(bought(start), (family, product.to_owned()), "{name}");
+        assert!(kept.named.is_empty(), "{name}");
+        // Only reads: nothing was started, pointed or ended.
+        assert!(
+            stub.seen().iter().all(|r| r.method == "GET"),
+            "{name}: {:?}",
+            stub.asked()
+        );
     }
 }

@@ -275,9 +275,11 @@ erpc worker deploy --new-server --grpc # a new hourly server and gRPC line, pric
   port. When user-api names none the port stays closed and deploy says so; `--udp-any-source`
   opens it to any IPv4 address, which only the user can ask for. It is for a server with a
   public IPv4, not `erpc worker run` on a laptop behind NAT, which takes no `--udp`. Under
-  `--yes`, a Standard line the account has pointed at no server stops the deploy before
-  anything is bought, named: it may be another app's, so ask the user (take it up at a
-  terminal, or end it) and do not retry. For a worker's server use `deploy --udp`, not
+  `--yes`, a line of the product the deploy would buy (Standard or Premium) that the account
+  has pointed at no server stops the deploy before anything is bought, named: it may be another
+  app's, so ask the user (the deploy at a terminal asks whether to take it up; the stop is only
+  for a line pointed at no server, so pointing it where it belongs clears it; a deploy without
+  `--udp` starts no UDP line) and do not retry. For a worker's server use `deploy --udp`, not
   `start_hourly_product` and `point_udp_line`, which open no firewall. In the pump.fun template
   the UDP source is the `udp` Cargo feature, on by default (solana-stream-sdk 5.0.0's shred
   decoder, which needs Rust 1.98.1 or newer); a build without the default features leaves it out.
@@ -534,9 +536,9 @@ app, keys in the keychain or the keystore cannot be read elsewhere: suggest 1Pas
 - "could not point UDP Forwarding line … at …": user-api did not take the destination (the code
   at the end says why, and the hint whether a retry can help). For a region (`REGION_DOWN`, or a
   code ending in `REGION_UNAVAILABLE`), a conflict, or user-api busy or not answering, deploy
-  again (with `--udp-region` for another region): a line on record is taken up (Standard is
-  charged meanwhile, Premium only once it is pointed). Any other refusal (`INVALID_DESTINATION`,
-  for one) comes back the same: tell the user, do not retry, and offer to end the line alone
+  again (with `--udp-region` for another region): a line on record is taken up (it is charged
+  meanwhile: the account bills a UDP Forwarding line from its purchase). Any other refusal
+  (`INVALID_DESTINATION`, for one) comes back the same: tell the user, do not retry, and offer to end the line alone
   (`end_hourly_product` in `erpc ai`, or the dashboard; then `--forget-line <id>`), not
   `delete --release-server`, which ends the server and the app too.
 - "UDP Forwarding line … on record is …, and --udp-plan … is …": the environment's line is the

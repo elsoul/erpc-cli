@@ -130,7 +130,7 @@ destination = "{destination} from {region}"
 otherwise = "Otherwise"
 a_second = "a new line is asked about next; say no here if another app's deploy started this one"
 not_under_yes = "the account has {name} line {id}, started before and pointed at no server, and --yes does not decide whether this deploy takes it up: it may be another app's"
-not_under_yes_hint = "run this deploy at a terminal, which asks; or, if nothing uses line {id}, end it first (`erpc ai`, or the dashboard) and run this again"
+not_under_yes_hint = "run this deploy at a terminal without --yes: it asks whether to take line {id} up (it is then pointed at this server, and nothing is bought for it) and, if not, whether to start a new one beside it. This stop is only for a line pointed at no server: if line {id} belongs elsewhere, point it there (`erpc ai`, or the dashboard). Or deploy without --udp, which starts no UDP Forwarding line"
 
 [worker]
 bare = "ERPC Worker"

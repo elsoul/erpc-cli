@@ -344,9 +344,10 @@ const TOOLS: &[Tool] = &[
                       my_services) at a server: the public IPv4 address and UDP port the \
                       leader's raw shreds are sent to, and the region they are sent from. erpc \
                       shows the person the line, where it will send and what it is charged, and \
-                      points it only if they say yes. A Premium line is charged by the hour from \
-                      when it is pointed; a Standard one from its start, pointed or not. It \
-                      changes no firewall: the server has to let in, on that UDP port, the \
+                      points it only if they say yes. The account bills a UDP Forwarding line, \
+                      Standard or Premium, by the hour from its purchase, pointed or not: \
+                      pointing it changes where it sends, not what it costs. It changes no \
+                      firewall: the server has to let in, on that UDP port, the \
                       addresses the line sends from. For an app deployed with erpc worker, \
                       `erpc worker deploy --udp` points the line and opens the server's firewall \
                       in one step: suggest that instead. Call it only when the user asked to \
