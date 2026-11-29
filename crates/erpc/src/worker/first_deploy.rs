@@ -614,8 +614,9 @@ async fn resume(
 /// [`First::Owed`] for an environment kept in the account whose `record`
 /// names a server and no deploy, with nothing else for a server asked and
 /// a line asked or kept here: at a terminal only (`nobody` when there is
-/// none, or `--json`), once what refuses the deploy is checked, the lines
-/// asked kept here. `None` when the run is not owed lines.
+/// none, or `--json`), once what refuses the deploy is checked (the
+/// record's lines included, as the deploy reads them), the lines asked
+/// kept here. `None` when the run is not owed lines.
 async fn owed(
     reach: &impl Reach,
     app: &App,
@@ -656,6 +657,9 @@ async fn owed(
     let (_, m) = reach.ready(app, &checked)?;
     crate::worker::deploy_account::deployed_app(&m)?;
     crate::worker::deploy_account::refuse_record(app, record)?;
+    // The record's lines as the deploy that follows reads them: a deploy
+    // it would refuse for them starts no line first.
+    crate::worker::deploy_account::refuse_lines(app, record, m.run.port)?;
     owing.keep(false)?;
     // A run again: --yes says a line's price only with --new-server, which
     // this path is never taken with.
@@ -2125,6 +2129,80 @@ mod tests {
             .expect("as before");
         assert_eq!(first, First::AsBefore);
         assert!(fake.calls.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_line_owed_is_not_started_while_the_deploy_would_be_refused_for_the_records_lines() {
+        // A server and no deploy (an environment moved in, say), and a
+        // line on its record the deploy that follows refuses: no line is
+        // owed, and nothing is kept here to start, so none is bought.
+        let line = |kind: &str, state: &str, endpoint: &str| {
+            serde_json::from_value::<erpc_api::worker::Line>(serde_json::json!({
+                "id": "5e3a9c71-2b8d-4f60-a1e7-3c9d0b4f8a26", "kind": kind, "hourly": true,
+                "pending": false, "state": state, "endpoint": endpoint,
+                "sources": ["198.51.100.20"] }))
+            .expect("a line")
+        };
+        let grpc = Where {
+            lines: vec![(LineKind::Grpc, None)],
+            ..Where::default()
+        };
+        let shreds = ["http", "shreds.example.net"].join("://");
+        for (lines, said) in [
+            // UDP Forwarding sending elsewhere than the server.
+            (
+                vec![line("udp", "active", "198.51.100.66:10001")],
+                "198.51.100.66:10001",
+            ),
+            // On run.port (3000 in this erpc.toml).
+            (
+                vec![line("udp", "active", "203.0.113.10:3000")],
+                "the app's own port",
+            ),
+            // Two of them.
+            (
+                vec![
+                    line("udp", "active", "203.0.113.10:10001"),
+                    line("udp", "active", "203.0.113.10:10002"),
+                ],
+                "two udp lines",
+            ),
+            // A line not active.
+            (
+                vec![line("shreds", "maintenance", &shreds)],
+                "in state maintenance",
+            ),
+        ] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let mut fake = Fake::new(&dir, &kept_toml());
+            let mut record = record_with_server();
+            record.facts.host = Some("203.0.113.10".to_owned());
+            record.servers[0].state = erpc_api::worker::State::Active;
+            record.lines = lines;
+            fake.record = Some(record);
+            let e = go(&fake, &grpc, true, (false, true))
+                .await
+                .expect_err("refused");
+            assert!(
+                e.message.contains(said) && e.message.contains("nothing was deployed"),
+                "{said}: {}",
+                e.message
+            );
+            assert!(fake.lines_kept().is_empty(), "{said}");
+            assert!(fake.sent.borrow().is_empty(), "{said}");
+        }
+        // A line the deploy hands over: owed, as before.
+        let dir = tempfile::tempdir().expect("a directory");
+        let mut fake = Fake::new(&dir, &kept_toml());
+        let mut record = record_with_server();
+        record.facts.host = Some("203.0.113.10".to_owned());
+        record.lines = vec![line("udp", "active", "203.0.113.10:10001")];
+        fake.record = Some(record);
+        assert_eq!(
+            go(&fake, &grpc, true, (false, true)).await.expect("owed"),
+            First::Owed
+        );
+        assert_eq!(fake.lines_kept(), [("grpc".to_owned(), false)]);
     }
 
     #[allow(

@@ -110,6 +110,42 @@ fn unpointed_udp(env: &Env) -> Option<&erpc_worker::manifest::Line> {
         .find(|l| l.kind == LineKind::Udp && l.is_pending())
 }
 
+/// Refuses environment `app.env`'s UDP Forwarding line on record, of `m`,
+/// whose port is SSH's (`env`'s, 22 unless it says) or the app's own
+/// (`run.port`), as a deploy kept in the account refuses it
+/// ([`crate::worker::deploy_account::handed_lines`]), said with what can
+/// be changed here first: `run.port`, the SSH port, or the line's port, by
+/// a deploy that points it again. Nothing is reached.
+fn udp_port_free(app: &App, m: &Manifest, env: &Env) -> Result<(), CliError> {
+    let ports = crate::worker::deploy::Ports {
+        ssh: env.ssh_port.unwrap_or(22),
+        run: m.run.port,
+        others_udp: Vec::new(),
+    };
+    for line in env.lines.iter().filter(|l| l.kind == LineKind::Udp) {
+        let Some(port) = crate::worker::vps::udp_port(line) else {
+            continue;
+        };
+        if let Some(taken) = crate::worker::deploy::udp_port_taken(port, &ports) {
+            let scope = app.scope();
+            let hint = if port == ports.ssh {
+                t!("worker_move.udp_port_ssh_hint", scope)
+            } else {
+                t!("worker_move.udp_port_app_hint", scope)
+            };
+            return Err(failed(t!(
+                "worker_move.udp_port",
+                env = app.env.as_str(),
+                id = line.id.as_str(),
+                port,
+                taken
+            ))
+            .hint(hint));
+        }
+    }
+    Ok(())
+}
+
 /// The refusal of [`unpointed_udp`]'s `line` of environment `env`.
 fn unpointed_said(env: &str, line: &erpc_worker::manifest::Line) -> String {
     t!("worker_move.udp", env, id = line.id.as_str())
@@ -816,6 +852,9 @@ pub(crate) async fn run(json: bool, app: &App, yes: bool) -> Result<(Value, Stri
         return Err(failed(unpointed_said(&app.env, line))
             .hint(t!("worker_move.udp_hint", scope = app.scope())));
     }
+    // One whose port is SSH's or the app's own: once moved, every deploy
+    // would be refused for it, and erpc could not change its port there.
+    udp_port_free(app, &file, &in_file)?;
     let mut plan = plan(&file, &app.env, &in_file)?;
     plan.scope = app.scope();
     ask(app, &plan, yes, json)?;
@@ -874,7 +913,8 @@ async fn run_with(
     // The record is read as the commands that work on a moved environment
     // read it: what they would refuse is not moved into. Their hints are
     // for a moved environment, which this is not.
-    works_once_moved(app, &detail).map_err(|e| part_way(&plan.env, e, false))?;
+    works_once_moved(app, &detail, file.read.run.port)
+        .map_err(|e| part_way(&plan.env, e, false))?;
     let own = trusted(&app_id, plan, &detail).map_err(after)?;
     let uid = api.uid().await.map_err(after)?;
     // erpc.toml first, then what this machine trusts: a stop at erpc.toml
@@ -915,11 +955,12 @@ async fn run_with(
 
 /// Whether the commands that work on a moved environment take `detail` as
 /// it is: its server reached, its record carried by a deploy, its lines
-/// handed to the app.
-fn works_once_moved(app: &App, detail: &EnvDetail) -> Result<(), CliError> {
+/// handed to the app as a deploy hands them, `run_port` being `run.port`
+/// of erpc.toml ([`crate::worker::deploy_account::handed_lines`]).
+fn works_once_moved(app: &App, detail: &EnvDetail, run_port: Option<u16>) -> Result<(), CliError> {
     crate::worker::account::reachable(app, detail, None)?;
     crate::worker::deploy_account::refuse_record(app, detail)?;
-    crate::worker::deploy_account::lines_in_use(app, detail)?;
+    crate::worker::deploy_account::handed_lines(app, detail, run_port)?;
     Ok(())
 }
 
@@ -3422,7 +3463,7 @@ mod tests {
             .await
             .expect("taken in");
         assert!(fake.lines.borrow().contains(&("udp".to_owned(), 300_004)));
-        works_once_moved(&app, &detail).expect("works");
+        works_once_moved(&app, &detail, None).expect("works");
         // Sending elsewhere than the moved server's address, pointed at no
         // server, or not active: stopped part way, with the move's hint.
         for (answer, said) in [
@@ -3449,7 +3490,7 @@ mod tests {
                 .expect("taken in");
             let e = part_way(
                 "prod",
-                works_once_moved(&app, &detail).expect_err("refused"),
+                works_once_moved(&app, &detail, None).expect_err("refused"),
                 false,
             );
             assert!(
@@ -3544,6 +3585,118 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_udp_line_on_the_ssh_port_or_the_apps_is_not_moved_and_nothing_is_reached() {
+        // erpc.toml's line sends to run.port, or to the SSH port (its own,
+        // or 22): once moved every deploy would be refused for it, so the
+        // move stops before anything, saying what to change here.
+        for (top, env, port, taken, way) in [
+            (
+                "[run]\nport = 10001\n",
+                "",
+                "10001",
+                "the app's own port",
+                "`run.port`",
+            ),
+            (
+                "",
+                "ssh_port = 2222\n",
+                "2222",
+                "the server's SSH port",
+                "another SSH port",
+            ),
+            ("", "", "22", "the server's SSH port", "another SSH port"),
+        ] {
+            let text = format!(
+                "name = \"bot\"\nchain = \"solana\"\n{top}[env.prod]\n{env}{}",
+                udp_text(&format!("0.0.0.0:{port}"))
+            );
+            let (dir, path) = checkout(&text);
+            let e = run(true, &App::at(dir.path(), "prod"), true)
+                .await
+                .expect_err("refused");
+            assert!(
+                e.message.contains("UDP Forwarding line 300004")
+                    && e.message.contains(&format!("port {port}"))
+                    && e.message.contains(taken)
+                    && e.message.contains("it is not moved"),
+                "{}",
+                e.message
+            );
+            let hint = e.hint.unwrap_or_default();
+            let scope = App::at(dir.path(), "prod").scope();
+            assert!(
+                hint.contains(way)
+                    && hint.contains(&format!(
+                        "`erpc worker deploy{scope} --udp --udp-port <PORT>`"
+                    )),
+                "{hint}"
+            );
+            // No word of the hint says to end or cancel the line.
+            let rest = hint.replace(&scope, "");
+            assert!(
+                !rest
+                    .split(|c: char| !c.is_ascii_alphabetic())
+                    .any(|w| ["end", "ending", "cancel"].contains(&w)),
+                "{hint}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
+        }
+        // Another port: on to the account, as before.
+        let text = format!(
+            "name = \"bot\"\nchain = \"solana\"\n[run]\nport = 3000\n[env.prod]\n{}",
+            udp_text("0.0.0.0:10001")
+        );
+        let (dir, _) = checkout(&text);
+        let m = Manifest::load(&dir.path().join("erpc.toml")).expect("erpc.toml");
+        udp_port_free(&App::at(dir.path(), "prod"), &m, &m.env["prod"]).expect("free");
+    }
+
+    #[tokio::test]
+    async fn a_udp_line_the_account_answers_on_the_apps_port_stops_the_move_part_way() {
+        // Read as the deploy after reads it: the account's line, on
+        // run.port, would refuse every deploy, so erpc.toml stays.
+        let text = format!(
+            "name = \"bot\"\nchain = \"solana\"\ntemplate = \"solana/hello@1\"\n\
+             [run]\nport = 10001\n[env.prod]\n{}",
+            udp_text("0.0.0.0:10001")
+        );
+        let (dir, path) = checkout(&text);
+        let pins = dir.path().join("worker_account.json");
+        let app = App::at(dir.path(), "prod");
+        let m = Manifest::load(&path).expect("erpc.toml");
+        let plan = plan(&m, "prod", &m.env["prod"]).expect("a plan");
+        let fake = Fake::default();
+        let read = Read {
+            path: &path,
+            read: &m,
+        };
+        let e = run_with(
+            &app,
+            &plan,
+            read,
+            (&fake, &pins),
+            (|| Ok(false), &mut PriceAsk::yes()),
+        )
+        .await
+        .expect_err("stopped");
+        assert!(
+            e.message.contains("stopped part way") && e.message.contains("the app's own port"),
+            "{}",
+            e.message
+        );
+        assert_eq!(e.hint, Some(t!("worker_move.part_way_hint")));
+        assert_eq!(std::fs::read_to_string(&path).expect("erpc.toml"), text);
+        assert!(!pins.exists());
+        // The same record, and another run.port: it works once moved.
+        let (_, detail) = take_in(&Fake::default(), &plan, false, &mut PriceAsk::yes())
+            .await
+            .expect("taken in");
+        works_once_moved(&app, &detail, Some(3000)).expect("works");
+        let e = works_once_moved(&app, &detail, Some(10001)).expect_err("refused");
+        assert!(e.message.contains("the app's own port"), "{}", e.message);
+    }
+
+    #[tokio::test]
     async fn a_record_the_commands_would_refuse_is_not_moved_into() {
         // Lines that come back not active: a deploy would not hand them to
         // the app, so erpc.toml is not changed.
@@ -3555,7 +3708,7 @@ mod tests {
             .await
             .expect("taken in");
         let app = App::at("apps/bot", "prod");
-        let e = works_once_moved(&app, &detail).expect_err("refused");
+        let e = works_once_moved(&app, &detail, None).expect_err("refused");
         let e = part_way("prod", e, false);
         assert!(e.message.contains("stopped part way"), "{}", e.message);
         // The hint is the move's, not one for a moved environment.
@@ -3565,7 +3718,7 @@ mod tests {
         let (_, detail) = take_in(&fake, &plan_of(&deployed()), false, &mut PriceAsk::yes())
             .await
             .expect("taken in");
-        works_once_moved(&app, &detail).expect("works");
+        works_once_moved(&app, &detail, None).expect("works");
     }
 
     #[tokio::test]
@@ -3890,18 +4043,18 @@ mod tests {
         fake.servers
             .borrow_mut()
             .push(("vps".to_owned(), 200_002, true));
-        works_once_moved(&app, &fake.detail()).expect("works");
+        works_once_moved(&app, &fake.detail(), None).expect("works");
         // A server in use that is suspended: not reached.
         let mut detail = fake.detail();
         detail.servers[0].state = account::State::from("suspended");
-        assert!(works_once_moved(&app, &detail).is_err());
+        assert!(works_once_moved(&app, &detail, None).is_err());
         // A server coming in besides the one in use: a deploy does not carry
         // the record.
         let mut detail = fake.detail();
         let mut incoming = detail.servers[0].clone();
         incoming.slot = account::Slot::Incoming;
         detail.servers.push(incoming);
-        assert!(works_once_moved(&app, &detail).is_err());
+        assert!(works_once_moved(&app, &detail, None).is_err());
     }
 
     #[tokio::test]
@@ -3921,7 +4074,12 @@ mod tests {
         let (_, detail) = take_in(&fake, &plan, false, &mut PriceAsk::yes())
             .await
             .expect("taken in");
-        works_once_moved(&App::at(path.parent().expect("a dir"), "prod"), &detail).expect("works");
+        works_once_moved(
+            &App::at(path.parent().expect("a dir"), "prod"),
+            &detail,
+            None,
+        )
+        .expect("works");
     }
 
     #[tokio::test]

@@ -1583,7 +1583,10 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       start whose outcome is not known yet (`starting`); one with a UDP
       Forwarding line pointed at no server yet (erpc cannot point a line
       kept in the account yet: `erpc worker deploy --udp` points it at the
-      server first, and the move after takes it in); one a 1Password item
+      server first, and the move after takes it in), or sending to the SSH
+      port (`ssh_port`, else 22) or `run.port` (a deploy there would refuse
+      it, and could not change its port: another `run.port`, or `erpc worker
+      deploy --udp --udp-port <PORT>`, first); one a 1Password item
       keeps (every checkout of the app reads the item, and it cannot yet tell
       them all); one whose server has no address or no host key yet (deploy it
       first: once moved, nothing could finish it); one that is backed up (its
@@ -1608,8 +1611,9 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       app); one they would refuse stops the move, with `erpc.toml` left as
       it was. A UDP Forwarding line pointed at the server is taken in by its
       product id as the other lines are; what the account then answers for
-      it must be active, send to the moved server's address and name its
-      sending addresses as IPv4 addresses, or the move stops part way.
+      it must be active, send to the moved server's address on a port that
+      is not SSH's or `run.port`, and name its sending addresses as IPv4
+      addresses, or the move stops part way.
     - What this machine pins as trusted is its own record, with the server
       it took in: the account's answer after the move must reach the server
       the same way, or nothing is pinned and `erpc.toml` is left as it was.
@@ -1732,8 +1736,13 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       one kept is a start the account said bought a line not on the record,
       which is never asked), once what refuses the deploy is checked (what it
       needs on this machine, the names the account keeps, a server coming in
-      or going out). So the plain `erpc worker deploy` a stop names goes on
-      with the lines asked.
+      or going out, and the lines the record already holds, read as the
+      deploy reads them: one not active, a UDP Forwarding line pointed at no
+      server or elsewhere or on SSH's port or `run.port`, two of a kind, and
+      the other refusals of a line there; then no line is started, and the
+      refusal says nothing was deployed).
+      So the plain `erpc worker deploy` a stop names goes on with the lines
+      asked.
     - A data line asked on the first deploy (`--grpc`, `--shreds`,
       `--unlimited`, each at its plan or the cheapest) is started in the
       ERPC account for the environment, once its server is logged in to:
@@ -2208,7 +2217,8 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       an id. A UDP Forwarding line's own refusals (pointed at no server,
       sending elsewhere, its port SSH's or the app's, a destination or a
       sending address erpc does not read) name the line by its id and
-      ERPC support, and never say to end it.
+      ERPC support, and never say to end it; one on `run.port` says to set
+      another `run.port` in `erpc.toml`.
     - A record found at the hand-over that a deploy cannot carry is said
       as such: the release is on the server, and the key and the secrets
       were not handed over.

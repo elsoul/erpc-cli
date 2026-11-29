@@ -44,5 +44,6 @@ udp_elsewhere_hint = "`erpc worker status{scope}` покажет, куда он�
 udp_bad_source = "аккаунт ERPC называет `{source}` адресом, с которого отправляет линия UDP Forwarding {id} окружения {env}, а это не IPv4-адрес"
 udp_port_taken = "линия UDP Forwarding {id} окружения {env} в аккаунте ERPC отправляет на порт {port}, а это {taken}"
 udp_port_hint = "`erpc worker status{scope}` покажет её; erpc пока не умеет менять порт линии, которая хранится в аккаунте ERPC: обратитесь в поддержку ERPC, указав id линии"
+udp_port_app_hint = "задайте другой `run.port` в erpc.toml и разверните снова; erpc пока не умеет менять порт линии, которая хранится в аккаунте ERPC, а `erpc worker status{scope}` покажет её"
 any_source_alone = "--udp-any-source открывает порт линии UDP Forwarding из записи аккаунта ERPC об окружении {env}, а такой линии в ней нет"
 any_source_alone_hint = "разверните без --udp-any-source; `erpc worker status{scope}` покажет линии, которые есть в аккаунте"

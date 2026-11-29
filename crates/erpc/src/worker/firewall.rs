@@ -2181,12 +2181,18 @@ where
     run.await.unwrap_or_else(Into::into)
 }
 
-/// `held`, its environment with the UDP Forwarding line the account's
-/// record holds, as a deploy hands it
+/// `held`, its environment with the first UDP Forwarding line the
+/// account's record holds that has not ended, read as a deploy reads where
+/// it sends and from where
 /// ([`crate::worker::deploy_account::udp_for_firewall`]): what these
 /// commands put on the server keeps the port a deploy opened for it, to
-/// the addresses the record says it sends from. One a deploy refuses has
-/// its port closed, said on stderr, under `--json` too, with why.
+/// the addresses the record says it sends from. Its state, its port and a
+/// second line are not read here, as the firewall commands of an
+/// environment kept in `erpc.toml` do not read them: a line a deploy
+/// refuses for one of those keeps its port open to its sources. One
+/// pointed at no server has no port; one sending elsewhere, or with a
+/// destination or a sending address erpc does not read, has its port
+/// closed, said on stderr, under `--json` too, with why.
 fn with_udp_line(held: &kept::Kept, app: &App) -> kept::Kept {
     let mut held = held.clone();
     let line =

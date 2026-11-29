@@ -33,10 +33,21 @@ whose version has no entry below.
   address and name its sending addresses as IPv4 addresses, or the move
   stops part way with `erpc.toml` as it was. A line pointed at no server yet
   is refused before anything is written, with `erpc worker deploy --udp`
-  to point it first.
+  to point it first, and so is one sending to the SSH port or `run.port`,
+  which every deploy there would refuse, with another `run.port` or
+  `erpc worker deploy --udp --udp-port <PORT>` to change first; after the
+  take-in, the account's answer for it is held to the same ports.
 
 ### Changed
 
+- A deploy to an environment kept in the ERPC account whose record names a
+  server and no deploy, which starts the data lines asked or kept on this
+  machine before the deploy, now checks the lines the record already holds
+  first, as the deploy that follows reads them (a line not active, a UDP
+  Forwarding line pointed at no server, elsewhere or on SSH's port or
+  `run.port`, two of a kind, and the other refusals of a line there): when
+  the deploy would be refused for them, no
+  line is started, and the refusal says nothing was deployed.
 - `erpc worker firewall list`, `allow`, `deny` and `sync` of an environment
   kept in the ERPC account put the port of the UDP Forwarding line its
   record holds, pointed at the server, on the server as a deploy there opens
