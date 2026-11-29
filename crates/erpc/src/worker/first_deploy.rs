@@ -659,7 +659,7 @@ async fn owed(
     crate::worker::deploy_account::refuse_record(app, record)?;
     // The record's lines as the deploy that follows reads them: a deploy
     // it would refuse for them starts no line first.
-    crate::worker::deploy_account::refuse_lines(app, record, m.run.port)?;
+    crate::worker::deploy_account::refuse_lines(app, &as_deployed(record), m.run.port)?;
     owing.keep(false)?;
     // A run again: --yes says a line's price only with --new-server, which
     // this path is never taken with.
@@ -671,6 +671,26 @@ async fn owed(
             yes: yes && at.new_vps,
         }),
     }))
+}
+
+/// `record` as the deploy that follows reads it, to check its lines with,
+/// written nowhere: a server in use whose first login is still to come
+/// ([`crate::worker::first_login::before_deploy`], after this) has its
+/// address on its row and none in the facts yet, and that login writes it
+/// there, as the lines' start reads it already.
+fn as_deployed(record: &EnvDetail) -> std::borrow::Cow<'_, EnvDetail> {
+    if record.facts.host.is_some() {
+        return std::borrow::Cow::Borrowed(record);
+    }
+    let address = record
+        .servers
+        .iter()
+        .find(|s| s.slot == erpc_api::worker::Slot::Active)
+        .and_then(|s| s.address.as_deref())
+        .map(|a| a.trim().to_owned());
+    let mut read = record.clone();
+    read.facts.host = address;
+    std::borrow::Cow::Owned(read)
 }
 
 /// The refusal of a deploy whose record names a server and no deploy, with
@@ -2190,6 +2210,34 @@ mod tests {
             );
             assert!(fake.lines_kept().is_empty(), "{said}");
             assert!(fake.sent.borrow().is_empty(), "{said}");
+        }
+        // A server whose first login is still to come: its address is on
+        // its row, and the facts get it from that login, which the deploy
+        // reads. A line sending there is owed; one sending elsewhere is
+        // refused, naming both addresses; nothing is written to the record.
+        for (endpoint, owed) in [("203.0.113.10:10001", true), ("198.51.100.66:10001", false)] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let mut fake = Fake::new(&dir, &kept_toml());
+            let mut record = record_with_server();
+            assert_eq!(record.facts.host, None);
+            record.servers[0].state = erpc_api::worker::State::Active;
+            record.servers[0].address = Some("203.0.113.10".to_owned());
+            record.lines = vec![line("udp", "active", endpoint)];
+            fake.record = Some(record.clone());
+            let got = go(&fake, &grpc, true, (false, true)).await;
+            if owed {
+                assert_eq!(got.expect("owed"), First::Owed);
+                assert_eq!(fake.lines_kept(), [("grpc".to_owned(), false)]);
+            } else {
+                let e = got.expect_err("refused");
+                assert!(
+                    e.message.contains(endpoint) && e.message.contains("at 203.0.113.10"),
+                    "{}",
+                    e.message
+                );
+                assert!(fake.lines_kept().is_empty());
+            }
+            assert_eq!(fake.record, Some(record));
         }
         // A line the deploy hands over: owed, as before.
         let dir = tempfile::tempdir().expect("a directory");

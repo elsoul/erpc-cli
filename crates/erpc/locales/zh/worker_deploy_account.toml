@@ -44,6 +44,6 @@ udp_elsewhere_hint = "`erpc worker status{scope}` 可查看其发送目标；erp
 udp_bad_source = "ERPC 账户给出的环境 {env} 的 UDP Forwarding 线路 {id} 的发送来源 `{source}` 不是 IPv4 地址"
 udp_port_taken = "ERPC 账户中环境 {env} 的 UDP Forwarding 线路 {id} 发送到端口 {port}，而它是{taken}"
 udp_port_hint = "`erpc worker status{scope}` 可查看；erpc 暂时还不能更改保存在 ERPC 账户中的线路的端口：请附上线路的 id 联系 ERPC 支持"
-udp_port_app_hint = "请在 erpc.toml 中把 `run.port` 改为其他端口，然后再次部署；erpc 暂时还不能更改保存在 ERPC 账户中的线路的端口，`erpc worker status{scope}` 可查看该线路"
+udp_port_app_hint = "请在 erpc.toml 中把 `run.port` 改为其他端口后再次部署，或附上线路的 id 联系 ERPC 支持；erpc 暂时还不能更改保存在 ERPC 账户中的线路的端口，`erpc worker status{scope}` 可查看该线路"
 any_source_alone = "--udp-any-source 用于开放 ERPC 账户中环境 {env} 记录里的 UDP Forwarding 线路的端口，而记录中没有这样的线路"
 any_source_alone_hint = "请不带 --udp-any-source 进行部署；`erpc worker status{scope}` 可查看账户中的线路"

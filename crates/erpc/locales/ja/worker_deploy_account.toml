@@ -44,6 +44,6 @@ udp_elsewhere_hint = "送信先は `erpc worker status{scope}` で確認でき�
 udp_bad_source = "ERPC のアカウントが環境 {env} の UDP Forwarding 回線 {id} の送信元として示した `{source}` は IPv4 アドレスではありません"
 udp_port_taken = "ERPC のアカウントの環境 {env} の UDP Forwarding 回線 {id} はポート {port} に送りますが、それは{taken}です"
 udp_port_hint = "`erpc worker status{scope}` で確認できます。erpc は ERPC のアカウントに保管された回線のポートをまだ変えられないので、回線の id を添えて ERPC のサポートに連絡してください"
-udp_port_app_hint = "erpc.toml の `run.port` を別のポートにしてから、もう一度デプロイしてください。erpc は ERPC のアカウントに保管された回線のポートをまだ変えられません。回線は `erpc worker status{scope}` で確認できます"
+udp_port_app_hint = "erpc.toml の `run.port` を別のポートにしてからもう一度デプロイするか、回線の id を添えて ERPC のサポートに連絡してください。erpc は ERPC のアカウントに保管された回線のポートをまだ変えられません。回線は `erpc worker status{scope}` で確認できます"
 any_source_alone = "--udp-any-source は、ERPC のアカウントにある環境 {env} の記録の UDP Forwarding 回線のポートを開くものですが、記録にその回線がありません"
 any_source_alone_hint = "--udp-any-source を付けずにデプロイしてください。アカウントにある回線は `erpc worker status{scope}` で確認できます"

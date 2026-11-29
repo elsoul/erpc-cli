@@ -44,6 +44,6 @@ udp_elsewhere_hint = "`erpc worker status{scope}` shows where it sends; erpc can
 udp_bad_source = "the ERPC account names `{source}` as an address the UDP Forwarding line {id} of environment {env} sends from, and that is not an IPv4 address"
 udp_port_taken = "the UDP Forwarding line {id} of environment {env} in the ERPC account sends to port {port}, which is {taken}"
 udp_port_hint = "`erpc worker status{scope}` shows it; erpc cannot change the port of a line kept in the ERPC account yet: contact ERPC support with the line's id"
-udp_port_app_hint = "set another `run.port` in erpc.toml, then deploy again; erpc cannot change the port of a line kept in the ERPC account yet, and `erpc worker status{scope}` shows it"
+udp_port_app_hint = "set another `run.port` in erpc.toml, then deploy again, or contact ERPC support with the line's id; erpc cannot change the port of a line kept in the ERPC account yet, and `erpc worker status{scope}` shows it"
 any_source_alone = "--udp-any-source opens the port of the UDP Forwarding line the ERPC account's record of environment {env} holds, and it holds none"
 any_source_alone_hint = "deploy without --udp-any-source; `erpc worker status{scope}` shows the lines the account has"

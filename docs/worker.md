@@ -1597,8 +1597,10 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       kept in the account yet: `erpc worker deploy --udp` points it at the
       server first, and the move after takes it in), or sending to the SSH
       port (`ssh_port`, else 22) or `run.port` (a deploy there would refuse
-      it, and could not change its port: another `run.port`, or `erpc worker
-      deploy --udp --udp-port <PORT>`, first); one a 1Password item
+      it, and could not change its port; first, for `run.port`, another
+      `run.port` or `erpc worker deploy --udp --udp-port <PORT>`, and for
+      the SSH port, `erpc worker deploy --udp --udp-port <PORT>` or another
+      SSH port); one a 1Password item
       keeps (every checkout of the app reads the item, and it cannot yet tell
       them all); one whose server has no address or no host key yet (deploy it
       first: once moved, nothing could finish it); one that is backed up (its
@@ -2229,8 +2231,8 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       an id. A UDP Forwarding line's own refusals (pointed at no server,
       sending elsewhere, its port SSH's or the app's, a destination or a
       sending address erpc does not read) name the line by its id and
-      ERPC support, and never say to end it; one on `run.port` says to set
-      another `run.port` in `erpc.toml`.
+      ERPC support, and never say to end it; one on `run.port` also says to
+      set another `run.port` in `erpc.toml`.
     - A record found at the hand-over that a deploy cannot carry is said
       as such: the release is on the server, and the key and the secrets
       were not handed over.

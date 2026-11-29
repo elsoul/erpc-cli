@@ -25,8 +25,10 @@ whose version has no entry below.
   address than the server the record names, sending to SSH's port or
   `run.port`, or naming a sending address that is not IPv4 stops the deploy
   before anything is built or shipped, as the record's other refusals do,
-  with the line's id and ERPC support, and never a word to end it. A deploy there still starts and points no UDP
-  Forwarding line: `--udp`, `--udp-port` and `--udp-region` stay refused.
+  with the line's id and ERPC support (and, on `run.port`, another
+  `run.port` to set in erpc.toml), and never a word to end it. A deploy
+  there still starts and points no UDP Forwarding line: `--udp`,
+  `--udp-port` and `--udp-region` stay refused.
 - `erpc worker move --to account` takes in a UDP Forwarding line pointed at
   the server, by its product id, as it takes the other lines. What the
   account then answers for it must be active, send to the moved server's

@@ -2109,10 +2109,15 @@ mod tests {
             assert!(e.message.contains(taken), "{}", e.message);
             let hint = e.hint.unwrap_or_default();
             assert!(!hint.contains("--udp-port"), "{hint}");
-            // run.port is erpc.toml's to change; SSH's is not.
+            // run.port is erpc.toml's to change; SSH's is not. Either way
+            // ERPC support is named, with the line's id.
             assert_eq!(
                 hint.contains("`run.port` in erpc.toml"),
                 taken == "the app's own port",
+                "{hint}"
+            );
+            assert!(
+                hint.contains("ERPC support") && hint.contains("line's id"),
                 "{hint}"
             );
         }
