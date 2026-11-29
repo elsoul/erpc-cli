@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 # SPDX-License-Identifier: Apache-2.0
 #
-# cargo-about: generates THIRD_PARTY_NOTICES.md for each release.
+# cargo-about's settings, with about.hbs. THIRD_PARTY_NOTICES.md was made with
+# them for 0.0.1; no release step runs cargo-about, so that page is not kept
+# current. NOTICE says where the crates of a release and their licences are
+# listed.
 # Keep `accepted` aligned with [licenses].allow in deny.toml.
 
 accepted = [

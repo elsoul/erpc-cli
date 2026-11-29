@@ -13,6 +13,9 @@ import pathlib
 import sys
 import unittest
 sys.dont_write_bytecode=True
+# All of stdin is read before anything can exit, the skip below too: a
+# child that exits first leaves its caller's write to a closed pipe.
+VALUES=json.load(sys.stdin)
 try:
     import yaml
     from ansible.parsing.dataloader import DataLoader
@@ -25,7 +28,6 @@ import authority_lifecycle as lifecycle
 import arc_files as files
 import arc_protocol as protocol
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-VALUES=json.load(sys.stdin)
 
 
 class Plays(unittest.TestCase):

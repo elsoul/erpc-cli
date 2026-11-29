@@ -39,7 +39,7 @@
     <main class="container">
         <div class="intro">
             <h1>Third Party Licenses</h1>
-            <p>This page lists the licenses of the projects used in cargo-about.</p>
+            <p>This page was made with cargo-about for erpc-cli 0.0.1 and is not kept current: it does not list every crate a later release is built with. NOTICE says where the crates of a release and their licences are listed.</p>
         </div>
     
         <h2>Overview of licenses:</h2>
