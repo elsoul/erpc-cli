@@ -661,6 +661,8 @@ mod tests {
         std::fs::write(&archive, finished.bytes).unwrap();
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../erpc-chain-bitcoin/tests/play.py");
+        let payload =
+            json!({"unit":erpc_chain_bitcoin::unit(id("-u"),id("-g")).unwrap()}).to_string();
         let mut child = std::process::Command::new(python)
             .arg(script)
             .arg(archive)
@@ -670,20 +672,17 @@ mod tests {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(
-                json!({"unit":erpc_chain_bitcoin::unit(id("-u"),id("-g")).unwrap()})
-                    .to_string()
-                    .as_bytes(),
-            )
-            .unwrap();
+        // Written beside the wait: a child that ends before it reads all of
+        // its input is reported with its exit status and output.
+        let mut stdin = child.stdin.take().unwrap();
+        let writer = std::thread::spawn(move || stdin.write_all(payload.as_bytes()));
         let result = child.wait_with_output().unwrap();
+        let written = writer.join().unwrap();
         assert!(
-            result.status.success(),
-            "{}",
+            written.is_ok() && result.status.success(),
+            "input: {written:?}; {}; stdout: {}; stderr: {}",
+            result.status,
+            String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr)
         );
         if std::env::var_os("ERPC_TEST_ANSIBLE_PYTHON").is_some() {
