@@ -284,18 +284,28 @@ pub(crate) fn pinned(path: &Path, key: &str) -> Result<Option<Anchor>, String> {
 /// that server's host key at its address. A pin written before the server
 /// was the account's (an ERPC VPS moved into the account, or made key-only
 /// before) carries no account id; its host key is the machine's own.
-/// Never by an address alone. The addresses whose pins went.
+/// Never by an address alone. Nothing is read when nothing was ended. The
+/// addresses whose pins went.
 ///
 /// # Errors
 ///
-/// When the pins cannot be read or written, and when what this machine
-/// trusts cannot be read: the pins of `ended` by their ids go all the
-/// same then, but one known only by its host key may stay, which is said.
+/// The pin that may stay, with `host`, the address of the ended server
+/// the caller knows, when it is the entry's: when the pins cannot be read
+/// or written; and when what this machine trusts cannot be read while a
+/// pin with no account id is left, the only kind its host key alone could
+/// have found (the pins of `ended` by their ids go all the same).
 pub(crate) fn forget_ended_hosts(
     hosts: &Path,
     (pins, key): (&Path, &str),
-    ended: &[String],
-) -> Result<Vec<String>, String> {
+    (ended, host): (&[String], Option<&str>),
+) -> Result<Vec<String>, crate::worker::remote::PinLeft> {
+    if ended.is_empty() {
+        return Ok(Vec::new());
+    }
+    let left = |error, host: Option<&str>| crate::worker::remote::PinLeft {
+        error,
+        host: host.map(ToOwned::to_owned),
+    };
     let (trusted, unread) = match pinned(pins, key) {
         Ok(trusted) => (trusted, None),
         Err(error) => (None, Some(error)),
@@ -311,8 +321,20 @@ pub(crate) fn forget_ended_hosts(
             at,
             vps_id: None,
         },
-    )?;
-    unread.map_or(Ok(gone), Err)
+    )
+    .map_err(|error| left(error, host))?;
+    let Some(error) = unread else {
+        return Ok(gone);
+    };
+    match crate::ai::vps_access::unaccounted(hosts) {
+        Ok(stayed) if stayed.is_empty() => Ok(gone),
+        // Named only when such a pin is at its address.
+        Ok(stayed) => Err(left(
+            error,
+            host.filter(|h| stayed.iter().any(|ip| ip == h)),
+        )),
+        Err(_) => Err(left(error, None)),
+    }
 }
 
 /// Pins `anchor` in `path` under `key`, read and written under the lock so
@@ -1914,6 +1936,44 @@ mod tests {
         assert!(pinned(&path, "k").is_err());
         assert!(pin(&path, "k", &anchor).is_err());
         assert_eq!(std::fs::read(&path).expect("kept"), b"{ not json");
+    }
+
+    #[test]
+    fn a_pin_left_is_said_only_where_one_may_be_and_named_only_at_its_address() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let hosts = dir.path().join("vps_hosts.json");
+        let trust = dir.path().join("worker_account.json");
+        let server = "0b8e7c52-91d4-4f6a-8e23-7d1a5c9b3e60".to_owned();
+        let ended = std::slice::from_ref(&server);
+        let host = Some("203.0.113.10");
+        let by_id = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22, "vpsId": 0,
+            "accountServer": server, "keyOnly": true });
+        let by_key = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22,
+            "vpsId": 570_059, "keyOnly": true });
+        let forget = |pins: &Value, ended: &[String]| {
+            std::fs::write(&hosts, pins.to_string()).expect("pinned");
+            forget_ended_hosts(&hosts, (&trust, "k"), (ended, host))
+        };
+        // Nothing ended: nothing is read, whatever cannot be.
+        std::fs::write(&trust, b"{ not json").expect("written");
+        assert_eq!(forget(&json!({ "203.0.113.10": by_key }), &[]), Ok(vec![]));
+        // What this machine trusts unread: the pin known by the id goes; with
+        // no pin left that has no account id, nothing could stay.
+        assert_eq!(
+            forget(&json!({ "203.0.113.10": by_id }), ended),
+            Ok(vec!["203.0.113.10".to_owned()])
+        );
+        // One with no account id may be it: said, named at its address only.
+        let left = forget(&json!({ "203.0.113.10": by_key }), ended).expect_err("may stay");
+        assert!(left.error.contains("worker_account.json"), "{}", left.error);
+        assert_eq!(left.host.as_deref(), host);
+        let left = forget(&json!({ "203.0.113.20": by_key }), ended).expect_err("may stay");
+        assert_eq!(left.host, None);
+        // The pins unreadable: said, with the address the caller knows.
+        std::fs::write(&hosts, b"{ not json").expect("written");
+        let left = forget_ended_hosts(&hosts, (&trust, "k"), (ended, host)).expect_err("unread");
+        assert!(left.error.contains("vps_hosts.json"), "{}", left.error);
+        assert_eq!(left.host.as_deref(), host);
     }
 
     #[test]

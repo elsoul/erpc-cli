@@ -162,6 +162,18 @@ pub(crate) fn forget_ended_at(path: &Path, ended: &Ended<'_>) -> Result<Vec<Stri
     })
 }
 
+/// The addresses at `path` whose pins carry no ERPC account id: the only
+/// ones a server kept in the account can be known by through its host key
+/// alone (an ERPC VPS moved into the account, pinned by its VPS id). None
+/// when there is no pin file.
+pub(crate) fn unaccounted(path: &Path) -> Result<Vec<String>, String> {
+    Ok(load_pins(path)?
+        .into_iter()
+        .filter(|(_, pin)| pin.account_server.is_none())
+        .map(|(ip, _)| ip)
+        .collect())
+}
+
 /// The `.pub` of the key erpc logs in with: the `ssh_key` setting in the
 /// config at `config`, else `~/.ssh/id_ed25519.pub` under `home`; none when
 /// that file is not there. A key set but not there is never passed over for

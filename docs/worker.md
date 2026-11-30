@@ -2464,12 +2464,13 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       the account's id of it, or by the host key this machine trusts for
       it at its address, and no other server's: the account hands its
       address on, and the pin would stop the next server's first login
-      there. A pin file that cannot be read is said in a warning that
-      names the address whose entry to remove (`hosts_error` under
-      `--json`, in the error's details when the clear of the address then
-      stops), and left as it is. So is a record of what this machine
-      trusts that cannot be read: the pin known by the account's id goes,
-      and one known only by the host key it trusts may stay.
+      there. A pin file that cannot be read is said in a warning
+      (`hosts_error` under `--json`, in the error's details when the clear
+      of the address then stops), and left as it is; the warning names the
+      address whose entry to remove when it is known. So is a record of
+      what this machine trusts that cannot be read, when a pin with no
+      account id is left, the only kind its host key alone could find: the
+      pin known by the account's id goes, and that one may stay.
     - The end is said as ended only from its own 200. After any other
       answer (the end under way, a refusal, or no answer), the record is
       read again, and what is said comes from it: the server still on it,
