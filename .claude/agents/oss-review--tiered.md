@@ -125,7 +125,8 @@ For this choice, a change to the review gate itself (`.claude/agents/`,
 `.claude/hooks/`, `.claude/settings.json`, `scripts/check-*.sh` or
 `scripts/tests/`) counts as R3.
 
-**R3** — run all of these:
+**R3** — run all of these, and also the R2 checks below for what the diff
+changes:
 
 ```
 cargo fmt --all -- --check

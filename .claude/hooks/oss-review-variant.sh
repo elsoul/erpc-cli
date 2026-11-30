@@ -53,7 +53,9 @@ root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
 [ -f "$root/.claude/agents/oss-review--tiered.md" ] || exit 0
 
 # The marker directory must be a real directory owned by this user, not a
-# symlink another user could have planted.
+# symlink another user could have planted. The self-test covers the symlink
+# case; the ownership test (-O) is not covered, since that needs a directory
+# owned by another user. The directory's mode is not checked.
 own_dir() { [ -d "$markers" ] && [ ! -L "$markers" ] && [ -O "$markers" ]; }
 
 if [ "$event" = SessionStart ]; then

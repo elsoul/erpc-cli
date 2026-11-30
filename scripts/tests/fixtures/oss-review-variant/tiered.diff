@@ -14,7 +14,7 @@
 >   names it touches), against that code. A gate described as covering "the
 >   tree" must cover the tree; a function described as enforced at runtime must
 >   have callers.
-121c123,128
+121c123,129
 < Verify, do not relay. Run the checks yourself where you can:
 ---
 > Verify, do not relay. Which checks you run yourself depends on the tier.
@@ -22,8 +22,9 @@
 > `.claude/hooks/`, `.claude/settings.json`, `scripts/check-*.sh` or
 > `scripts/tests/`) counts as R3.
 > 
-> **R3** — run all of these:
-134a142,161
+> **R3** — run all of these, and also the R2 checks below for what the diff
+> changes:
+134a143,162
 > **R2** — run the checks that cover what the diff changes:
 > 
 > - Rust changes: `cargo fmt --all -- --check`, then `cargo clippy` and
@@ -44,9 +45,9 @@
 > take the state it has when you look. A check that has not finished, or that
 > ran on another commit, is `未検証` for that check.
 > 
-144a172
+144a173
 > Variant: tiered
-159,160c187,190
+159,160c188,191
 < Keep reviewing rounds until there are no Blocking findings. Repetition of the
 < same finding is a signal to look upstream at the design, not a reason to stop.
 ---
