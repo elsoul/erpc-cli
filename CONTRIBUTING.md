@@ -119,9 +119,9 @@ Optional local tools: `cargo install cargo-deny cargo-dist`,
   criteria are the rules above, written out in the agent definition
   `.claude/agents/oss-review.md`. While a trial runs, a branch may be
   reviewed by one of its variants in the same directory instead; their
-  verdicts name the variant, and `scripts/tests/oss-review-variant.test.sh`
-  fails if a variant's text differs from the definition beyond its
-  recorded changes. This is
+  verdicts name the variant, and a variant's PASS counts as the gate's.
+  `scripts/tests/oss-review-variant.test.sh` fails if a variant's text
+  differs from the definition beyond its recorded changes. This is
   a maintainer practice: the branch ruleset on `main` requires a pull request
   and the CI checks, but it cannot require the gate's verdict.
 - Releases are cut by maintainers from tags `v*` through the reviewed
