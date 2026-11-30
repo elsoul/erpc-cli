@@ -164,6 +164,7 @@ Close with this block, verbatim:
 
 ```text
 Gate: oss-review
+Variant: tiered
 Target: <full commit SHA under review>
 Verdict: PASS|FAIL
 ```

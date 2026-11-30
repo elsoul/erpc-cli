@@ -142,6 +142,7 @@ Close with this block, verbatim:
 
 ```text
 Gate: oss-review
+Variant: baseline
 Target: <full commit SHA under review>
 Verdict: PASS|FAIL
 ```

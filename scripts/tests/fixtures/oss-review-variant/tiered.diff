@@ -1,0 +1,51 @@
+2c2
+< name: oss-review
+---
+> name: oss-review--tiered
+71,74c71,76
+< - No claim of a protection the code does not implement. Check `SECURITY.md`,
+<   `README.md`, `CONTRIBUTING.md` and `docs/` against the code in the same
+<   diff. A gate described as covering "the tree" must cover the tree; a
+<   function described as enforced at runtime must have callers.
+---
+> - No claim of a protection the code does not implement. Check the documents
+>   the diff changes, and the documents that describe the code the diff changes
+>   (search `SECURITY.md`, `README.md`, `CONTRIBUTING.md` and `docs/` for the
+>   names it touches), against that code. A gate described as covering "the
+>   tree" must cover the tree; a function described as enforced at runtime must
+>   have callers.
+121c123,125
+< Verify, do not relay. Run the checks yourself where you can:
+---
+> Verify, do not relay. Which checks you run yourself depends on the tier.
+> 
+> **R3** — run all of these:
+134a139,156
+> **R2** — run the checks that cover what the diff changes:
+> 
+> - Rust changes: `cargo fmt --all -- --check`, then `cargo clippy` and
+>   `cargo test` with `-p <crate>` for each crate the diff touches and each
+>   crate that depends on one of them.
+> - `Cargo.toml` or `Cargo.lock` changes: `cargo deny check`.
+> - Changes under `scripts/` or `.github/`: each changed script and its
+>   self-test in `scripts/tests/`.
+> - New or changed URLs: `scripts/check-endpoints.sh` and its self-test.
+> - Always: `scripts/check-oss-hygiene.sh` and `reuse lint`.
+> 
+> **R1** — run `scripts/check-oss-hygiene.sh` and `reuse lint`.
+> 
+> For any check in the R3 list that you did not run, read the result CI
+> reports for the exact target commit. Do not wait for CI and do not poll it:
+> take the state it has when you look. A check that has not finished, or that
+> ran on another commit, is `未検証` for that check.
+> 
+144a167
+> Variant: tiered
+159,160c182,185
+< Keep reviewing rounds until there are no Blocking findings. Repetition of the
+< same finding is a signal to look upstream at the design, not a reason to stop.
+---
+> Review the target once and return your verdict. Further rounds start outside
+> this review, after the author fixes and asks again. If the brief shows that a
+> finding was already raised in an earlier round, say so: repetition of the same
+> finding is a signal to look upstream at the design.

@@ -27,7 +27,7 @@ git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-
 # The hook keeps its per-session markers under TMPDIR; give it its own.
 export TMPDIR="$work/tmp"
 mkdir -p "$TMPDIR" || exit 1
-markers="$TMPDIR/erpc-oss-review-variant"
+markers="$TMPDIR/erpc-oss-review-variant-$(id -u)"
 session=s-0123
 
 fail=0
@@ -89,6 +89,11 @@ start
 [ -e "$markers/$session" ] && ok || bad "no marker although both variants exist"
 out="$(input oss-review "$repo" s-other | sh "$hook")"
 [ $? -eq 0 ] && [ -z "$out" ] && ok || bad "another session's marker counted: '$out'"
+# The variants are checked where the launch happens, too: a session that
+# started with them must not be sent to them from a tree without them.
+mv "$repo/.claude/agents/oss-review--tiered.md" "$work/tiered.md" || exit 1
+expect "marker, but a variant missing from the tree" oss-review none
+mv "$work/tiered.md" "$repo/.claude/agents/oss-review--tiered.md" || exit 1
 # A session id is a file name here, so anything else is ignored.
 start "$repo" "../escape"
 [ ! -e "$TMPDIR/escape" ] && [ ! -e "$markers/../escape" ] && ok || bad "a session id with a path in it reached the file system"
@@ -151,12 +156,34 @@ else
   bad "the hook is not registered for the Agent tool in .claude/settings.json"
 fi
 
-# The baseline variant is oss-review under another name, so the trial's
-# baseline arm reviews by the same instructions as the gate.
-if [ "$(sed '2s/^name: oss-review--baseline$/name: oss-review/' "$agents/oss-review--baseline.md")" = "$(cat "$agents/oss-review.md")" ]; then
+# The baseline variant is oss-review under another name, with a Variant
+# line in its verdict block, so the trial's baseline arm reviews by the same
+# instructions as the gate.
+if [ "$(sed -e '2s/^name: oss-review--baseline$/name: oss-review/' -e '/^Variant: baseline$/d' "$agents/oss-review--baseline.md")" = "$(cat "$agents/oss-review.md")" ]; then
   ok
 else
-  bad "oss-review--baseline.md differs from oss-review.md beyond its name"
+  bad "oss-review--baseline.md differs from oss-review.md beyond its name and Variant line"
+fi
+
+# The tiered variant differs from oss-review only by its recorded changes.
+# Any change to oss-review.md, or to the variant, makes the diff differ from
+# the fixture, so the variant has to be looked at again and the fixture
+# re-recorded with it.
+fixture="$source_root/scripts/tests/fixtures/oss-review-variant/tiered.diff"
+pinned() { [ "$(diff "$1" "$2")" = "$(cat "$fixture")" ]; }
+if pinned "$agents/oss-review.md" "$agents/oss-review--tiered.md"; then
+  ok
+else
+  bad "oss-review--tiered.md differs from oss-review.md beyond scripts/tests/fixtures/oss-review-variant/tiered.diff"
+fi
+# The check bites: a rule added to the gate and not to the variant is caught.
+sed '/^## Verdict$/i\
+- A new rule.\
+' "$agents/oss-review.md" > "$work/oss-review.md" || exit 1
+if pinned "$work/oss-review.md" "$agents/oss-review--tiered.md"; then
+  bad "a rule added to oss-review.md only was not caught"
+else
+  ok
 fi
 
 # Each variant's name matches what the hook redirects to.
