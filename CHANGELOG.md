@@ -60,9 +60,13 @@ whose version has no entry below.
   cannot be read is said the same way when a pin with no account id is left,
   the only kind its host key alone could find; the pins known by the
   account's id of the server go all the same. Before, both were passed over
-  in silence. A delete that ended no server, only lines, says nothing of
-  pins. The `vps_hosts.json` row in the README now says how a pin is found,
-  and that one found no way stays without a warning.
+  in silence. A delete that ends no server, only lines, says nothing of pins
+  on its first run. Run again after a stop, a delete of an environment kept
+  in the ERPC account cannot tell a line it ended earlier from a server
+  (what it agreed to does not say which is which), and may then warn of a
+  pin that could not be checked, with no address. The `vps_hosts.json` row
+  in the README now says how a pin is found, and that one found no way stays
+  without a warning.
 - `erpc worker trades` on an app with no trades API, such as HelloWorld, now
   says that the app has no trades API (HTTP 404) and that an app made from
   the pump.fun bot's template (`pumpfun-bot`, `hft`) has one. Before, it

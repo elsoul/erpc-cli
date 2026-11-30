@@ -714,8 +714,8 @@ fn forget_host(
 
 /// `e`, the clear stopping after the end: what the end did is said even
 /// then (the first line of `text`), under `--json` too; a pin it left
-/// (`left`) is in its details, and said as a delete that stops says it,
-/// at a terminal only.
+/// (`left`) is in its details, and said on standard error as a delete
+/// that stops says it, without `--json` only.
 fn clear_stopped(e: CliError, text: &[String], left: Option<&PinLeft>, json: bool) -> CliError {
     if let Some(first) = text.first() {
         Say { quiet: false }.line(first);
@@ -1886,6 +1886,48 @@ mod tests {
             e.details
         );
         assert_eq!(here.hosts_pinned(), ["203.0.113.20"]);
+    }
+
+    #[tokio::test]
+    async fn a_pin_left_when_the_clear_stops_is_printed_without_json_only() {
+        // What the end did is printed either way; the pin it left is in the
+        // details, and printed only without --json.
+        for json in [false, true] {
+            let here = Here::new();
+            std::fs::write(here.hosts(), "{ not json").expect("written");
+            let fake = Fake::new(record());
+            for _ in 0..3 {
+                fake.answers
+                    .borrow_mut()
+                    .push(refused(409, "revision_conflict", Value::Null));
+            }
+            let asking = Asking {
+                yes: true,
+                json,
+                terminal: false,
+            };
+            let _ = crate::node::common::heard::take_printed();
+            let e = run_with(&fake, (&app(), "bot"), &here.local(), asking, never, NOW)
+                .await
+                .expect_err("left");
+            let printed = crate::node::common::heard::take_printed();
+            assert!(
+                e.details
+                    .as_ref()
+                    .is_some_and(|d| d["hosts_error"].is_string()),
+                "{:?}",
+                e.details
+            );
+            assert!(
+                printed.iter().any(|l| l.starts_with("ended the server")),
+                "{printed:?}"
+            );
+            assert_eq!(
+                printed.iter().any(|l| l.contains("may still be pinned")),
+                !json,
+                "{printed:?}"
+            );
+        }
     }
 
     #[test]
