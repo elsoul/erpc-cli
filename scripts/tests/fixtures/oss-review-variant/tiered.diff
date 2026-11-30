@@ -14,21 +14,26 @@
 >   names it touches), against that code. A gate described as covering "the
 >   tree" must cover the tree; a function described as enforced at runtime must
 >   have callers.
-121c123,125
+121c123,128
 < Verify, do not relay. Run the checks yourself where you can:
 ---
 > Verify, do not relay. Which checks you run yourself depends on the tier.
+> For this choice, a change to the review gate itself (`.claude/agents/`,
+> `.claude/hooks/`, `.claude/settings.json`, `scripts/check-*.sh` or
+> `scripts/tests/`) counts as R3.
 > 
 > **R3** — run all of these:
-134a139,156
+134a142,161
 > **R2** — run the checks that cover what the diff changes:
 > 
 > - Rust changes: `cargo fmt --all -- --check`, then `cargo clippy` and
 >   `cargo test` with `-p <crate>` for each crate the diff touches and each
 >   crate that depends on one of them.
 > - `Cargo.toml` or `Cargo.lock` changes: `cargo deny check`.
-> - Changes under `scripts/` or `.github/`: each changed script and its
->   self-test in `scripts/tests/`.
+> - Changes under `scripts/`: each changed script and its self-test in
+>   `scripts/tests/`.
+> - Changes under `.github/`: `scripts/tests/workflow-audit.test.sh`, and the
+>   self-test of each script a changed workflow runs.
 > - New or changed URLs: `scripts/check-endpoints.sh` and its self-test.
 > - Always: `scripts/check-oss-hygiene.sh` and `reuse lint`.
 > 
@@ -39,9 +44,9 @@
 > take the state it has when you look. A check that has not finished, or that
 > ran on another commit, is `未検証` for that check.
 > 
-144a167
+144a172
 > Variant: tiered
-159,160c182,185
+159,160c187,190
 < Keep reviewing rounds until there are no Blocking findings. Repetition of the
 < same finding is a signal to look upstream at the design, not a reason to stop.
 ---

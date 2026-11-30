@@ -25,6 +25,9 @@
 # detached HEAD, a launch of either variant is redirected to oss-review, and
 # a launch of oss-review is left as it is.
 #
+# The trial ends when this hook's entries are removed from
+# .claude/settings.json; the variant definitions can then be removed too.
+#
 # The hook only ever changes the agent's name. It returns no permission
 # decision; in auto mode Claude Code may then refuse the changed launch, and
 # the launch has to be made again with the variant's name. When jq is
@@ -49,16 +52,21 @@ root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
 [ -f "$root/.claude/agents/oss-review--baseline.md" ] || exit 0
 [ -f "$root/.claude/agents/oss-review--tiered.md" ] || exit 0
 
+# The marker directory must be a real directory owned by this user, not a
+# symlink another user could have planted.
+own_dir() { [ -d "$markers" ] && [ ! -L "$markers" ] && [ -O "$markers" ]; }
+
 if [ "$event" = SessionStart ]; then
   (umask 077 && mkdir -p "$markers") 2>/dev/null || exit 0
-  # Write only into a directory this user owns.
-  [ -O "$markers" ] || exit 0
-  : > "$markers/$session" 2>/dev/null
+  own_dir || exit 0
+  (umask 077 && : > "$markers/$session") 2>/dev/null
+  # Markers of sessions older than 30 days are no longer needed.
+  find "$markers" -type f -mtime +30 -exec rm -f {} + 2>/dev/null
   exit 0
 fi
 
 [ "$event" = PreToolUse ] || exit 0
-[ -O "$markers" ] || exit 0
+own_dir || exit 0
 [ -f "$markers/$session" ] || exit 0
 
 agent=$(printf '%s' "$input" | jq -r '.tool_input.subagent_type // empty' 2>/dev/null) || exit 0

@@ -94,6 +94,20 @@ out="$(input oss-review "$repo" s-other | sh "$hook")"
 mv "$repo/.claude/agents/oss-review--tiered.md" "$work/tiered.md" || exit 1
 expect "marker, but a variant missing from the tree" oss-review none
 mv "$work/tiered.md" "$repo/.claude/agents/oss-review--tiered.md" || exit 1
+# A marker directory that is a symlink is never written to or read from,
+# whoever owns its target.
+mv "$markers" "$work/real-markers" || exit 1
+ln -s "$work/real-markers" "$markers" || exit 1
+expect "marker directory replaced by a symlink" oss-review none
+start "$repo" s-link
+[ ! -e "$work/real-markers/s-link" ] && ok || bad "a marker was written through a symlinked directory"
+rm "$markers" && mv "$work/real-markers" "$markers" || exit 1
+# Markers are private to the user.
+start "$repo" s-mode
+case "$(ls -l "$markers/s-mode" 2>/dev/null)" in
+  -rw-------*) ok ;;
+  *) bad "marker is not mode 600: $(ls -l "$markers/s-mode" 2>/dev/null)" ;;
+esac
 # A session id is a file name here, so anything else is ignored.
 start "$repo" "../escape"
 [ ! -e "$TMPDIR/escape" ] && [ ! -e "$markers/../escape" ] && ok || bad "a session id with a path in it reached the file system"
@@ -147,7 +161,8 @@ for tool in sh cat git cksum awk; do
 done
 expect "without jq" oss-review none "$nojq"
 
-# The hook is registered for the Agent tool in the project settings.
+# The hook is registered for both events in the project settings: without
+# SessionStart no marker is ever written and the trial silently stops.
 settings="$source_root/.claude/settings.json"
 if jq -e '.hooks.PreToolUse[] | select(.matcher | split("|") | index("Agent")) | .hooks[] |
           select(.command | contains(".claude/hooks/oss-review-variant.sh"))' "$settings" >/dev/null 2>&1; then
@@ -155,33 +170,41 @@ if jq -e '.hooks.PreToolUse[] | select(.matcher | split("|") | index("Agent")) |
 else
   bad "the hook is not registered for the Agent tool in .claude/settings.json"
 fi
-
-# The baseline variant is oss-review under another name, with a Variant
-# line in its verdict block, so the trial's baseline arm reviews by the same
-# instructions as the gate.
-if [ "$(sed -e '2s/^name: oss-review--baseline$/name: oss-review/' -e '/^Variant: baseline$/d' "$agents/oss-review--baseline.md")" = "$(cat "$agents/oss-review.md")" ]; then
+if jq -e '.hooks.SessionStart[] | .hooks[] |
+          select(.command | contains(".claude/hooks/oss-review-variant.sh"))' "$settings" >/dev/null 2>&1; then
   ok
 else
-  bad "oss-review--baseline.md differs from oss-review.md beyond its name and Variant line"
+  bad "the hook is not registered for SessionStart in .claude/settings.json"
 fi
 
-# The tiered variant differs from oss-review only by its recorded changes.
-# Any change to oss-review.md, or to the variant, makes the diff differ from
-# the fixture, so the variant has to be looked at again and the fixture
-# re-recorded with it.
-fixture="$source_root/scripts/tests/fixtures/oss-review-variant/tiered.diff"
-pinned() { [ "$(diff "$1" "$2")" = "$(cat "$fixture")" ]; }
-if pinned "$agents/oss-review.md" "$agents/oss-review--tiered.md"; then
-  ok
-else
-  bad "oss-review--tiered.md differs from oss-review.md beyond scripts/tests/fixtures/oss-review-variant/tiered.diff"
-fi
-# The check bites: a rule added to the gate and not to the variant is caught.
+# Each variant differs from oss-review only by its recorded changes: for
+# baseline its name and the Variant line in its verdict block. Any change to
+# oss-review.md, or to a variant, makes the diff differ from the fixture, so
+# the variant has to be looked at again and the fixture re-recorded with it.
+fixtures="$source_root/scripts/tests/fixtures/oss-review-variant"
+pinned() { [ "$(diff "$1" "$2")" = "$(cat "$fixtures/$3.diff")" ]; }
+for v in baseline tiered; do
+  if pinned "$agents/oss-review.md" "$agents/oss-review--$v.md" "$v"; then
+    ok
+  else
+    bad "oss-review--$v.md differs from oss-review.md beyond scripts/tests/fixtures/oss-review-variant/$v.diff"
+  fi
+done
+# The checks bite: a rule added to the gate and not to a variant is caught,
+# and so is a baseline that lost its Variant line.
 sed '/^## Verdict$/i\
 - A new rule.\
 ' "$agents/oss-review.md" > "$work/oss-review.md" || exit 1
-if pinned "$work/oss-review.md" "$agents/oss-review--tiered.md"; then
-  bad "a rule added to oss-review.md only was not caught"
+for v in baseline tiered; do
+  if pinned "$work/oss-review.md" "$agents/oss-review--$v.md" "$v"; then
+    bad "a rule added to oss-review.md only was not caught for $v"
+  else
+    ok
+  fi
+done
+sed '/^Variant: baseline$/d' "$agents/oss-review--baseline.md" > "$work/baseline.md" || exit 1
+if pinned "$agents/oss-review.md" "$work/baseline.md" baseline; then
+  bad "a baseline without its Variant line was not caught"
 else
   ok
 fi

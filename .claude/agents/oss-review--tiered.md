@@ -121,6 +121,9 @@ Then check, in proportion to the tier:
 ## Evidence rules
 
 Verify, do not relay. Which checks you run yourself depends on the tier.
+For this choice, a change to the review gate itself (`.claude/agents/`,
+`.claude/hooks/`, `.claude/settings.json`, `scripts/check-*.sh` or
+`scripts/tests/`) counts as R3.
 
 **R3** — run all of these:
 
@@ -142,8 +145,10 @@ reuse lint
   `cargo test` with `-p <crate>` for each crate the diff touches and each
   crate that depends on one of them.
 - `Cargo.toml` or `Cargo.lock` changes: `cargo deny check`.
-- Changes under `scripts/` or `.github/`: each changed script and its
-  self-test in `scripts/tests/`.
+- Changes under `scripts/`: each changed script and its self-test in
+  `scripts/tests/`.
+- Changes under `.github/`: `scripts/tests/workflow-audit.test.sh`, and the
+  self-test of each script a changed workflow runs.
 - New or changed URLs: `scripts/check-endpoints.sh` and its self-test.
 - Always: `scripts/check-oss-hygiene.sh` and `reuse lint`.
 
