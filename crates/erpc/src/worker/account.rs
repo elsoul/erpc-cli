@@ -277,6 +277,36 @@ pub(crate) fn pinned(path: &Path, key: &str) -> Result<Option<Anchor>, String> {
     Ok(load_pins(path)?.pins.remove(key))
 }
 
+/// Forgets the host keys pinned at a first login (`vps_hosts.json` at
+/// `hosts`) of the account's servers `ended`: by the account's id of each,
+/// and, when the server this machine trusted for the environment (its pin
+/// under `key` in `pins`, read before it is put away) is one of them, by
+/// that server's host key at its address. A pin written before the server
+/// was the account's (an ERPC VPS moved into the account, or made key-only
+/// before) carries no account id; its host key is the machine's own.
+/// Never by an address alone. The addresses whose pins went.
+pub(crate) fn forget_ended_hosts(
+    hosts: &Path,
+    (pins, key): (&Path, &str),
+    ended: &[String],
+) -> Result<Vec<String>, String> {
+    let trusted = pinned(pins, key)
+        .ok()
+        .flatten()
+        .filter(|a| a.server.as_ref().is_some_and(|s| ended.contains(s)));
+    let at = trusted
+        .as_ref()
+        .and_then(|a| a.host.as_deref().zip(a.host_key.as_deref()));
+    crate::ai::vps_access::forget_ended_at(
+        hosts,
+        &crate::ai::vps_access::Ended {
+            account_servers: ended,
+            at,
+            vps_id: None,
+        },
+    )
+}
+
 /// Pins `anchor` in `path` under `key`, read and written under the lock so
 /// that two commands pinning at once keep both.
 pub(crate) fn pin(path: &Path, key: &str, anchor: &Anchor) -> Result<(), String> {

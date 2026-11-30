@@ -651,7 +651,8 @@ pub(crate) async fn run_with(
         .as_ref()
         .map(|s| &s.id)
         .or(earlier.as_ref().map(|e| &e.server));
-    text.extend(forget_host(&local.hosts, ended));
+    let hosts_error = forget_host(local, ended);
+    text.extend(hosts_error.as_deref().map(crate::worker::remote::pin_left));
     let address = match (after, &host) {
         (Some(after), Some(host)) => match clear(api, after, host, (app, name), pause)
             .await
@@ -688,20 +689,19 @@ pub(crate) async fn run_with(
         "server": server.map(|s| s.id),
         "address": address,
         "forgotten_here": forgotten.is_ok(),
+        "hosts_error": hosts_error,
     });
     Ok((answer, text.join("\n")))
 }
 
 /// Forgets the host key pinned at a first login (`vps_hosts.json`) of
-/// `server`, the account's server this machine ended, by the account's id
-/// of it: the account hands its address on, and a pin left there would
-/// stop the next server's first login. The warning it gives when it
-/// cannot, which keeps nothing else from being done.
-fn forget_host(hosts: &Path, server: Option<&String>) -> Option<String> {
+/// `server`, the account's server this machine ended
+/// ([`kept::forget_ended_hosts`]): the account hands its address on, and a
+/// pin left there would stop the next server's first login. Why it could
+/// not, which keeps nothing else from being done.
+fn forget_host(local: &Local<'_>, server: Option<&String>) -> Option<String> {
     let ended = [server?.clone()];
-    crate::ai::vps_access::forget_ended_at(hosts, &crate::ai::vps_access::Ended::Account(&ended))
-        .err()
-        .map(|error| format!("warning: {}", t!("worker_remote.delete.pin_left", error)))
+    kept::forget_ended_hosts(&local.hosts, (&local.pins, &local.pin_key), &ended).err()
 }
 
 /// The end, signed in, with this machine's terminal.
@@ -1148,9 +1148,29 @@ mod tests {
         assert_eq!(here.hosts_pinned(), [HOST, "203.0.113.20"]);
         // Ended: its pin goes, by the account's id of it; the account's
         // other server keeps its own.
-        let (_, text) = run(&fake, &here.local(), AT_TERMINAL).await.expect("ended");
+        let (answer, text) = run(&fake, &here.local(), AT_TERMINAL).await.expect("ended");
         assert_eq!(here.hosts_pinned(), ["203.0.113.20"]);
         assert!(!text.contains("warning"), "{text}");
+        assert_eq!(answer["hosts_error"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_server_moved_into_the_account_loses_the_pin_it_has_by_its_vps_id_alone() {
+        // Pinned as an ERPC VPS kept in erpc.toml (its VPS id, no account
+        // id), then moved into the account, which names its host key: this
+        // machine trusts that key at its address, and the pin goes by it.
+        let here = Here::new();
+        let host_key = record().facts.host_key.expect("a host key");
+        let pins = json!({
+            HOST: { "hostKey": host_key, "user": "root", "port": 22, "vpsId": 570_059,
+                "keyOnly": true },
+            "203.0.113.20": { "hostKey": host_key, "user": "root", "port": 22,
+                "vpsId": 570_060, "keyOnly": true },
+        });
+        std::fs::write(here.hosts(), pins.to_string()).expect("pinned");
+        let fake = Fake::new(record());
+        run(&fake, &here.local(), AT_TERMINAL).await.expect("ended");
+        assert_eq!(here.hosts_pinned(), ["203.0.113.20"]);
     }
 
     #[tokio::test]
@@ -1190,6 +1210,12 @@ mod tests {
         assert!(
             text.contains("warning:") && text.contains("vps_hosts.json"),
             "{text}"
+        );
+        assert!(
+            answer["hosts_error"]
+                .as_str()
+                .is_some_and(|e| e.contains("vps_hosts.json")),
+            "{answer}"
         );
         assert_eq!(
             std::fs::read_to_string(here.hosts()).expect("read"),

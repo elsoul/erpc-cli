@@ -32,19 +32,22 @@ whose version has no entry below.
   before: `rollback` refuses such an environment.
 - `erpc worker delete --release-server` and `erpc worker server end` now
   remove from `vps_hosts.json` the host key pinned for the server they
-  ended, and no other pin: an ERPC VPS by its VPS id, or by its host key at
-  its address; a server kept in the ERPC account by the account's id of it,
-  on a run again after the account took it off the record too. Before, the
-  pin stayed, and the next server handed the same address was stopped at
-  its first login for offering another host key than the one pinned. A pin
-  file that cannot be read is left as it is, with a warning.
+  ended, and no other pin, never by its address alone: an ERPC VPS by its
+  VPS id, or by its host key at its address; a server kept in the ERPC
+  account by the account's id of it (on a run again after the account took
+  it off the record too), or by the host key this machine trusts for it at
+  its address, which finds the pin of a server moved into the account from
+  `erpc.toml` or made key-only before. Before, the pin stayed, and the next
+  server handed the same address was stopped at its first login for
+  offering another host key than the one pinned. A pin file that cannot be
+  read is left as it is, with a warning, which `--json` gives as
+  `hosts_error`.
 - `erpc worker trades` on an app with no trades API, such as HelloWorld, now
   says that the app has no trades API (HTTP 404) and that an app made from
   the pump.fun bot's template (`pumpfun-bot`, `hft`) has one. Before, it
   said only that the request did not go through: HTTP 404.
 - `erpc worker restart` with nobody at a terminal and no `--yes` now says
   nothing was restarted, where it said nothing was started.
-
 - When the hourly catalogue lists the plan of a data line kept on this
   machine without a price by the hour that is a number, `erpc worker deploy`
   now stops saying so, naming the plan. Before, it said the catalogue's

@@ -950,7 +950,7 @@ pub(crate) async fn run_with(
         None => {}
     }
     // Read before what was agreed to is forgotten below.
-    let pin_left = forget_hosts(local, ending);
+    let hosts_error = forget_hosts(local, ending);
     // What was agreed to goes first: once the account no longer has the
     // environment, nothing may be finished under it again.
     let forgotten = record_agreed(&local.agreed, &local.pin_key, None)
@@ -974,7 +974,7 @@ pub(crate) async fn run_with(
             )
         )),
     }
-    text.extend(pin_left);
+    text.extend(hosts_error.as_deref().map(crate::worker::remote::pin_left));
     let answer = json!({
         "deleted": true,
         "env": env,
@@ -985,6 +985,7 @@ pub(crate) async fn run_with(
         "app_deleted": app_record == Some(AppRecord::Gone),
         "erpc_toml": forgotten.is_ok(),
         "erpc_toml_error": forgotten.err(),
+        "hosts_error": hosts_error,
     });
     Ok((answer, text.join("\n")))
 }
@@ -997,18 +998,15 @@ pub(crate) async fn run_with(
 /// ended them, and the account has taken them off the record since; an id
 /// of a line matches no pin). An environment deleted elsewhere, with
 /// nothing agreed to here, was ended by no run of this delete: its pins
-/// stay. A step of its own: a pin that cannot be forgotten is the warning
-/// it gives, and keeps nothing else from being put away.
+/// stay. Each is known by the account's id of it, and the one this machine
+/// trusted by its host key at its address too
+/// ([`kept::forget_ended_hosts`]). A step of its own: why a pin could not
+/// be forgotten, which keeps nothing else from being put away.
 fn forget_hosts(local: &Local<'_>, mut ending: Vec<String>) -> Option<String> {
     if let Ok(Some(agreement)) = agreed(&local.agreed, &local.pin_key) {
         ending.extend(agreement.ids);
     }
-    crate::ai::vps_access::forget_ended_at(
-        &local.hosts,
-        &crate::ai::vps_access::Ended::Account(&ending),
-    )
-    .err()
-    .map(|error| format!("warning: {}", t!("worker_remote.delete.pin_left", error)))
+    kept::forget_ended_hosts(&local.hosts, (&local.pins, &local.pin_key), &ending).err()
 }
 
 /// The refusals of flags, before anything is reached.
@@ -1148,10 +1146,15 @@ mod tests {
                 json!({ "hostKey": HOST_KEY, "user": "root", "port": 22, "vpsId": 0,
                     "accountServer": server, "keyOnly": true })
             };
-            let pins = json!({
+            self.write_hosts(&json!({
                 "203.0.113.10": pin("0b8e7c52-91d4-4f6a-8e23-7d1a5c9b3e60"),
                 "203.0.113.20": pin("1a2b3c4d-0000-4000-8000-000000000000"),
-            });
+            }));
+        }
+
+        /// Host keys pinned at a first login, as `vps_hosts.json` holds
+        /// them.
+        fn write_hosts(&self, pins: &Value) {
             std::fs::write(&self.local().hosts, pins.to_string()).expect("pinned");
         }
 
@@ -1810,11 +1813,55 @@ mod tests {
         assert_eq!(c.hosts_pinned(), ["203.0.113.10", "203.0.113.20"]);
         // Ended: the pin of its server goes, by the account's id of it;
         // the account's other server keeps its own.
-        let (_, text) = run_with(&fake, &app(), "bot", &local, (true, true, false), never)
+        let (answer, text) = run_with(&fake, &app(), "bot", &local, (true, true, false), never)
             .await
             .expect("deleted");
         assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
         assert!(!text.contains("warning"), "{text}");
+        assert_eq!(answer["hosts_error"], Value::Null);
+    }
+
+    /// `record()` as an environment moved into the account from erpc.toml
+    /// has it: its server's host key on the record.
+    fn moved() -> EnvDetail {
+        let mut r = record();
+        r.facts.host_key = Some(HOST_KEY.to_owned());
+        r
+    }
+
+    #[tokio::test]
+    async fn a_server_moved_into_the_account_loses_the_pin_it_has_by_its_vps_id_alone() {
+        // An ERPC VPS deployed with --inline is pinned by its VPS id, and no
+        // account id; moved into the account, no first login runs again,
+        // and this machine trusts its host key at its address.
+        let vps_pin = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22,
+            "vpsId": 570_059, "keyOnly": true });
+        let other = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22,
+            "vpsId": 570_060, "keyOnly": true });
+        let c = Checkout::new();
+        kept::pin(&c.local().pins, "k", &kept::Anchor::of(APP_ID, &moved())).expect("pinned");
+        c.write_hosts(&json!({ "203.0.113.10": vps_pin, "203.0.113.20": other }));
+        let fake = Fake::new(moved());
+        run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect("deleted");
+        // Its pin goes by its host key at its address; another machine's,
+        // with the same key elsewhere, stays.
+        assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
+        // Trusted for another server than the one ended: the host key is not
+        // taken for the ended one's, and the pin stays.
+        let c = Checkout::new();
+        let elsewhere = kept::Anchor {
+            server: Some("1a2b3c4d-0000-4000-8000-000000000000".to_owned()),
+            ..kept::Anchor::of(APP_ID, &moved())
+        };
+        kept::pin(&c.local().pins, "k", &elsewhere).expect("pinned");
+        c.write_hosts(&json!({ "203.0.113.10": vps_pin }));
+        let fake = Fake::new(moved());
+        run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect("deleted");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.10"]);
     }
 
     #[tokio::test]
@@ -1857,6 +1904,13 @@ mod tests {
         assert!(
             text.contains("warning:") && text.contains("vps_hosts.json"),
             "{text}"
+        );
+        // Under --json, where the text is not printed, the answer says it.
+        assert!(
+            answer["hosts_error"]
+                .as_str()
+                .is_some_and(|e| e.contains("vps_hosts.json")),
+            "{answer}"
         );
         assert_eq!(
             std::fs::read_to_string(&local.hosts).expect("read"),
