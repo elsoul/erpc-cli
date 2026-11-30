@@ -177,12 +177,19 @@ else
   bad "the hook is not registered for SessionStart in .claude/settings.json"
 fi
 
-# Each variant differs from oss-review only by its recorded changes: for
-# baseline its name and the Variant line in its verdict block. Any change to
-# oss-review.md, or to a variant, makes the diff differ from the fixture, so
-# the variant has to be looked at again and the fixture re-recorded with it.
+# Each variant is oss-review with its recorded changes applied: for baseline
+# its name and the Variant line in its verdict block. The check applies the
+# recorded diff to oss-review.md with patch and compares the result with the
+# variant byte for byte, so it does not depend on how a given diff program
+# lays out the same change. A change to oss-review.md that the variant does
+# not carry, or a change to the variant that is not recorded, fails it.
 fixtures="$source_root/scripts/tests/fixtures/oss-review-variant"
-pinned() { [ "$(diff "$1" "$2")" = "$(cat "$fixtures/$3.diff")" ]; }
+pinned() {
+  rm -f "$work/applied.md" "$work/applied.md.rej" "$work/applied.md.orig"
+  patch -f -s -o "$work/applied.md" "$1" "$fixtures/$3.diff" </dev/null >/dev/null 2>&1 &&
+    cmp -s "$work/applied.md" "$2"
+}
+command -v patch >/dev/null 2>&1 || { echo "patch is not installed, so the variant pins cannot be verified here." >&2; exit 1; }
 for v in baseline tiered; do
   if pinned "$agents/oss-review.md" "$agents/oss-review--$v.md" "$v"; then
     ok
