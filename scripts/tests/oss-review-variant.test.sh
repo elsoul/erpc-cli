@@ -209,6 +209,25 @@ for v in baseline tiered; do
     ok
   fi
 done
+# An edit to oss-review.md inside a region a variant rewrites is caught by
+# patch itself: the hunk no longer finds the lines it replaces.
+sed 's/^Keep reviewing rounds until there are no Blocking findings/Keep reviewing until there are no Blocking findings/' \
+  "$agents/oss-review.md" > "$work/oss-review-rounds.md" || exit 1
+if cmp -s "$work/oss-review-rounds.md" "$agents/oss-review.md"; then
+  bad "the edit to a rewritten line of oss-review.md did not apply"
+elif pinned "$work/oss-review-rounds.md" "$agents/oss-review--tiered.md" tiered; then
+  bad "an edit to oss-review.md inside a region tiered rewrites was not caught"
+else
+  ok
+fi
+sed '2s/^name: oss-review$/name: oss-review-renamed/' "$agents/oss-review.md" > "$work/oss-review-name.md" || exit 1
+if cmp -s "$work/oss-review-name.md" "$agents/oss-review.md"; then
+  bad "the edit to the name line of oss-review.md did not apply"
+elif pinned "$work/oss-review-name.md" "$agents/oss-review--baseline.md" baseline; then
+  bad "an edit to the name line of oss-review.md was not caught for baseline"
+else
+  ok
+fi
 sed '/^Variant: baseline$/d' "$agents/oss-review--baseline.md" > "$work/baseline.md" || exit 1
 if pinned "$agents/oss-review.md" "$work/baseline.md" baseline; then
   bad "a baseline without its Variant line was not caught"
