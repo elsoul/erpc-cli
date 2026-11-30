@@ -52,6 +52,7 @@ other = "текущий {current}, предыдущий {previous}, хранят
 start_prompt = "Запустить {id} на его сервере"
 restart_prompt = "Перезапустить {id} на его сервере"
 refused = "ничего не запущено"
+restart_refused = "ничего не перезапущено"
 
 [stop]
 refused = "ничего не остановлено"
@@ -71,6 +72,7 @@ none = "На сервере пока нет релизов."
 
 [delete]
 refused = "ничего не удалено"
+pin_left = "ключ хоста завершённого сервера, возможно, всё ещё закреплён в vps_hosts.json рядом с конфигурацией erpc: {error}; удалите запись этого адреса, прежде чем входить на новый сервер по нему"
 server_shared = "по списку приложений на этой машине этот сервер принадлежит не только этому приложению: {others}. `--yes` не завершает сервер, на котором есть или может быть другое приложение или окружение; ничего не удалено"
 server_shared_hint = "запустите `{delete}` сами в терминале без `--yes` — перед каждым завершением будет вопрос"
 server_unknown = "{name} (не удалось прочитать его сервер)"
@@ -177,6 +179,8 @@ bad_path = "{path} не путь: он начинается с / и не сод�
 no_port = "в erpc.toml не задан run.port, так что API приложения некуда достучаться"
 no_token = "приложение отклонило запрос, а в [secrets] нет API_TOKEN, который можно отправить: `erpc worker secret put API_TOKEN{dir_scope}`"
 failed = "запрос не прошёл: {why}\n{body}"
+no_trades = "у приложения нет API сделок: у него нет {path} (HTTP 404)"
+no_trades_hint = "он есть у приложения из шаблона pump.fun-бота (`erpc worker init --template pumpfun-bot` или `hft`); у HelloWorld его нет. `erpc worker api{scope} <PATH>` обращается к собственному API приложения"
 
 [positions]
 warning = "приложение торгует ключом: пока оно остановлено, ничего из его активов не продаётся, позиции ждут. Сначала сверните его, как сказано в его README; для бота pumpfun: `erpc worker api{scope} /api/trade/start?mode=sell_only -X POST`, затем `erpc worker api{scope} /api/trade/status`, пока active_positions не станет 0"

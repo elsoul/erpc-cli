@@ -255,6 +255,9 @@ pub(crate) struct Local<'a> {
     pub(crate) pin_key: String,
     /// What is being ended ([`Ending`]).
     pub(crate) endings: PathBuf,
+    /// The host keys pinned at a first login (`vps_hosts.json`), of which
+    /// the ended server's goes.
+    pub(crate) hosts: PathBuf,
     /// The other environments on this machine's list that are, or may be,
     /// on the server at an address, by name.
     pub(crate) sharing: &'a dyn Fn(&str) -> Result<crate::worker::remote::Sharing, CliError>,
@@ -643,6 +646,13 @@ pub(crate) async fn run_with(
             (None, None, None, false)
         }
     };
+    // The server ended, now or by the run this one finishes.
+    let ended = server
+        .as_ref()
+        .map(|s| &s.id)
+        .or(earlier.as_ref().map(|e| &e.server));
+    let hosts_error = forget_host(local, ended);
+    text.extend(hosts_error.as_deref().map(crate::worker::remote::pin_left));
     let address = match (after, &host) {
         (Some(after), Some(host)) => match clear(api, after, host, (app, name), pause)
             .await
@@ -679,8 +689,19 @@ pub(crate) async fn run_with(
         "server": server.map(|s| s.id),
         "address": address,
         "forgotten_here": forgotten.is_ok(),
+        "hosts_error": hosts_error,
     });
     Ok((answer, text.join("\n")))
+}
+
+/// Forgets the host key pinned at a first login (`vps_hosts.json`) of
+/// `server`, the account's server this machine ended
+/// ([`kept::forget_ended_hosts`]): the account hands its address on, and a
+/// pin left there would stop the next server's first login. Why it could
+/// not, which keeps nothing else from being done.
+fn forget_host(local: &Local<'_>, server: Option<&String>) -> Option<String> {
+    let ended = [server?.clone()];
+    kept::forget_ended_hosts(&local.hosts, (&local.pins, &local.pin_key), &ended).err()
 }
 
 /// The end, signed in, with this machine's terminal.
@@ -700,6 +721,7 @@ async fn run(json: bool, app: &App, yes: bool) -> Result<(Value, String), CliErr
         pin_key: kept::pin_key(&uid, &m.name, &app.env),
         endings: crate::account::session::beside_config("worker_server_end.json")
             .map_err(failed)?,
+        hosts: crate::account::session::beside_config("vps_hosts.json").map_err(failed)?,
         sharing: &sharing,
     };
     run_with(
@@ -737,6 +759,8 @@ mod tests {
     const APP_ID: &str = "6f1c2b9e-4d3a-4e8b-9a71-2c5d8e0f4b13";
     const SERVER: &str = "0b8e7c52-91d4-4f6a-8e23-7d1a5c9b3e60";
     const HOST: &str = "203.0.113.10";
+    const HOST_KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
     const NOW: Duration = Duration::ZERO;
 
     fn app() -> App {
@@ -813,8 +837,34 @@ mod tests {
                 pins: self.pins(),
                 pin_key: "k".to_owned(),
                 endings: self.endings(),
+                hosts: self.hosts(),
                 sharing: &alone,
             }
+        }
+
+        fn hosts(&self) -> PathBuf {
+            self.dir.path().join("vps_hosts.json")
+        }
+
+        /// Host keys pinned at a first login: [`SERVER`] at [`HOST`], and
+        /// another server of the account's elsewhere.
+        fn pin_hosts(&self) {
+            let pin = |server: &str| {
+                json!({ "hostKey": HOST_KEY, "user": "root", "port": 22, "vpsId": 0,
+                    "accountServer": server, "keyOnly": true })
+            };
+            let pins = json!({
+                HOST: pin(SERVER),
+                "203.0.113.20": pin("1a2b3c4d-0000-4000-8000-000000000000"),
+            });
+            std::fs::write(self.hosts(), pins.to_string()).expect("pinned");
+        }
+
+        /// The addresses pinned at a first login.
+        fn hosts_pinned(&self) -> Vec<String> {
+            let text = std::fs::read_to_string(self.hosts()).expect("read");
+            let pins: serde_json::Map<String, Value> = serde_json::from_str(&text).expect("pins");
+            pins.keys().cloned().collect()
         }
 
         fn ending(&self) -> Option<Ending> {
@@ -1081,6 +1131,96 @@ mod tests {
         );
         assert_eq!(here.ending(), None);
         assert!(!here.pinned());
+    }
+
+    #[tokio::test]
+    async fn the_host_key_pinned_for_the_server_it_ended_goes_and_no_other() {
+        let here = Here::new();
+        here.pin_hosts();
+        // Nobody to say yes: nothing ended, and nothing forgotten.
+        let fake = Fake::new(record());
+        let nobody = Asking {
+            yes: false,
+            json: true,
+            terminal: false,
+        };
+        run(&fake, &here.local(), nobody).await.expect_err("nobody");
+        assert_eq!(here.hosts_pinned(), [HOST, "203.0.113.20"]);
+        // Ended: its pin goes, by the account's id of it; the account's
+        // other server keeps its own.
+        let (answer, text) = run(&fake, &here.local(), AT_TERMINAL).await.expect("ended");
+        assert_eq!(here.hosts_pinned(), ["203.0.113.20"]);
+        assert!(!text.contains("warning"), "{text}");
+        assert_eq!(answer["hosts_error"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_server_moved_into_the_account_loses_the_pin_it_has_by_its_vps_id_alone() {
+        // Pinned as an ERPC VPS kept in erpc.toml (its VPS id, no account
+        // id), then moved into the account, which names its host key: this
+        // machine trusts that key at its address, and the pin goes by it.
+        let here = Here::new();
+        let host_key = record().facts.host_key.expect("a host key");
+        let pins = json!({
+            HOST: { "hostKey": host_key, "user": "root", "port": 22, "vpsId": 570_059,
+                "keyOnly": true },
+            "203.0.113.20": { "hostKey": host_key, "user": "root", "port": 22,
+                "vpsId": 570_060, "keyOnly": true },
+        });
+        std::fs::write(here.hosts(), pins.to_string()).expect("pinned");
+        let fake = Fake::new(record());
+        run(&fake, &here.local(), AT_TERMINAL).await.expect("ended");
+        assert_eq!(here.hosts_pinned(), ["203.0.113.20"]);
+    }
+
+    #[tokio::test]
+    async fn a_run_again_after_the_end_forgets_the_host_key_of_the_server_it_ended() {
+        // Ended by a run that stopped before the clear: the record holds
+        // its address and no server; this machine recorded which server.
+        let here = Here::new();
+        here.pin_hosts();
+        keep_ending(&here.endings(), "k", Some(&ours())).expect("kept");
+        let fake = Fake::new(off());
+        run(&fake, &here.local(), AT_TERMINAL)
+            .await
+            .expect("cleared");
+        assert_eq!(here.hosts_pinned(), ["203.0.113.20"]);
+        // Or stopped after the clear: the record holds nothing.
+        let here = Here::new();
+        here.pin_hosts();
+        keep_ending(&here.endings(), "k", Some(&ours())).expect("kept");
+        let fake = Fake::new(with(|r| {
+            r.servers.clear();
+            r.facts.host = None;
+        }));
+        run(&fake, &here.local(), AT_TERMINAL)
+            .await
+            .expect("tidied");
+        assert_eq!(here.hosts_pinned(), ["203.0.113.20"]);
+    }
+
+    #[tokio::test]
+    async fn a_host_key_file_that_cannot_be_read_is_said_and_the_end_goes_on() {
+        let here = Here::new();
+        std::fs::write(here.hosts(), "{ not json").expect("written");
+        let fake = Fake::new(record());
+        let (answer, text) = run(&fake, &here.local(), AT_TERMINAL).await.expect("ended");
+        assert_eq!(answer["address"], "cleared");
+        assert_eq!(answer["forgotten_here"], true);
+        assert!(
+            text.contains("warning:") && text.contains("vps_hosts.json"),
+            "{text}"
+        );
+        assert!(
+            answer["hosts_error"]
+                .as_str()
+                .is_some_and(|e| e.contains("vps_hosts.json")),
+            "{answer}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(here.hosts()).expect("read"),
+            "{ not json"
+        );
     }
 
     #[tokio::test]

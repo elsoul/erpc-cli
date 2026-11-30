@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 not_yet = "环境 {env} 保存在 ERPC 账户中，此命令暂时还不能用于这样的环境"
-not_yet_hint = "`erpc worker status{scope}` 可以查看它，`logs`、`start`、`stop`、`restart`、`releases`、`deploy`、`firewall` 和 `delete --release-server` 也可用于它"
+not_yet_hint = "`erpc worker status{scope}` 可以查看它，`logs`、`start`、`stop`、`restart`、`releases`、`api`、`trades`、`deploy`、`firewall` 和 `delete --release-server` 也可用于它"
 pins_unreadable = "无法读取 {path}（{error}）；请修复或移走它，然后重新运行该命令"
 no_app = "ERPC 账户中没有 worker 应用 {app}"
 no_env = "ERPC 账户中没有此应用的环境 {env}"

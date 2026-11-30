@@ -146,8 +146,13 @@ erpc worker delete hello-world --release-server   # removes it and ends the hour
   price it accepted, and keeps the environment in erpc.toml. It takes about two minutes.
   Without `--inline` the new server is started in the ERPC account, which makes the app an
   ERPC Worker there and asks its first login at a terminal: the user runs `erpc worker
-  deploy <app>` for that.
+  deploy <app>` for that. On an environment kept in the account `status`, `logs`, `api`,
+  `trades`, `start`, `stop`, `restart`, `releases`, `deploy`, `firewall` and `delete
+  --release-server` work; `rollback`, `backup` and `bench` do not yet, and `--inline` keeps
+  every command.
 - `erpc worker api <PATH>` sends no token for an app with no `API_TOKEN` in `[secrets]`.
+  HelloWorld has no trades API: `erpc worker trades` on it says so (a 404); only an app made
+  from the pump.fun bot's template has one.
 - Suggest it as the first step to a beginner who asks for a bot: the bot is deployed with the
   same commands, plus its key, its settings and its lines.
 

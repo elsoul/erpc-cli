@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 not_yet = "environment {env} is kept in the ERPC account, and this command does not work on such an environment yet"
-not_yet_hint = "`erpc worker status{scope}` shows it, and `logs`, `start`, `stop`, `restart`, `releases`, `deploy`, `firewall` and `delete --release-server` work on it"
+not_yet_hint = "`erpc worker status{scope}` shows it, and `logs`, `start`, `stop`, `restart`, `releases`, `api`, `trades`, `deploy`, `firewall` and `delete --release-server` work on it"
 pins_unreadable = "{path} is unreadable ({error}); fix it or move it away, then run the command again"
 no_app = "the ERPC account has no worker app {app}"
 no_env = "the ERPC account has no environment {env} for this app"
