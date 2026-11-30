@@ -66,7 +66,8 @@ none = "No releases on the server yet."
 
 [delete]
 refused = "nothing was removed"
-pin_left = "the ended server's host key may still be pinned in vps_hosts.json beside erpc's config: {error}; remove that address's entry before a new server there is logged in to"
+pin_left = "the ended server's host key may still be pinned in vps_hosts.json beside erpc's config: {error}; remove its entry before a new server at its address is logged in to"
+pin_left_at = "the ended server's host key may still be pinned in vps_hosts.json beside erpc's config: {error}; remove the entry of {host} before a new server there is logged in to"
 server_shared = "by this machine's list of apps, this server is not this app's alone: {others}. `--yes` does not end a server another app or environment is, or may be, on; nothing was removed"
 server_shared_hint = "run `{delete}` yourself at a terminal without `--yes`, which asks before each end"
 server_unknown = "{name} (its server could not be read)"

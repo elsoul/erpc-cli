@@ -45,6 +45,7 @@ use crate::cli::error::{CliError, Code};
 use crate::node::common::Say;
 use crate::worker::App;
 use crate::worker::account::{self as kept, Account};
+use crate::worker::remote::PinLeft;
 
 fn failed(message: String) -> CliError {
     CliError::new(Code::Failed, message)
@@ -646,22 +647,13 @@ pub(crate) async fn run_with(
             (None, None, None, false)
         }
     };
-    // The server ended, now or by the run this one finishes.
-    let ended = server
-        .as_ref()
-        .map(|s| &s.id)
-        .or(earlier.as_ref().map(|e| &e.server));
-    let hosts_error = forget_host(local, ended);
-    text.extend(hosts_error.as_deref().map(crate::worker::remote::pin_left));
+    let left = forget_host(local, (server.as_ref(), earlier.as_ref()), host.as_ref());
+    text.extend(left.as_ref().map(PinLeft::said));
     let address = match (after, &host) {
         (Some(after), Some(host)) => match clear(api, after, host, (app, name), pause)
             .await
-            .inspect_err(|_| {
-                // What the end did is said even when the clear stops.
-                if let Some(first) = text.first() {
-                    Say { quiet: false }.line(first);
-                }
-            })? {
+            .map_err(|e| clear_stopped(e, &text, left.as_ref(), asking.json))?
+        {
             Address::Cleared => {
                 text.push(t!("worker_server_end.cleared"));
                 "cleared"
@@ -689,19 +681,46 @@ pub(crate) async fn run_with(
         "server": server.map(|s| s.id),
         "address": address,
         "forgotten_here": forgotten.is_ok(),
-        "hosts_error": hosts_error,
+        "hosts_error": PinLeft::error(left.as_ref()),
     });
     Ok((answer, text.join("\n")))
 }
 
 /// Forgets the host key pinned at a first login (`vps_hosts.json`) of
-/// `server`, the account's server this machine ended
-/// ([`kept::forget_ended_hosts`]): the account hands its address on, and a
-/// pin left there would stop the next server's first login. Why it could
-/// not, which keeps nothing else from being done.
-fn forget_host(local: &Local<'_>, server: Option<&String>) -> Option<String> {
-    let ended = [server?.clone()];
-    kept::forget_ended_hosts(&local.hosts, (&local.pins, &local.pin_key), &ended).err()
+/// the account's server this machine ended ([`kept::forget_ended_hosts`]):
+/// `server`, now, or the one it set out to end (`earlier`), which a run
+/// again finds ended. The account hands its address on, and a pin left
+/// there would stop the next server's first login. The pin it could not
+/// forget, with the address whose entry it would be, when it is: the
+/// record's (`host`), else the one this machine recorded for that server.
+/// Its failure keeps nothing else from being done.
+fn forget_host(
+    local: &Local<'_>,
+    (server, earlier): (Option<&account::Server>, Option<&Ending>),
+    host: Option<&String>,
+) -> Option<PinLeft> {
+    let ended = [server
+        .map(|s| &s.id)
+        .or(earlier.map(|e| &e.server))?
+        .clone()];
+    let host = host.or(earlier.and_then(|e| e.host.as_ref()));
+    kept::forget_ended_hosts(
+        &local.hosts,
+        (&local.pins, &local.pin_key),
+        (&ended, host.map(String::as_str)),
+    )
+    .err()
+}
+
+/// `e`, the clear stopping after the end: what the end did is said even
+/// then (the first line of `text`), under `--json` too; a pin it left
+/// (`left`) is in its details, and said on standard error as a delete
+/// that stops says it, without `--json` only.
+fn clear_stopped(e: CliError, text: &[String], left: Option<&PinLeft>, json: bool) -> CliError {
+    if let Some(first) = text.first() {
+        Say { quiet: false }.line(first);
+    }
+    crate::worker::remote::with_pin_left(e, left, &Say { quiet: json })
 }
 
 /// The end, signed in, with this machine's terminal.
@@ -721,7 +740,7 @@ async fn run(json: bool, app: &App, yes: bool) -> Result<(Value, String), CliErr
         pin_key: kept::pin_key(&uid, &m.name, &app.env),
         endings: crate::account::session::beside_config("worker_server_end.json")
             .map_err(failed)?,
-        hosts: crate::account::session::beside_config("vps_hosts.json").map_err(failed)?,
+        hosts: crate::ai::vps_access::pins_path().map_err(failed)?,
         sharing: &sharing,
     };
     run_with(
@@ -1818,6 +1837,150 @@ mod tests {
         assert_eq!(writes(&fake), 3);
         assert!(e.message.starts_with("the server of environment prod is off the ERPC account's record, but its address 203.0.113.10 is still on the record: "), "{}", e.message);
         assert_eq!(here.ending(), Some(ours()));
+    }
+
+    #[tokio::test]
+    async fn a_pin_left_is_said_and_in_the_details_when_the_clear_stops_after_the_end() {
+        // The server ended, its pin could not be forgotten (the file cannot
+        // be read), and the clear stops after three conflicts.
+        let here = Here::new();
+        std::fs::write(here.hosts(), "{ not json").expect("written");
+        let fake = Fake::new(record());
+        for _ in 0..3 {
+            fake.answers
+                .borrow_mut()
+                .push(refused(409, "revision_conflict", Value::Null));
+        }
+        let e = run(&fake, &here.local(), AT_TERMINAL)
+            .await
+            .expect_err("left");
+        assert!(
+            e.message.contains("is still on the record"),
+            "{}",
+            e.message
+        );
+        let details = e.details.expect("details");
+        assert!(
+            details["hosts_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("vps_hosts.json")),
+            "{details}"
+        );
+        // With every pin forgotten, the error carries no such field.
+        let here = Here::new();
+        here.pin_hosts();
+        let fake = Fake::new(record());
+        for _ in 0..3 {
+            fake.answers
+                .borrow_mut()
+                .push(refused(409, "revision_conflict", Value::Null));
+        }
+        let e = run(&fake, &here.local(), AT_TERMINAL)
+            .await
+            .expect_err("left");
+        assert!(
+            e.details
+                .as_ref()
+                .is_none_or(|d| d.get("hosts_error").is_none()),
+            "{:?}",
+            e.details
+        );
+        assert_eq!(here.hosts_pinned(), ["203.0.113.20"]);
+    }
+
+    #[tokio::test]
+    async fn a_pin_left_when_the_clear_stops_is_printed_without_json_only() {
+        // What the end did is printed either way; the pin it left is in the
+        // details, and printed only without --json.
+        for json in [false, true] {
+            let here = Here::new();
+            std::fs::write(here.hosts(), "{ not json").expect("written");
+            let fake = Fake::new(record());
+            for _ in 0..3 {
+                fake.answers
+                    .borrow_mut()
+                    .push(refused(409, "revision_conflict", Value::Null));
+            }
+            let asking = Asking {
+                yes: true,
+                json,
+                terminal: false,
+            };
+            let _ = crate::node::common::heard::take_printed();
+            let e = run_with(&fake, (&app(), "bot"), &here.local(), asking, never, NOW)
+                .await
+                .expect_err("left");
+            let printed = crate::node::common::heard::take_printed();
+            assert!(
+                e.details
+                    .as_ref()
+                    .is_some_and(|d| d["hosts_error"].is_string()),
+                "{:?}",
+                e.details
+            );
+            assert!(
+                printed.iter().any(|l| l.starts_with("ended the server")),
+                "{printed:?}"
+            );
+            assert_eq!(
+                printed.iter().any(|l| l.contains("may still be pinned")),
+                !json,
+                "{printed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pin_left_names_the_address_whose_entry_to_remove_when_it_is_known() {
+        let said = crate::worker::remote::pin_left("unreadable", Some(HOST));
+        assert!(
+            said.starts_with("warning: ") && said.contains("unreadable") && said.contains(HOST),
+            "{said}"
+        );
+        let said = crate::worker::remote::pin_left("unreadable", None);
+        assert!(said.contains("remove its entry"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_trust_file_that_cannot_be_read_is_said_and_the_ids_pins_still_go() {
+        // What this machine trusts cannot be read. The pin known by the
+        // account's id goes, and with no pin left that has no account id,
+        // none could be known by the host key alone: nothing is said.
+        let here = Here::new();
+        here.pin_hosts();
+        std::fs::write(here.pins(), "{ not json").expect("written");
+        let fake = Fake::new(record());
+        let (answer, text) = run(&fake, &here.local(), AT_TERMINAL).await.expect("ended");
+        assert_eq!(here.hosts_pinned(), ["203.0.113.20"]);
+        assert_eq!(answer["hosts_error"], Value::Null, "{answer}");
+        assert!(!text.contains("may still be pinned"), "{text}");
+        // A pin known only by its host key (a VPS moved into the account)
+        // at the server's address stays, and is said, with that address,
+        // whose entry to remove; one elsewhere, with no address.
+        let vps_pin = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22,
+            "vpsId": 570_059, "keyOnly": true });
+        for (at, said) in [
+            (HOST, "remove the entry of 203.0.113.10"),
+            ("203.0.113.20", "remove its entry"),
+        ] {
+            let here = Here::new();
+            let pins = json!({ at: vps_pin });
+            std::fs::write(here.hosts(), pins.to_string()).expect("pinned");
+            std::fs::write(here.pins(), "{ not json").expect("written");
+            let fake = Fake::new(record());
+            let (answer, text) = run(&fake, &here.local(), AT_TERMINAL).await.expect("ended");
+            assert_eq!(here.hosts_pinned(), [at]);
+            assert!(
+                answer["hosts_error"]
+                    .as_str()
+                    .is_some_and(|error| error.contains("worker_account.json")),
+                "{answer}"
+            );
+            assert!(
+                text.contains("may still be pinned") && text.contains(said),
+                "{text}"
+            );
+        }
     }
 
     #[tokio::test]

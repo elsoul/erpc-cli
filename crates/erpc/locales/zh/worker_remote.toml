@@ -63,7 +63,8 @@ none = "服务器上还没有版本。"
 
 [delete]
 refused = "未移除任何内容"
-pin_left = "已终止服务器的主机密钥可能仍固定在 erpc 配置旁的 vps_hosts.json 中：{error}；在登录该地址上的新服务器之前，请删除该地址的条目"
+pin_left = "已终止服务器的主机密钥可能仍固定在 erpc 配置旁的 vps_hosts.json 中：{error}；在登录该地址上的新服务器之前，请删除其条目"
+pin_left_at = "已终止服务器的主机密钥可能仍固定在 erpc 配置旁的 vps_hosts.json 中：{error}；在登录 {host} 上的新服务器之前，请删除 {host} 的条目"
 server_shared = "按本机的应用列表，这台服务器不只属于此应用：{others}。`--yes` 不会结束有或可能有其他应用或环境的服务器；未删除任何内容"
 server_shared_hint = "请在终端自己运行 `{delete}`（不加 `--yes`），每次终止前都会询问"
 server_unknown = "{name}（无法读取其服务器）"

@@ -42,6 +42,31 @@ whose version has no entry below.
   offering another host key than the one pinned. A pin file that cannot be
   read is left as it is, with a warning, which `--json` gives as
   `hosts_error`.
+- A host key that `erpc worker delete --release-server` or `erpc worker
+  server end` could not forget is now said when the command stops after an
+  end it knows happened, and under `--json` is `hosts_error` in the error's
+  details: `server end` whose clear of the address stops, a delete of an
+  environment in `erpc.toml` that stops after ending its server, and a
+  delete of an environment kept in the ERPC account whose app's record
+  cannot be deleted (its pins now go before that step, so they are gone by
+  then). A stop where it is not known whether the server ended says nothing
+  of its pin; `server end` and the delete of an environment kept in the ERPC
+  account, run again, find it ended and remove it. The warning is said one
+  way in each command: on success in its output (a delete of an environment
+  in `erpc.toml` said it on stderr before), on a stop on stderr before the
+  error, and under `--json` only as `hosts_error`, in the answer or the
+  error's details. It names the address whose entry to remove when that is
+  known. A record of what this machine trusts (`worker_account.json`) that
+  cannot be read is said the same way when a pin with no account id is left,
+  the only kind its host key alone could find; the pins known by the
+  account's id of the server go all the same. Before, both were passed over
+  in silence. A delete that ends no server, only lines, says nothing of pins
+  on its first run. Run again after a stop, a delete of an environment kept
+  in the ERPC account cannot tell a line it ended earlier from a server
+  (what it agreed to does not say which is which), and may then warn of a
+  pin that could not be checked, with no address. The `vps_hosts.json` row
+  in the README now says how a pin is found, and that one found no way stays
+  without a warning.
 - `erpc worker trades` on an app with no trades API, such as HelloWorld, now
   says that the app has no trades API (HTTP 404) and that an app made from
   the pump.fun bot's template (`pumpfun-bot`, `hft`) has one. Before, it

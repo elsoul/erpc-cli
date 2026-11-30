@@ -10,6 +10,8 @@
 //! worker is locked: after a reboot, or a restart of its agent, the server
 //! holds neither.
 
+use std::path::{Path, PathBuf};
+
 use erpc_ssh::worker::{Command as Worker, ReleaseId, UnitId, Verb};
 use erpc_ssh::{HostKey, RemoteCommand, Session, Stream, Target};
 use erpc_worker::manifest::{Env, Line, Manifest, Resource, ResourceKind};
@@ -1278,23 +1280,95 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
     } else {
         Released::default()
     };
+    let settling = Settling {
+        app,
+        path: &path,
+        name: &m.name,
+        id: &id,
+        env,
+        forgotten,
+        removal,
+        backup: (backup, backup_problem),
+        release_server,
+        hosts: crate::ai::vps_access::pins_path(),
+    };
+    match settle(settling, &released, &say).await {
+        Ok((answer, text)) => done(json, &answer, text),
+        Err(e) => e.into(),
+    }
+}
+
+/// What a delete has done by the time its release is over, for the rest
+/// of it ([`settle`]).
+struct Settling<'a> {
+    app: &'a App,
+    /// `erpc.toml`.
+    path: &'a Path,
+    /// The app's name.
+    name: &'a str,
+    id: &'a UnitId,
+    /// The environment as the delete found it, less the lines it forgets.
+    env: Env,
+    /// The lines taken off the record without being ended.
+    forgotten: Vec<Line>,
+    removal: Removal,
+    /// What became of its backup keys, said, and what could not be revoked.
+    backup: (Vec<String>, Option<String>),
+    release_server: bool,
+    /// The host keys pinned at a first login (`vps_hosts.json`), or why
+    /// there is no place for them.
+    hosts: Result<PathBuf, String>,
+}
+
+/// The rest of a delete once its release is over (`released`): the host
+/// key of a server it ended forgotten, whatever else failed; then what
+/// could not be ended or removed kept on record, or the environment put
+/// away; and what it says, the answer for `--json` and the text, or the
+/// error with its details.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the second half of `delete`'s one sequence, read top to bottom"
+)]
+async fn settle(
+    s: Settling<'_>,
+    released: &Released,
+    say: &Say,
+) -> Result<(Value, String), CliError> {
+    let Settling {
+        app,
+        path,
+        name,
+        id,
+        env,
+        forgotten,
+        removal,
+        backup: (backup, backup_problem),
+        release_server,
+        hosts,
+    } = s;
+    let scope = app.scope();
     // The host key of a server it ended is not left pinned, whatever else
     // failed: its address goes to the next server, whose first login a pin
     // left there would stop.
-    let hosts_error =
-        ended_pins(&env, &released).and_then(|e| crate::ai::vps_access::forget_ended(&e).err());
-    if let Some(error) = &hosts_error {
-        say.line(&pin_left(error));
-    }
+    let stayed = ended_pins(&env, released)
+        .and_then(|e| {
+            hosts
+                .and_then(|hosts| crate::ai::vps_access::forget_ended_at(&hosts, &e))
+                .err()
+        })
+        .map(|error| PinLeft {
+            error,
+            host: env.host.clone(),
+        });
     let record = crate::worker::EnvRecord {
-        path: &path,
-        app: &m.name,
+        path,
+        app: name,
         env: &app.env,
     };
     // What could not be ended or removed stays on record, for the next
     // delete or the dashboard; the rest goes.
     let mut problems = released.failed.clone();
-    if let Some(why) = must_keep(&removal, &released, env.host.as_deref()) {
+    if let Some(why) = must_keep(&removal, released, env.host.as_deref()) {
         problems.insert(0, why);
     }
     problems.extend(backup_problem);
@@ -1304,14 +1378,14 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
             scope: &scope,
             env: &app.env,
         };
-        let (e, kept) = partly_released(&record, &env, &released, &removal, &problems, &again);
+        let (e, kept) = partly_released(&record, &env, released, &removal, &problems, &again);
         if kept && let Some(said) = crate::worker::deploy::say_forgotten(&forgotten) {
             say.line(&said);
         }
-        let left = kept.then(|| left_over(&env, &released, &removal));
-        let mut details = failure_details(&removal, &released, &forgotten, left.as_ref());
-        details["hosts_error"] = json!(hosts_error);
-        return e.details(details).into();
+        let left = kept.then(|| left_over(&env, released, &removal));
+        let mut details = failure_details(&removal, released, &forgotten, left.as_ref());
+        details["hosts_error"] = json!(PinLeft::error(stayed.as_ref()));
+        return Err(with_pin_left(e.details(details), stayed.as_ref(), say));
     }
     let rewritten = record.forget(&env);
     // What still runs and is no longer on record: every line on a plain
@@ -1321,7 +1395,7 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
         .iter()
         .filter(|l| !release_server || released.kept_ids.contains(&l.id))
         .collect();
-    let mut answer = what_was_released(&released);
+    let mut answer = what_was_released(released);
     answer.extend(json_fields(json!({
         "removed": matches!(removal, Removal::Done).then_some(id.as_str()),
         "removal": removal.as_str(),
@@ -1332,7 +1406,7 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
         "starts_forgotten": env.starting,
         "backup": backup,
         "erpc_toml": rewritten.is_ok(),
-        "hosts_error": hosts_error,
+        "hosts_error": PinLeft::error(stayed.as_ref()),
     })));
     let answer = Value::Object(answer);
     let mut text = match (&removal, &env.host) {
@@ -1343,7 +1417,7 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
         _ => t!("worker_remote.delete.forgotten", env = app.env),
     };
     if release_server {
-        say_released(&mut text, &released, ends_server(&env));
+        say_released(&mut text, released, ends_server(&env));
     } else {
         // What the account is charged for now, when it can be read: an
         // ended server or line is not said to be charged.
@@ -1379,13 +1453,66 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
             );
         }
     }
-    done(json, &answer, text)
+    if let Some(stayed) = &stayed {
+        text.push('\n');
+        text.push_str(&stayed.said());
+    }
+    Ok((answer, text))
 }
 
 /// The warning that the host key of a server ended may still be pinned at
-/// a first login (`vps_hosts.json`), and why (`error`).
-pub(crate) fn pin_left(error: &str) -> String {
-    format!("warning: {}", t!("worker_remote.delete.pin_left", error))
+/// a first login (`vps_hosts.json`), and why (`error`): with the address
+/// whose entry to remove, when it is known.
+pub(crate) fn pin_left(error: &str, host: Option<&str>) -> String {
+    let said = match host {
+        Some(host) => t!(
+            "worker_remote.delete.pin_left_at",
+            error,
+            host = crate::storage::clean(host)
+        ),
+        None => t!("worker_remote.delete.pin_left", error),
+    };
+    format!("warning: {said}")
+}
+
+/// The host key of a server ended that could not be forgotten: why
+/// (`hosts_error` under `--json`), and the address whose entry it would
+/// be, when that is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PinLeft {
+    pub(crate) error: String,
+    pub(crate) host: Option<String>,
+}
+
+impl PinLeft {
+    /// The warning that says it ([`pin_left`]).
+    pub(crate) fn said(&self) -> String {
+        pin_left(&self.error, self.host.as_deref())
+    }
+
+    /// Why, for `hosts_error`.
+    pub(crate) fn error(left: Option<&Self>) -> Option<&str> {
+        left.map(|l| l.error.as_str())
+    }
+}
+
+/// `e`, a failure after the host key of a server ended was to be
+/// forgotten, with the pin it left (`left`), when it left one: said on
+/// standard error (`say`), and `hosts_error` in its details for `--json`,
+/// beside what they hold.
+pub(crate) fn with_pin_left(mut e: CliError, left: Option<&PinLeft>, say: &Say) -> CliError {
+    let Some(left) = left else {
+        return e;
+    };
+    say.line(&left.said());
+    match &mut e.details {
+        Some(Value::Object(fields)) => {
+            fields.insert("hosts_error".to_owned(), json!(left.error));
+        }
+        Some(_) => {}
+        None => e.details = Some(json!({ "hosts_error": left.error })),
+    }
+    e
 }
 
 /// The server `released` ended, as its pins are known ([`ended_server`]):
@@ -3309,6 +3436,173 @@ mod tests {
                 at: None,
                 ..crate::ai::vps_access::Ended::default()
             })
+        );
+    }
+
+    const PIN_KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+
+    /// An app whose environment prod runs on hourly ERPC VPS 100001 at
+    /// 203.0.113.10, and the host keys pinned at a first login: that VPS's,
+    /// and another's. Its gRPC line is added as the delete reads it.
+    struct Deleting {
+        dir: tempfile::TempDir,
+        toml: std::path::PathBuf,
+        hosts: std::path::PathBuf,
+    }
+
+    impl Deleting {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("dir");
+            let toml = dir.path().join("erpc.toml");
+            std::fs::write(
+                &toml,
+                format!(
+                    "name = \"bot\"\nchain = \"solana\"\n[run]\nport = 3000\n\
+                     [env.prod]\nhost = \"203.0.113.10\"\nhost_key = \"{PIN_KEY}\"\n\
+                     resource = {{ kind = \"vps\", id = \"100001\", hourly = true }}\n"
+                ),
+            )
+            .expect("erpc.toml");
+            let hosts = dir.path().join("vps_hosts.json");
+            let pin = |vps_id: i64| {
+                json!({ "hostKey": PIN_KEY, "user": "root", "port": 22, "vpsId": vps_id,
+                    "keyOnly": true })
+            };
+            let pins = json!({ "203.0.113.10": pin(100_001), "203.0.113.20": pin(100_009) });
+            std::fs::write(&hosts, pins.to_string()).expect("pinned");
+            Self { dir, toml, hosts }
+        }
+
+        fn pinned(&self) -> Vec<String> {
+            let text = std::fs::read_to_string(&self.hosts).expect("read");
+            let pins: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&text).expect("pins");
+            pins.keys().cloned().collect()
+        }
+
+        /// The rest of a delete of prod with `--release-server`, the worker
+        /// removed from its server and `released` as the release left it.
+        async fn settle(
+            &self,
+            released: &super::Released,
+        ) -> Result<(serde_json::Value, String), crate::cli::error::CliError> {
+            let app = crate::worker::App::at(self.dir.path(), "prod");
+            let m = erpc_worker::manifest::Manifest::load(&self.toml).expect("read");
+            let id = UnitId::new(&m.unit_id("prod")).expect("an id");
+            let settling = super::Settling {
+                app: &app,
+                path: &self.toml,
+                name: "bot",
+                id: &id,
+                env: Env {
+                    lines: vec![Line {
+                        kind: LineKind::Grpc,
+                        id: "100002".to_owned(),
+                        endpoint: String::new(),
+                        hourly: true,
+                        sources: Vec::new(),
+                    }],
+                    ..m.env("prod").expect("prod").clone()
+                },
+                forgotten: Vec::new(),
+                removal: super::Removal::Done,
+                backup: (Vec::new(), None),
+                release_server: true,
+                hosts: Ok(self.hosts.clone()),
+            };
+            super::settle(
+                settling,
+                released,
+                &crate::node::common::Say { quiet: true },
+            )
+            .await
+        }
+    }
+
+    /// What a release that ended the server and the line answers with.
+    fn all_ended() -> super::Released {
+        super::Released {
+            server: Some(json!({ "done": true })),
+            lines: vec![json!({ "done": true })],
+            ..super::Released::default()
+        }
+    }
+
+    /// The same, with the line not ended.
+    fn line_left() -> super::Released {
+        super::Released {
+            server: Some(json!({ "done": true })),
+            failed: vec!["gRPC line 100002: refused".to_owned()],
+            lines_failed: vec!["100002".to_owned()],
+            ..super::Released::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_delete_that_ended_the_server_forgets_its_pin_and_no_other() {
+        let d = Deleting::new();
+        let (answer, text) = d.settle(&all_ended()).await.expect("deleted");
+        assert_eq!(d.pinned(), ["203.0.113.20"]);
+        assert_eq!(answer["hosts_error"], serde_json::Value::Null);
+        assert!(!text.contains("vps_hosts.json"), "{text}");
+        // The environment is put away.
+        let after = erpc_worker::manifest::Manifest::load(&d.toml).expect("read");
+        assert!(!after.env.contains_key("prod"));
+        // Nothing ended: no pin goes.
+        let d = Deleting::new();
+        let nothing = super::Released {
+            lines: vec![json!({ "done": true })],
+            ..super::Released::default()
+        };
+        d.settle(&nothing).await.expect("deleted");
+        assert_eq!(d.pinned(), ["203.0.113.10", "203.0.113.20"]);
+    }
+
+    #[tokio::test]
+    async fn a_pin_file_that_cannot_be_read_is_said_in_the_text_and_the_json() {
+        let d = Deleting::new();
+        std::fs::write(&d.hosts, "{ not json").expect("written");
+        let (answer, text) = d.settle(&all_ended()).await.expect("deleted");
+        assert!(
+            answer["hosts_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("vps_hosts.json")),
+            "{answer}"
+        );
+        assert!(
+            text.contains("warning:")
+                && text.contains("vps_hosts.json")
+                && text.contains("203.0.113.10"),
+            "{text}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&d.hosts).expect("read"),
+            "{ not json"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delete_that_stops_on_a_line_forgets_the_ended_servers_pin_and_says_so() {
+        // The server ended and the line did not: what is left stays on
+        // record, and the server's pin has gone all the same.
+        let d = Deleting::new();
+        let e = d.settle(&line_left()).await.expect_err("left");
+        assert_eq!(d.pinned(), ["203.0.113.20"]);
+        let details = e.details.expect("details");
+        assert_eq!(details["hosts_error"], serde_json::Value::Null);
+        let after = std::fs::read_to_string(&d.toml).expect("read");
+        assert!(after.contains("[env.prod]"), "{after}");
+        // A pin file that cannot be read: in the error's details.
+        let d = Deleting::new();
+        std::fs::write(&d.hosts, "{ not json").expect("written");
+        let e = d.settle(&line_left()).await.expect_err("left");
+        let details = e.details.expect("details");
+        assert!(
+            details["hosts_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("vps_hosts.json")),
+            "{details}"
         );
     }
 
