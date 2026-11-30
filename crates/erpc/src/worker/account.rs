@@ -285,26 +285,34 @@ pub(crate) fn pinned(path: &Path, key: &str) -> Result<Option<Anchor>, String> {
 /// was the account's (an ERPC VPS moved into the account, or made key-only
 /// before) carries no account id; its host key is the machine's own.
 /// Never by an address alone. The addresses whose pins went.
+///
+/// # Errors
+///
+/// When the pins cannot be read or written, and when what this machine
+/// trusts cannot be read: the pins of `ended` by their ids go all the
+/// same then, but one known only by its host key may stay, which is said.
 pub(crate) fn forget_ended_hosts(
     hosts: &Path,
     (pins, key): (&Path, &str),
     ended: &[String],
 ) -> Result<Vec<String>, String> {
-    let trusted = pinned(pins, key)
-        .ok()
-        .flatten()
-        .filter(|a| a.server.as_ref().is_some_and(|s| ended.contains(s)));
+    let (trusted, unread) = match pinned(pins, key) {
+        Ok(trusted) => (trusted, None),
+        Err(error) => (None, Some(error)),
+    };
+    let trusted = trusted.filter(|a| a.server.as_ref().is_some_and(|s| ended.contains(s)));
     let at = trusted
         .as_ref()
         .and_then(|a| a.host.as_deref().zip(a.host_key.as_deref()));
-    crate::ai::vps_access::forget_ended_at(
+    let gone = crate::ai::vps_access::forget_ended_at(
         hosts,
         &crate::ai::vps_access::Ended {
             account_servers: ended,
             at,
             vps_id: None,
         },
-    )
+    )?;
+    unread.map_or(Ok(gone), Err)
 }
 
 /// Pins `anchor` in `path` under `key`, read and written under the lock so

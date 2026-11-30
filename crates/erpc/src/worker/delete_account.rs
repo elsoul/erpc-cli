@@ -57,7 +57,7 @@ use crate::cli::error::{CliError, Code};
 use crate::node::common::Say;
 use crate::worker::App;
 use crate::worker::account::{self as kept, Account};
-use crate::worker::remote::DeleteAsk;
+use crate::worker::remote::{self, DeleteAsk, PinLeft};
 
 fn failed(message: String) -> CliError {
     CliError::new(Code::Failed, message)
@@ -931,12 +931,17 @@ pub(crate) async fn run_with(
         }
         Err(e) => return Err(kept::worker_error(name, app, &e)),
     };
+    // Read before what was agreed to is forgotten below, and before the
+    // app's record, whose delete may stop the run.
+    let left = forget_hosts(local, ending);
+    let stopped = |e| remote::with_pin_left(e, left.as_ref(), &Say { quiet: json });
     // Before anything here is put away, so that the same command finishes
     // it when it stops.
     let app_record = match &app_to_go {
-        Some(app_id) => Some(delete_app_record(api, app, name, app_id).await?),
+        Some(id) => Some(delete_app_record(api, app, name, id).await),
         None => None,
     };
+    let app_record = app_record.transpose().map_err(stopped)?;
     let mut text = vec![match (ended, taken_off_said) {
         (None, _) => t!("worker_delete_account.already_gone", env),
         (Some(true), None) => t!("worker_delete_account.deleted", env),
@@ -949,8 +954,6 @@ pub(crate) async fn run_with(
         Some(AppRecord::Stays) => text.push(t!("worker_delete_account.app_stays", app = name)),
         None => {}
     }
-    // Read before what was agreed to is forgotten below.
-    let hosts_error = forget_hosts(local, ending);
     // What was agreed to goes first: once the account no longer has the
     // environment, nothing may be finished under it again.
     let forgotten = record_agreed(&local.agreed, &local.pin_key, None)
@@ -974,7 +977,7 @@ pub(crate) async fn run_with(
             )
         )),
     }
-    text.extend(hosts_error.as_deref().map(crate::worker::remote::pin_left));
+    text.extend(left.as_ref().map(PinLeft::said));
     let answer = json!({
         "deleted": true,
         "env": env,
@@ -985,7 +988,7 @@ pub(crate) async fn run_with(
         "app_deleted": app_record == Some(AppRecord::Gone),
         "erpc_toml": forgotten.is_ok(),
         "erpc_toml_error": forgotten.err(),
-        "hosts_error": hosts_error,
+        "hosts_error": PinLeft::error(left.as_ref()),
     });
     Ok((answer, text.join("\n")))
 }
@@ -1001,12 +1004,17 @@ pub(crate) async fn run_with(
 /// stay. Each is known by the account's id of it, and the one this machine
 /// trusted by its host key at its address too
 /// ([`kept::forget_ended_hosts`]). A step of its own: why a pin could not
-/// be forgotten, which keeps nothing else from being put away.
-fn forget_hosts(local: &Local<'_>, mut ending: Vec<String>) -> Option<String> {
+/// be forgotten, with the address agreed to (the one whose entry it would
+/// be), which keeps nothing else from being put away.
+fn forget_hosts(local: &Local<'_>, mut ending: Vec<String>) -> Option<PinLeft> {
+    let mut host = None;
     if let Ok(Some(agreement)) = agreed(&local.agreed, &local.pin_key) {
         ending.extend(agreement.ids);
+        host = agreement.host;
     }
-    kept::forget_ended_hosts(&local.hosts, (&local.pins, &local.pin_key), &ending).err()
+    kept::forget_ended_hosts(&local.hosts, (&local.pins, &local.pin_key), &ending)
+        .err()
+        .map(|error| PinLeft { error, host })
 }
 
 /// The refusals of flags, before anything is reached.
@@ -1041,7 +1049,7 @@ async fn run(json: bool, app: &App, ask: &DeleteAsk) -> Result<(Value, String), 
         pins: kept::pins_path().map_err(failed)?,
         pin_key: kept::pin_key(&uid, &m.name, &app.env),
         agreed: crate::account::session::beside_config("worker_delete.json").map_err(failed)?,
-        hosts: crate::account::session::beside_config("vps_hosts.json").map_err(failed)?,
+        hosts: crate::ai::vps_access::pins_path().map_err(failed)?,
         path: &path,
         sharing: &sharing,
     };
@@ -2186,6 +2194,80 @@ mod tests {
         assert_eq!(answer["app_deleted"], false);
         assert!(text.contains("App bot's record stays"), "{text}");
         assert!(!c.names_prod());
+    }
+
+    #[tokio::test]
+    async fn the_pins_go_before_the_apps_record_and_a_stop_there_says_one_left() {
+        // The environment is ended and deleted, then the app's record
+        // fails: the ended server's pin has gone all the same.
+        let c = Checkout::new();
+        c.pin();
+        c.pin_hosts();
+        let fake = Fake::new(record());
+        *fake.app_envs.borrow_mut() = vec!["prod"];
+        fake.app_answers.borrow_mut().push(no_code(503));
+        let e = run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect_err("stopped");
+        assert!(e.message.contains("record is not yet"), "{}", e.message);
+        assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
+        assert!(e.details.is_none_or(|d| d.get("hosts_error").is_none()));
+        // A pin file that cannot be read: the stop says so, for --json in
+        // its details.
+        let c = Checkout::new();
+        c.pin();
+        std::fs::write(&c.local().hosts, "{ not json").expect("written");
+        let fake = Fake::new(record());
+        *fake.app_envs.borrow_mut() = vec!["prod"];
+        fake.app_answers.borrow_mut().push(no_code(503));
+        let e = run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect_err("stopped");
+        let details = e.details.expect("details");
+        assert!(
+            details["hosts_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("vps_hosts.json")),
+            "{details}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_trust_file_that_cannot_be_read_is_said_and_the_ids_pins_still_go() {
+        // A pin known by the account's id goes; one known only by the host
+        // key this machine trusts (a VPS moved into the account) may stay,
+        // since what it trusts cannot be read, and that is said.
+        let vps_pin = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22,
+            "vpsId": 570_059, "keyOnly": true });
+        let c = Checkout::new();
+        c.pin_hosts();
+        std::fs::write(&c.local().pins, "{ not json").expect("written");
+        let fake = Fake::new(moved());
+        let (answer, text) = run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect("deleted");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
+        assert!(
+            answer["hosts_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("worker_account.json")),
+            "{answer}"
+        );
+        // The address agreed to is named, whose entry to remove.
+        assert!(
+            text.contains("warning:") && text.contains("203.0.113.10"),
+            "{text}"
+        );
+        // And with a pin known only by its host key, it stays.
+        let c = Checkout::new();
+        c.write_hosts(&json!({ "203.0.113.10": vps_pin }));
+        std::fs::write(&c.local().pins, "{ not json").expect("written");
+        let fake = Fake::new(moved());
+        let (answer, _) = run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect("deleted");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.10"]);
+        assert!(answer["hosts_error"].is_string(), "{answer}");
     }
 
     #[tokio::test]

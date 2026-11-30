@@ -59,7 +59,8 @@ struct Pin {
     key_only: bool,
 }
 
-fn pins_path() -> Result<PathBuf, String> {
+/// Where the pins are kept: `vps_hosts.json` beside the config.
+pub(crate) fn pins_path() -> Result<PathBuf, String> {
     crate::account::session::beside_config("vps_hosts.json")
 }
 
@@ -132,17 +133,12 @@ fn same_key(a: &str, b: &str) -> bool {
     }
 }
 
-/// Forgets the pins of a server a delete ended: its address goes to the
-/// next server, which offers another host key, and a pin left there would
-/// stop that server's first login. Only the ended server's pins go
-/// ([`Ended::holds`]). The addresses whose pins went; none when there is
-/// no pin file. A file that cannot be read is an error, and is left as it
-/// is.
-pub(crate) fn forget_ended(ended: &Ended<'_>) -> Result<Vec<String>, String> {
-    forget_ended_at(&pins_path()?, ended)
-}
-
-/// [`forget_ended`], of the pins at `path`.
+/// Forgets the pins at `path` of a server that was ended: its address
+/// goes to the next server, which offers another host key, and a pin left
+/// there would stop that server's first login. Only the ended server's
+/// pins go ([`Ended::holds`]). The addresses whose pins went; none when
+/// there is no pin file. A file that cannot be read is an error, and is
+/// left as it is.
 pub(crate) fn forget_ended_at(path: &Path, ended: &Ended<'_>) -> Result<Vec<String>, String> {
     if !path.exists() {
         return Ok(Vec::new());

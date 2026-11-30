@@ -42,6 +42,18 @@ whose version has no entry below.
   offering another host key than the one pinned. A pin file that cannot be
   read is left as it is, with a warning, which `--json` gives as
   `hosts_error`.
+- A host key that `erpc worker delete --release-server` or `erpc worker
+  server end` could not forget is now said wherever the command stops after
+  the end, on stderr and as `hosts_error` in the error's details: `server
+  end` whose clear of the address stops, and a delete of an environment
+  kept in the ERPC account whose app's record cannot be deleted (its pins
+  now go before that step, so they are gone by then). The warning names the
+  address whose entry to remove, when it is known. A record of what this
+  machine trusts (`worker_account.json`) that cannot be read is said the
+  same way: the pins known by the account's id of the server go, and one
+  known only by the host key it trusts may stay. Before, both were passed
+  over in silence. The `vps_hosts.json` row in the README now says how a
+  pin is found.
 - `erpc worker trades` on an app with no trades API, such as HelloWorld, now
   says that the app has no trades API (HTTP 404) and that an app made from
   the pump.fun bot's template (`pumpfun-bot`, `hft`) has one. Before, it
