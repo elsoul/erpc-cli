@@ -950,7 +950,7 @@ pub(crate) async fn run_with(
         None => {}
     }
     // Read before what was agreed to is forgotten below.
-    let pin_left = forget_hosts(local, ending, ended.is_none());
+    let pin_left = forget_hosts(local, ending);
     // What was agreed to goes first: once the account no longer has the
     // environment, nothing may be finished under it again.
     let forgotten = record_agreed(&local.agreed, &local.pin_key, None)
@@ -995,21 +995,13 @@ pub(crate) async fn run_with(
 /// login. They are `ending`, those on the record it ended now, and those
 /// what was agreed to names, by the account's id of each (an earlier run
 /// ended them, and the account has taken them off the record since; an id
-/// of a line matches no pin); or, for an environment already `gone` from
-/// the account with nothing agreed to here (deleted elsewhere), the server
-/// this machine trusted it on. A step of its own: a pin that cannot be
-/// forgotten is the warning it gives, and keeps nothing else from being
-/// put away.
-fn forget_hosts(local: &Local<'_>, mut ending: Vec<String>, gone: bool) -> Option<String> {
-    match agreed(&local.agreed, &local.pin_key) {
-        Ok(Some(agreement)) => ending.extend(agreement.ids),
-        _ if gone => ending.extend(
-            kept::pinned(&local.pins, &local.pin_key)
-                .ok()
-                .flatten()
-                .and_then(|p| p.server),
-        ),
-        _ => {}
+/// of a line matches no pin). An environment deleted elsewhere, with
+/// nothing agreed to here, was ended by no run of this delete: its pins
+/// stay. A step of its own: a pin that cannot be forgotten is the warning
+/// it gives, and keeps nothing else from being put away.
+fn forget_hosts(local: &Local<'_>, mut ending: Vec<String>) -> Option<String> {
+    if let Ok(Some(agreement)) = agreed(&local.agreed, &local.pin_key) {
+        ending.extend(agreement.ids);
     }
     crate::ai::vps_access::forget_ended_at(
         &local.hosts,
@@ -2412,9 +2404,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_environment_deleted_elsewhere_takes_the_pin_of_the_server_it_was_trusted_on() {
+    async fn an_environment_deleted_elsewhere_keeps_the_pins_this_delete_ended_nothing_of() {
         // Trusted here on the server in use, then deleted elsewhere, with
-        // nothing agreed to here: that server's host key goes, no other.
+        // nothing agreed to here: this delete ended nothing, and no pin
+        // goes, that server's included.
         let c = Checkout::new();
         c.pin();
         c.pin_hosts();
@@ -2430,17 +2423,8 @@ mod tests {
         )
         .await
         .expect("put away");
-        assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
-        // Never trusted here: nothing is known of its server, and no pin
-        // goes.
-        let c = Checkout::new();
-        c.pin_hosts();
-        let fake = Fake::new(record());
-        *fake.gone.borrow_mut() = true;
-        run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
-            .await
-            .expect("put away");
         assert_eq!(c.hosts_pinned(), ["203.0.113.10", "203.0.113.20"]);
+        assert!(!c.names_prod());
     }
 
     #[tokio::test]
