@@ -24,17 +24,28 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
 repo="$work/repo"
 git init -q -b main "$repo" || exit 1
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init || exit 1
+# The hook keeps its per-session markers under TMPDIR; give it its own.
+export TMPDIR="$work/tmp"
+mkdir -p "$TMPDIR" || exit 1
+markers="$TMPDIR/erpc-oss-review-variant"
+session=s-0123
 
 fail=0
 pass=0
 ok() { pass=$((pass + 1)); }
 bad() { printf 'FAIL: %s\n' "$1"; fail=1; }
 
-# input <agent> [cwd]: a PreToolUse input for an Agent launch.
+# input <agent> [cwd] [session]: a PreToolUse input for an Agent launch.
 input() {
-  jq -cn --arg agent "$1" --arg cwd "${2:-$repo}" \
-    '{hook_event_name: "PreToolUse", tool_name: "Agent", cwd: $cwd,
+  jq -cn --arg agent "$1" --arg cwd "${2:-$repo}" --arg session "${3:-$session}" \
+    '{hook_event_name: "PreToolUse", session_id: $session, tool_name: "Agent", cwd: $cwd,
       tool_input: {subagent_type: $agent, description: "Review", prompt: "Review the branch. Target abc."}}'
+}
+
+# start [cwd] [session]: the SessionStart input.
+start() {
+  jq -cn --arg cwd "${1:-$repo}" --arg session "${2:-$session}" \
+    '{hook_event_name: "SessionStart", session_id: $session, source: "startup", cwd: $cwd}' | sh "$hook"
 }
 
 # expect <name> <agent> <expected agent, or "none"> [PATH]
@@ -63,9 +74,27 @@ expect() {
 
 on() { git -C "$repo" checkout -q -B "$1" || exit 1; }
 
+# A session that started before the variant definitions existed may not
+# know them, so it is never redirected.
+on feat/example-a
+start
+[ ! -e "$markers/$session" ] && ok || bad "marker written although the variants do not exist"
+expect "session without a marker" oss-review none
+mkdir -p "$repo/.claude/agents" || exit 1
+: > "$repo/.claude/agents/oss-review--baseline.md"
+start
+[ ! -e "$markers/$session" ] && ok || bad "marker written with only one variant present"
+: > "$repo/.claude/agents/oss-review--tiered.md"
+start
+[ -e "$markers/$session" ] && ok || bad "no marker although both variants exist"
+out="$(input oss-review "$repo" s-other | sh "$hook")"
+[ $? -eq 0 ] && [ -z "$out" ] && ok || bad "another session's marker counted: '$out'"
+# A session id is a file name here, so anything else is ignored.
+start "$repo" "../escape"
+[ ! -e "$TMPDIR/escape" ] && [ ! -e "$markers/../escape" ] && ok || bad "a session id with a path in it reached the file system"
+
 # The assignment is fixed by cksum, so these two names land in different
 # variants on every platform.
-on feat/example-a
 expect "even branch to baseline" oss-review oss-review--baseline
 expect "even branch, already baseline" oss-review--baseline none
 expect "even branch, tiered asked" oss-review--tiered oss-review--baseline
