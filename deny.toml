@@ -27,6 +27,7 @@ yanked = "deny"
 # ignore = [{ id = "RUSTSEC-0000-0000", reason = "2026-10-22: not reachable because ..." }]
 ignore = [
   { id = "RUSTSEC-2026-0592", reason = "2026-11-22: url 2.5.8, from reqwest and tower-http. The fix, 2.5.9, was published on 2026-11-20 and is 14 days old late on 2026-12-04 (23:03 UTC), so it may enter the lock from 2026-12-05; bump url and remove this entry then. The overflow is in Url::origin() and url::quirks::origin(), and no crate in the lock calls either." },
+  { id = "RUSTSEC-2026-0620", reason = "2026-11-30: curve25519-dalek 5.0.0, from ed25519-dalek 3.0.0 (erpc-chain-solana, erpc-chain-near, erpc-chain-arc). The fix, 5.1.0, was published on 2026-11-29 and is 14 days old on 2026-12-13 (06:38 UTC), so it may enter the lock from 2026-12-14; bump curve25519-dalek and remove this entry then. The bug is in the AVX-512 backend, which curve25519-dalek's build script compiles only when the target enables avx512ifma and avx512vl or curve25519_dalek_backend is set to avx512. This workspace sets no target-cpu, target feature or backend cfg, so its builds use the AVX2 or serial backend. A build with -C target-cpu=native on a CPU with AVX-512 IFMA would include it." },
 ]
 
 [licenses]
