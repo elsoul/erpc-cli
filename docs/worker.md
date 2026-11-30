@@ -1941,9 +1941,9 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       the same machine that got as far as the key goes on, from the key.
       One erpc made key-only before, either way, is not logged in to again:
       it is asked about as such, and only recorded. `delete
-      --release-server` removes the pin of a server it ended, known by the
-      account's id of it, so that the next server handed its address is
-      not stopped at its first login.
+      --release-server` and `server end` remove the pin of a server they
+      ended, known by the account's id of it, so that the next server
+      handed its address is not stopped at its first login.
     - Then it writes the address, the host key and the login name to the
       account's record, at the revision read; a busy account is waited for,
       and a record changed under the write is read again and written again
@@ -2456,6 +2456,12 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       record is no record of trust, and goes, with this machine's record
       of what it trusts for the environment, once the address is cleared
       or no longer on the record.
+    - The host key pinned at the server's first login (`vps_hosts.json`)
+      goes once it is ended, or once a run again finds it ended, known by
+      the account's id of it and of no other server: the account hands its
+      address on, and the pin would stop the next server's first login
+      there. A pin file that cannot be read is said in a warning, and left
+      as it is.
     - The end is said as ended only from its own 200. After any other
       answer (the end under way, a refusal, or no answer), the record is
       read again, and what is said comes from it: the server still on it,

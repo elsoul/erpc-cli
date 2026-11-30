@@ -30,14 +30,14 @@ whose version has no entry below.
 - `erpc worker deploy` to an environment kept in the ERPC account no longer
   ends by naming `erpc worker rollback` as the way back to the release
   before: `rollback` refuses such an environment.
-- `erpc worker delete --release-server` now removes from `vps_hosts.json`
-  the host key pinned for the server it ended, and no other pin: an ERPC VPS
-  by its VPS id, or by its host key at its address; a server kept in the
-  ERPC account by the account's id of it, on a run again after the account
-  took it off the record too. Before, the pin stayed, and the next server
-  handed the same address was stopped at its first login for offering
-  another host key than the one pinned. A pin file that cannot be read is
-  left as it is, with a warning.
+- `erpc worker delete --release-server` and `erpc worker server end` now
+  remove from `vps_hosts.json` the host key pinned for the server they
+  ended, and no other pin: an ERPC VPS by its VPS id, or by its host key at
+  its address; a server kept in the ERPC account by the account's id of it,
+  on a run again after the account took it off the record too. Before, the
+  pin stayed, and the next server handed the same address was stopped at
+  its first login for offering another host key than the one pinned. A pin
+  file that cannot be read is left as it is, with a warning.
 - `erpc worker trades` on an app with no trades API, such as HelloWorld, now
   says that the app has no trades API (HTTP 404) and that an app made from
   the pump.fun bot's template (`pumpfun-bot`, `hft`) has one. Before, it

@@ -562,7 +562,7 @@ The rules for these, and for writing a message, are in
 | `~/.erpc/state/` | The session and locks (`erpc doctor` says how the session is stored) |
 | `~/.erpc/conversations/` | Saved conversations |
 | `~/.erpc/memory.json` | What the assistant remembers |
-| `~/.erpc/vps_hosts.json` | Host keys of VPSs the assistant logged in to, and of servers kept in the ERPC account that `erpc worker deploy` logged in to first; `erpc worker delete --release-server` removes the host key of a server it ended |
+| `~/.erpc/vps_hosts.json` | Host keys of VPSs the assistant logged in to, and of servers kept in the ERPC account that `erpc worker deploy` logged in to first; `erpc worker delete --release-server` and `erpc worker server end` remove the host key of a server they ended |
 | `~/.erpc/skills/` | Skills written by `erpc skills install` |
 | `~/.erpc/storage-key` | The storage encryption key, when `erpc login` keeps the session in a file |
 | `~/.erpc/backup-password`, `~/.erpc/backup-admin-key` | The backup master password and `read_write` key, when `erpc login` keeps the session in a file |
