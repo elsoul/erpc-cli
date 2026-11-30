@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Self-test for .claude/hooks/oss-review-variant.sh, the hook that assigns
+# each branch's reviews to one version of the review gate. Each case feeds
+# the hook a PreToolUse input from a scratch repository and checks what it
+# prints. Also checks that the hook is registered, and that the baseline
+# variant has the same instructions as oss-review.
+set -uo pipefail
+
+source_root="$(git rev-parse --show-toplevel)" || exit 1
+hook="$source_root/.claude/hooks/oss-review-variant.sh"
+agents="$source_root/.claude/agents"
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "jq is not installed, so the hook's redirections cannot be verified here." >&2
+  exit 1
+fi
+
+work="$(mktemp -d)" || exit 1
+trap 'rm -rf "$work"' EXIT
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+repo="$work/repo"
+git init -q -b main "$repo" || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init || exit 1
+
+fail=0
+pass=0
+ok() { pass=$((pass + 1)); }
+bad() { printf 'FAIL: %s\n' "$1"; fail=1; }
+
+# input <agent> [cwd]: a PreToolUse input for an Agent launch.
+input() {
+  jq -cn --arg agent "$1" --arg cwd "${2:-$repo}" \
+    '{hook_event_name: "PreToolUse", tool_name: "Agent", cwd: $cwd,
+      tool_input: {subagent_type: $agent, description: "Review", prompt: "Review the branch. Target abc."}}'
+}
+
+# expect <name> <agent> <expected agent, or "none"> [PATH]
+expect() {
+  local name="$1" agent="$2" want="$3" path="${4:-$PATH}" out rc got
+  out="$(input "$agent" | PATH="$path" sh "$hook")"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then bad "$name: exit $rc"; return; fi
+  if [ "$want" = none ]; then
+    if [ -n "$out" ]; then bad "$name: expected no output, got $out"; else ok; fi
+    return
+  fi
+  got="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.subagent_type')"
+  if [ "$got" != "$want" ]; then bad "$name: expected $want, got $got"; return; fi
+  # Only the agent's name changes: the rest of the input is kept, and the
+  # hook neither approves nor denies the launch.
+  if [ "$(printf '%s' "$out" | jq -c '.hookSpecificOutput.updatedInput | del(.subagent_type)')" != \
+       '{"description":"Review","prompt":"Review the branch. Target abc."}' ]; then
+    bad "$name: other input fields changed: $out"; return
+  fi
+  if [ "$(printf '%s' "$out" | jq -c '.hookSpecificOutput | keys')" != '["hookEventName","updatedInput"]' ]; then
+    bad "$name: output carries more than the new input: $out"; return
+  fi
+  ok
+}
+
+on() { git -C "$repo" checkout -q -B "$1" || exit 1; }
+
+# The assignment is fixed by cksum, so these two names land in different
+# variants on every platform.
+on feat/example-a
+expect "even branch to baseline" oss-review oss-review--baseline
+expect "even branch, already baseline" oss-review--baseline none
+expect "even branch, tiered asked" oss-review--tiered oss-review--baseline
+on feat/example-b
+expect "odd branch to tiered" oss-review oss-review--tiered
+expect "odd branch, baseline asked" oss-review--baseline oss-review--tiered
+expect "odd branch, already tiered" oss-review--tiered none
+
+on main
+expect "default branch left alone" oss-review none
+expect "default branch, variant asked" oss-review--tiered oss-review
+
+# A default branch other than main is read from origin/HEAD.
+git -C "$repo" update-ref refs/remotes/origin/trunk HEAD || exit 1
+git -C "$repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk || exit 1
+on trunk
+expect "origin/HEAD names the default branch" oss-review none
+on main
+expect "main is a feature branch when origin/HEAD is trunk" oss-review oss-review--baseline
+git -C "$repo" symbolic-ref --delete refs/remotes/origin/HEAD || exit 1
+
+git -C "$repo" checkout -q --detach || exit 1
+expect "detached HEAD left alone" oss-review none
+expect "detached HEAD, variant asked" oss-review--baseline oss-review
+on feat/example-a
+
+expect "other agents untouched" general-purpose none
+expect "similar names untouched" oss-review-extra none
+
+# Not a repository: no branch can be named, so nothing changes.
+mkdir -p "$work/plain" || exit 1
+out="$(input oss-review "$work/plain" | sh "$hook")"
+[ $? -eq 0 ] && [ -z "$out" ] && ok || bad "outside a repository: '$out'"
+
+# Unreadable input.
+out="$(printf 'not json' | sh "$hook")"
+[ $? -eq 0 ] && [ -z "$out" ] && ok || bad "unreadable input: '$out'"
+
+# Without jq the hook prints nothing and the launch goes ahead as asked.
+nojq="$work/nojq"
+mkdir -p "$nojq" || exit 1
+for tool in sh cat git cksum awk; do
+  p="$(command -v "$tool")" || { echo "$tool not found" >&2; exit 1; }
+  ln -s "$p" "$nojq/$tool" || exit 1
+done
+expect "without jq" oss-review none "$nojq"
+
+# The hook is registered for the Agent tool in the project settings.
+settings="$source_root/.claude/settings.json"
+if jq -e '.hooks.PreToolUse[] | select(.matcher | split("|") | index("Agent")) | .hooks[] |
+          select(.command | contains(".claude/hooks/oss-review-variant.sh"))' "$settings" >/dev/null 2>&1; then
+  ok
+else
+  bad "the hook is not registered for the Agent tool in .claude/settings.json"
+fi
+
+# The baseline variant is oss-review under another name, so the trial's
+# baseline arm reviews by the same instructions as the gate.
+if [ "$(sed '2s/^name: oss-review--baseline$/name: oss-review/' "$agents/oss-review--baseline.md")" = "$(cat "$agents/oss-review.md")" ]; then
+  ok
+else
+  bad "oss-review--baseline.md differs from oss-review.md beyond its name"
+fi
+
+# Each variant's name matches what the hook redirects to.
+for v in baseline tiered; do
+  if [ "$(sed -n 2p "$agents/oss-review--$v.md")" = "name: oss-review--$v" ]; then ok; else bad "oss-review--$v.md does not declare name: oss-review--$v"; fi
+done
+
+printf '%d passed\n' "$pass"
+exit "$fail"
