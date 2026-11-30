@@ -43,6 +43,7 @@ other = "現在 {current}、前回 {previous}、保持しているリリース {
 start_prompt = "サーバー上で {id} を起動します"
 restart_prompt = "サーバー上で {id} を再起動します"
 refused = "何も起動していません"
+restart_refused = "何も再起動していません"
 
 [stop]
 refused = "何も停止していません"
@@ -62,6 +63,7 @@ none = "サーバーにはまだリリースがありません。"
 
 [delete]
 refused = "何も削除していません"
+pin_left = "終了したサーバーのホスト鍵が、erpc の設定の隣にある vps_hosts.json に固定されたまま残っている可能性があります：{error}。そのアドレスの新しいサーバーにログインする前に、そのアドレスの項目を削除してください"
 server_shared = "このマシンのアプリ一覧では、このサーバーはこのアプリだけのものではありません：{others}。ほかのアプリや環境が載っている、または載っている可能性のあるサーバーは、`--yes` では終了しません。何も削除していません"
 server_shared_hint = "端末で `--yes` を付けずに自分で `{delete}` を実行してください。終了の前にそれぞれ確認します"
 server_unknown = "{name}（サーバーを読み取れませんでした）"
@@ -165,6 +167,8 @@ bad_path = "{path} はパスではありません。/ で始まり、空白・�
 no_port = "erpc.toml に run.port がないため、アプリの API に届く先がありません"
 no_token = "アプリが要求を拒否しました。[secrets] に送るべき API_TOKEN がありません：`erpc worker secret put API_TOKEN{dir_scope}`"
 failed = "要求が通りませんでした：{why}\n{body}"
+no_trades = "このアプリには取引の API がありません。{path} がありません（HTTP 404）"
+no_trades_hint = "pump.fun ボットのテンプレートから作ったアプリにはあります（`erpc worker init --template pumpfun-bot` または `hft`）。HelloWorld にはありません。アプリ自身の API には `erpc worker api{scope} <PATH>` で問い合わせます"
 
 [positions]
 warning = "このアプリは鍵で取引しています。止まっている間は保有しているものは売られず、ポジションは待ったままです。README のとおり先に手仕舞いしてください。pumpfun ボットなら `erpc worker api{scope} /api/trade/start?mode=sell_only -X POST` のあと、`erpc worker api{scope} /api/trade/status` で active_positions が 0 になるまで待ちます"

@@ -12,7 +12,7 @@
 
 use erpc_ssh::worker::{Command as Worker, ReleaseId, UnitId, Verb};
 use erpc_ssh::{HostKey, RemoteCommand, Session, Stream, Target};
-use erpc_worker::manifest::{Env, Line, Manifest, Resource};
+use erpc_worker::manifest::{Env, Line, Manifest, Resource, ResourceKind};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -564,12 +564,71 @@ fn api_refused(why: &str, body: &str, sent_token: bool, dir_scope: &str) -> CliE
     }
 }
 
+/// `erpc worker trades`: the trades API of an app made from the pumpfun
+/// template, its history or its profit per trade. An app with no such API
+/// (one made from the `helloworld` template) answers 404, which is said as
+/// that.
+pub(crate) fn trades(app: &App, kept: Option<&Kept>, profit: bool) -> Outcome {
+    let path = if profit {
+        "/api/trades/profit"
+    } else {
+        "/api/trades/history"
+    };
+    let scope = app.scope();
+    request(
+        app,
+        kept,
+        ("GET", path, None),
+        |why: &str, body: &str, sent_token, dir_scope: &str| {
+            trades_refused(path, (why, body), sent_token, (dir_scope, &scope))
+        },
+    )
+}
+
+/// A trades request the app did not answer with a 2xx (`why`, and the
+/// `body` it answered with): a 404 is an app with no trades API, said with
+/// which apps have one; anything else is said as `erpc worker api` says it.
+fn trades_refused(
+    path: &str,
+    (why, body): (&str, &str),
+    sent_token: bool,
+    (dir_scope, scope): (&str, &str),
+) -> CliError {
+    if why != "HTTP 404" {
+        return api_refused(why, body, sent_token, dir_scope);
+    }
+    let mut message = t!("worker_remote.api.no_trades", path);
+    if !body.is_empty() {
+        message.push('\n');
+        message.push_str(body);
+    }
+    failed(message).hint(t!("worker_remote.api.no_trades_hint", scope))
+}
+
 /// `erpc worker api`: one request to the app's API on its server, over the
 /// SSH session. The API token, when the app has one (`API_TOKEN` in
 /// `[secrets]`), is read on this machine and reaches curl on its standard
 /// input, as part of its configuration, so it is on no command line, in no
 /// shell history and in no journal. An app without one is asked without.
-pub(crate) fn api(app: &App, method: &str, path: &str, data: Option<&str>) -> Outcome {
+/// For an environment kept in the ERPC account (`kept`), the server is
+/// reached with what the account says of it, as `logs` reaches it.
+pub(crate) fn api(
+    app: &App,
+    kept: Option<&Kept>,
+    method: &str,
+    path: &str,
+    data: Option<&str>,
+) -> Outcome {
+    request(app, kept, (method, path, data), api_refused)
+}
+
+/// [`api`], with `refused` saying an answer that is not a 2xx.
+fn request(
+    app: &App,
+    kept: Option<&Kept>,
+    (method, path, data): (&str, &str, Option<&str>),
+    refused: impl Fn(&str, &str, bool, &str) -> CliError,
+) -> Outcome {
     let run = || -> Result<Outcome, CliError> {
         let method = method.to_ascii_uppercase();
         if !["GET", "POST", "PUT", "DELETE"].contains(&method.as_str()) {
@@ -590,7 +649,7 @@ pub(crate) fn api(app: &App, method: &str, path: &str, data: Option<&str>) -> Ou
                 t!("worker_remote.api.bad_path", path),
             ));
         }
-        let (m, _, session) = reach(app, None)?;
+        let (m, _, session) = reach(app, kept)?;
         let port = m
             .run
             .port
@@ -616,7 +675,7 @@ pub(crate) fn api(app: &App, method: &str, path: &str, data: Option<&str>) -> Ou
         // written to standard error, where ssh speaks too.
         match api_answer(&String::from_utf8_lossy(&out.stdout)) {
             Ok(body) => Ok(Outcome::Done(body)),
-            Err((why, body)) => Err(api_refused(&why, &body, token.is_some(), &app.dir.scope())),
+            Err((why, body)) => Err(refused(&why, &body, token.is_some(), &app.dir.scope())),
         }
     };
     run()
@@ -735,7 +794,7 @@ pub(crate) async fn start(
         if again {
             positions_warning(&m, app, &say);
         }
-        go_ahead(yes, &t!("worker_remote.start.refused"))?;
+        go_ahead(yes, &start_refused(again))?;
         let verb = if again { Verb::Restart } else { Verb::Start };
         let answer = start_steps(
             held.map(|(api, kept)| (api, m.name.as_str(), kept)),
@@ -755,6 +814,16 @@ pub(crate) async fn start(
         .await
         .map_err(|e| unreached(app, e))
         .unwrap_or_else(Into::into)
+}
+
+/// What a start, or a restart (`again`), says it did not do when nobody
+/// said yes.
+fn start_refused(again: bool) -> String {
+    if again {
+        t!("worker_remote.start.restart_refused")
+    } else {
+        t!("worker_remote.start.refused")
+    }
 }
 
 /// An environment kept in the account, for a start or a stop: how to reach
@@ -1171,6 +1240,18 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
     } else {
         Released::default()
     };
+    // The host key of a server it ended is not left pinned, whatever else
+    // failed: its address goes to the next server, whose first login a pin
+    // left there would stop.
+    if released.server.is_some()
+        && let Some(ended) = ended_server(&env)
+        && let Err(error) = crate::ai::vps_access::forget_ended(&ended)
+    {
+        say.line(&format!(
+            "warning: {}",
+            t!("worker_remote.delete.pin_left", error)
+        ));
+    }
     let record = crate::worker::EnvRecord {
         path: &path,
         app: &m.name,
@@ -1269,6 +1350,21 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
         }
     }
     done(json, &answer, text)
+}
+
+/// The server on record for `env`, as its pins are known once it is
+/// ended: its VPS id, and its address and host key.
+fn ended_server(env: &Env) -> Option<crate::ai::vps_access::Ended<'_>> {
+    let resource = env.resource.as_ref()?;
+    let vps_id = if resource.kind == ResourceKind::BareMetal {
+        None
+    } else {
+        resource.id.parse().ok()
+    };
+    Some(crate::ai::vps_access::Ended::Server {
+        vps_id,
+        at: env.host.as_deref().zip(env.host_key.as_deref()),
+    })
 }
 
 /// What a failed delete tells a script: what it ended and dropped, and,
@@ -2913,6 +3009,104 @@ mod tests {
         // the app's answer is all there is to say.
         assert!(super::api_refused("HTTP 401", "", true, "").hint.is_none());
         assert!(super::api_refused("HTTP 404", "", false, "").hint.is_none());
+    }
+
+    #[test]
+    fn trades_on_an_app_with_no_trades_api_says_so_and_which_apps_have_one() {
+        let path = "/api/trades/history";
+        let scopes = (" --dir hello-world", " --env default --dir hello-world");
+        // HelloWorld has no such route: a 404, said as that.
+        let refused = super::trades_refused(path, ("HTTP 404", ""), false, scopes);
+        assert_eq!(refused.code, crate::cli::error::Code::Failed);
+        assert!(
+            refused.message.contains("no trades API") && refused.message.contains(path),
+            "{}",
+            refused.message
+        );
+        assert!(
+            !refused.message.contains("did not go through"),
+            "{}",
+            refused.message
+        );
+        let hint = refused.hint.expect("a hint");
+        assert!(
+            hint.contains("--template pumpfun-bot") && hint.contains("hft"),
+            "{hint}"
+        );
+        assert!(
+            hint.contains("erpc worker api --env default --dir hello-world"),
+            "{hint}"
+        );
+        // What the app answered with stays.
+        let refused = super::trades_refused(path, ("HTTP 404", "no route"), false, scopes);
+        assert!(
+            refused.message.ends_with("\nno route"),
+            "{}",
+            refused.message
+        );
+        // Any other refusal is said as `erpc worker api` says it.
+        let refused = super::trades_refused(path, ("HTTP 401", ""), false, scopes);
+        assert!(
+            refused.message.contains("HTTP 401")
+                && refused
+                    .hint
+                    .is_some_and(|h| h.contains("API_TOKEN --dir hello-world")),
+            "{}",
+            refused.message
+        );
+        let refused = super::trades_refused(path, ("HTTP 500", "boom"), true, scopes);
+        assert!(
+            refused.message.contains("did not go through: HTTP 500"),
+            "{}",
+            refused.message
+        );
+    }
+
+    #[test]
+    fn an_ended_server_is_known_by_its_vps_id_and_by_its_host_key_at_its_address() {
+        use crate::ai::vps_access::Ended;
+        const KEY: &str =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+        let mut on_record = env();
+        on_record.host_key = Some(KEY.to_owned());
+        assert_eq!(
+            super::ended_server(&on_record),
+            Some(Ended::Server {
+                vps_id: Some(100_001),
+                at: Some(("203.0.113.10", KEY)),
+            })
+        );
+        // A bare-metal server's id is another product's: its host key only.
+        if let Some(r) = on_record.resource.as_mut() {
+            r.kind = ResourceKind::BareMetal;
+        }
+        assert_eq!(
+            super::ended_server(&on_record),
+            Some(Ended::Server {
+                vps_id: None,
+                at: Some(("203.0.113.10", KEY)),
+            })
+        );
+        // Never reached: no address or host key, its VPS id alone.
+        on_record.resource = env().resource;
+        on_record.host = None;
+        on_record.host_key = None;
+        assert_eq!(
+            super::ended_server(&on_record),
+            Some(Ended::Server {
+                vps_id: Some(100_001),
+                at: None,
+            })
+        );
+        // No ERPC server on record: nothing was ended.
+        on_record.resource = None;
+        assert_eq!(super::ended_server(&on_record), None);
+    }
+
+    #[test]
+    fn a_restart_nobody_said_yes_to_says_nothing_was_restarted() {
+        assert_eq!(super::start_refused(false), "nothing was started");
+        assert_eq!(super::start_refused(true), "nothing was restarted");
     }
 
     #[test]

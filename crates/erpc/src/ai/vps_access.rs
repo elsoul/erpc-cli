@@ -91,6 +91,81 @@ fn save_pin(path: &Path, ip: &str, pin: Pin) -> Result<(), String> {
     })
 }
 
+/// A server a delete ended, as its pins are known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended<'a> {
+    /// Servers of the ERPC account, by the account's ids of them.
+    Account(&'a [String]),
+    /// An ERPC server kept in `erpc.toml`: its VPS id (none for a
+    /// bare-metal one, whose id is another product's), and the address and
+    /// host key on record for it.
+    Server {
+        vps_id: Option<i64>,
+        at: Option<(&'a str, &'a str)>,
+    },
+}
+
+impl Ended<'_> {
+    /// Whether `pin`, at `ip`, is the ended server's: by its id, or by its
+    /// host key at its address. Never by the address alone: the next
+    /// server there is another machine.
+    fn holds(&self, ip: &str, pin: &Pin) -> bool {
+        match *self {
+            Self::Account(ids) => pin
+                .account_server
+                .as_deref()
+                .is_some_and(|server| ids.iter().any(|id| id == server)),
+            Self::Server { vps_id, at } => {
+                vps_id.is_some_and(|id| id != 0 && pin.vps_id == id)
+                    || at.is_some_and(|(host, key)| host == ip && same_key(&pin.host_key, key))
+            }
+        }
+    }
+}
+
+/// Whether two host keys, each one OpenSSH public key line, are the same
+/// key, whatever comment either carries.
+fn same_key(a: &str, b: &str) -> bool {
+    match (HostKey::parse(a), HostKey::parse(b)) {
+        (Ok(a), Ok(b)) => a.to_openssh() == b.to_openssh(),
+        _ => a.trim() == b.trim(),
+    }
+}
+
+/// Forgets the pins of a server a delete ended: its address goes to the
+/// next server, which offers another host key, and a pin left there would
+/// stop that server's first login. Only the ended server's pins go
+/// ([`Ended::holds`]). The addresses whose pins went; none when there is
+/// no pin file. A file that cannot be read is an error, and is left as it
+/// is.
+pub(crate) fn forget_ended(ended: &Ended<'_>) -> Result<Vec<String>, String> {
+    forget_ended_at(&pins_path()?, ended)
+}
+
+/// [`forget_ended`], of the pins at `path`.
+pub(crate) fn forget_ended_at(path: &Path, ended: &Ended<'_>) -> Result<Vec<String>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    erpc_core::private_file::locked(path, || {
+        let mut pins = load_pins(path)?;
+        let gone: Vec<String> = pins
+            .iter()
+            .filter(|(ip, pin)| ended.holds(ip, pin))
+            .map(|(ip, _)| ip.clone())
+            .collect();
+        if gone.is_empty() {
+            return Ok(gone);
+        }
+        for ip in &gone {
+            pins.remove(ip);
+        }
+        let text = serde_json::to_vec_pretty(&pins).map_err(|e| e.to_string())?;
+        erpc_core::private_file::write(path, &text)?;
+        Ok(gone)
+    })
+}
+
 /// The `.pub` of the key erpc logs in with: the `ssh_key` setting in the
 /// config at `config`, else `~/.ssh/id_ed25519.pub` under `home`; none when
 /// that file is not there. A key set but not there is never passed over for
@@ -803,8 +878,8 @@ mod tests {
     use erpc_ai::servers::Prepared;
 
     use super::{
-        NotReady, Pin, account_decide, account_pin, key_only_at, load_pins, merged, pin_for,
-        pinned_otherwise, resumable, save_pin, value, vps_pin,
+        Ended, NotReady, Pin, account_decide, account_pin, forget_ended_at, key_only_at, load_pins,
+        merged, pin_for, pinned_otherwise, resumable, save_pin, value, vps_pin,
     };
 
     #[test]
@@ -1202,6 +1277,122 @@ mod tests {
         ] {
             assert!(security_pin_at(&path, ip, id).is_none(), "{ip} {id}");
         }
+    }
+
+    /// Pins of four machines: the account's server `SERVER`, VPS 570059,
+    /// another VPS, and the account's other server, each at an address of
+    /// its own.
+    fn four_pins(path: &std::path::Path) {
+        save_pin(path, IP, pin(KEY, 0, Some(SERVER), true)).expect("saved");
+        save_pin(path, "203.0.113.2", pin(OTHER_KEY, 570_059, None, true)).expect("saved");
+        save_pin(path, "203.0.113.3", pin(KEY, 570_060, None, true)).expect("saved");
+        save_pin(
+            path,
+            "203.0.113.4",
+            pin(
+                OTHER_KEY,
+                0,
+                Some("1a2b3c4d-0000-4000-8000-000000000000"),
+                true,
+            ),
+        )
+        .expect("saved");
+    }
+
+    #[test]
+    fn a_server_a_delete_ended_takes_its_own_pin_with_it_and_no_other() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vps_hosts.json");
+        // No pin file: nothing to forget, and none is made.
+        assert_eq!(
+            forget_ended_at(&path, &Ended::Account(&[SERVER.to_owned()])),
+            Ok(Vec::new())
+        );
+        assert!(!path.exists());
+        four_pins(&path);
+        // The account's server, by the account's id of it: only its pin.
+        let gone = forget_ended_at(&path, &Ended::Account(&[SERVER.to_owned()])).expect("forgot");
+        assert_eq!(gone, [IP]);
+        let pins = load_pins(&path).expect("read");
+        assert_eq!(pins.len(), 3);
+        assert!(!pins.contains_key(IP));
+        // Ended again: nothing more goes.
+        assert_eq!(
+            forget_ended_at(&path, &Ended::Account(&[SERVER.to_owned()])),
+            Ok(Vec::new())
+        );
+        // A VPS, by its id: only its pin, not another VPS's with the same
+        // host key elsewhere.
+        let gone = forget_ended_at(
+            &path,
+            &Ended::Server {
+                vps_id: Some(570_059),
+                at: None,
+            },
+        )
+        .expect("forgot");
+        assert_eq!(gone, ["203.0.113.2"]);
+        assert_eq!(load_pins(&path).expect("read").len(), 2);
+    }
+
+    #[test]
+    fn an_ended_servers_pin_is_known_by_its_host_key_at_its_address_never_by_the_address_alone() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vps_hosts.json");
+        four_pins(&path);
+        // Another machine at the address (another host key): kept.
+        let gone = forget_ended_at(
+            &path,
+            &Ended::Server {
+                vps_id: None,
+                at: Some(("203.0.113.3", OTHER_KEY)),
+            },
+        )
+        .expect("read");
+        assert!(gone.is_empty());
+        // The same key at another address: kept.
+        let gone = forget_ended_at(
+            &path,
+            &Ended::Server {
+                vps_id: None,
+                at: Some(("203.0.113.9", KEY)),
+            },
+        )
+        .expect("read");
+        assert!(gone.is_empty());
+        // Its own host key at its address, a comment aside: it goes, even
+        // with an id the pin does not carry (a bare-metal server has none
+        // here).
+        let gone = forget_ended_at(
+            &path,
+            &Ended::Server {
+                vps_id: None,
+                at: Some(("203.0.113.3", &format!("{KEY} root@bot"))),
+            },
+        )
+        .expect("forgot");
+        assert_eq!(gone, ["203.0.113.3"]);
+        // A pin with no VPS id is no VPS's by its id: an id of 0 matches
+        // none, and the account's pins stay.
+        let gone = forget_ended_at(
+            &path,
+            &Ended::Server {
+                vps_id: Some(0),
+                at: None,
+            },
+        )
+        .expect("read");
+        assert!(gone.is_empty());
+        assert_eq!(load_pins(&path).expect("read").len(), 3);
+    }
+
+    #[test]
+    fn an_unreadable_pin_file_is_not_written_over_by_a_delete() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vps_hosts.json");
+        std::fs::write(&path, "{ not json").expect("written");
+        assert!(forget_ended_at(&path, &Ended::Account(&[SERVER.to_owned()])).is_err());
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "{ not json");
     }
 
     #[test]

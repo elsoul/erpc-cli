@@ -46,6 +46,7 @@ other = "current {current}, previous {previous}, {n} releases kept"
 start_prompt = "Start {id} on its server"
 restart_prompt = "Restart {id} on its server"
 refused = "nothing was started"
+restart_refused = "nothing was restarted"
 
 [stop]
 refused = "nothing was stopped"
@@ -65,6 +66,7 @@ none = "No releases on the server yet."
 
 [delete]
 refused = "nothing was removed"
+pin_left = "the ended server's host key may still be pinned in vps_hosts.json beside erpc's config: {error}; remove that address's entry before a new server there is logged in to"
 server_shared = "by this machine's list of apps, this server is not this app's alone: {others}. `--yes` does not end a server another app or environment is, or may be, on; nothing was removed"
 server_shared_hint = "run `{delete}` yourself at a terminal without `--yes`, which asks before each end"
 server_unknown = "{name} (its server could not be read)"
@@ -169,6 +171,8 @@ bad_path = "{path} is not a path: it starts with / and has no spaces, quotes or 
 no_port = "run.port is not set in erpc.toml, so the app's API has no port to reach"
 no_token = "the app refused the request and [secrets] has no API_TOKEN to send: `erpc worker secret put API_TOKEN{dir_scope}`"
 failed = "the request did not go through: {why}\n{body}"
+no_trades = "the app has no trades API: it has no {path} (HTTP 404)"
+no_trades_hint = "an app made from the pump.fun bot's template has one (`erpc worker init --template pumpfun-bot`, or `hft`); HelloWorld does not. `erpc worker api{scope} <PATH>` asks the app's own API"
 
 [positions]
 warning = "the app trades with a key: while it is down nothing it holds is sold, and its positions wait. Wind it down first as its README says; for the pumpfun bot: `erpc worker api{scope} /api/trade/start?mode=sell_only -X POST`, then `erpc worker api{scope} /api/trade/status` until active_positions is 0"

@@ -2921,7 +2921,7 @@ async fn run<A: Account>(
         ),
         said_in!(lang, t!("worker_deploy.done.ssh_only", from)),
     ];
-    if let Some(previous) = answer["previous"].as_str() {
+    if let Some(previous) = rollback_to(answer["previous"].as_str(), account.is_some()) {
         text.push(said_in!(
             lang,
             t!("worker_deploy.done.rollback", scope, previous)
@@ -3050,6 +3050,14 @@ fn ended(
     report["text"] = json!(text.join("\n"));
     report["waf"] = settled.json;
     Ok(report)
+}
+
+/// The release a deploy's last lines say `erpc worker rollback` goes back
+/// to: the one that ran before (`previous`), and none for an environment
+/// kept in the ERPC account (`kept_in_account`), where `rollback` does not
+/// work yet and would only refuse it.
+fn rollback_to(previous: Option<&str>, kept_in_account: bool) -> Option<&str> {
+    previous.filter(|_| !kept_in_account)
 }
 
 #[cfg(test)]
@@ -5822,6 +5830,16 @@ mod tests {
         // Not ended: still on record, and still named as charged.
         assert_eq!(env.lines.len(), 1);
         assert_eq!(*on_record.borrow(), ["UDP Forwarding line 7"]);
+    }
+
+    #[test]
+    fn a_deploy_names_rollback_only_where_rollback_works() {
+        // Kept in erpc.toml or 1Password: the release before is named.
+        assert_eq!(super::rollback_to(Some("r1"), false), Some("r1"));
+        // Kept in the ERPC account, where rollback refuses: not named.
+        assert_eq!(super::rollback_to(Some("r1"), true), None);
+        // A first deploy has nothing to go back to.
+        assert_eq!(super::rollback_to(None, false), None);
     }
 
     #[test]
