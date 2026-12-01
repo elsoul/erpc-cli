@@ -235,7 +235,7 @@ class Custody(unittest.TestCase):
 
 class Derivation(unittest.TestCase):
     def test_rfc8032_public_derivation_uses_stdin_not_an_argument_or_environment(self):
-        executable = next((p for p in ('/opt/homebrew/opt/openssl@3/bin/openssl', '/usr/bin/openssl') if Path(p).is_file()), None)
+        executable = next((p for p in ('/opt/homebrew/opt/openssl@4/bin/openssl', '/opt/homebrew/opt/openssl@3/bin/openssl', '/usr/bin/openssl') if Path(p).is_file()), None)
         if executable is None: self.skipTest('OpenSSL not installed')
         original = custody.native_command; commands = []
         def run(argv, raw, maximum):
