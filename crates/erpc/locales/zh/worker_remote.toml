@@ -96,6 +96,7 @@ then_lines_and_server = "，然后终止其数据线路和按小时计费的服�
 then_lines = "，然后终止其数据线路（记录中没有按小时计费的服务器）"
 no_server_to_end = "（记录中没有需要终止的按小时计费服务器）"
 keeps_charging = "；这不会终止其按小时计费的 {items}：仍在运行的会继续计费（加上 `--release-server` 可将其终止）"
+forget_missing = "，在不终止 {kind} {id} 的情况下将其从记录中移除：它不在当前登录的账户（{account}）中，因此已终止，或属于另一个账户"
 
 [unreached]
 message = "无法连接服务器 {host}{vps}；它可能已被终止或已停机"
@@ -108,6 +109,11 @@ backup = "；无论服务器是否应答，`{command}` 都会立即吊销其备�
 plain = "{kind} {id} 在记录中，但从未连接过；未移除任何内容"
 hourly = "{kind} {id} 在记录中，但从未连接过，且正在按小时计费；未移除任何内容"
 hint = "运行 `{deploy}` 可连接它，或运行 `{delete}` 终止它及其线路"
+forget_hint = "；如果它已在 erpc 之外终止，一旦当前登录的账户中已没有它，`{forget}` 即可将其从记录中移除"
+forget_there = "{kind} {id} 在记录中，但从未连接过，且当前登录的账户中仍有它，正在按小时计费；未移除任何内容"
+forget_there_hint = "运行 `{delete}` 终止它及其线路；如果它刚刚被终止，请在控制台显示已终止后再次运行同一命令"
+forget_unknown = "{kind} {id} 在记录中，但从未连接过，按记录正在按小时计费：无法向当前登录的账户确认它是否仍在；未移除任何内容"
+forget_unknown_hint = "请用 `erpc login` 登录后再次运行：一旦账户显示已没有它，`--forget` 即可将其从记录中移除；`{delete}` 终止它及其线路，若账户中已没有它，则不终止而直接从记录中移除"
 
 [still_charged]
 server = "{kind} {id} 仍在运行并按小时计费，而 erpc 已不再记录它；请在控制面板中将其终止"

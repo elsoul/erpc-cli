@@ -30,7 +30,18 @@ whose version has no entry below.
 - Update Miniflare's WebSocket dependency to ws 8.23.0 in the installer's
   development tools to address [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).
   The override only applies to affected ws 8.x releases.
-
+- `erpc worker delete --forget` no longer refuses, from the local record
+  alone, an environment whose hourly ERPC VPS was bought and never reached
+  but has since ended outside erpc (in the dashboard, say). It now asks the
+  account you are signed in to first, as `--release-server` does: when the
+  account no longer has the server, it is taken off the record without
+  being ended, on your yes at a terminal naming the account (`--yes` does
+  not answer that); while the account still has it, or cannot be asked
+  (signed out, say), the delete is refused as before, now saying which and
+  naming `erpc login` and `--release-server`. The plain delete's refusal
+  names `--forget` as the way for a server ended outside erpc. Any other
+  server never reached (bare metal, or one not paid by the hour) is
+  refused at once, as before.
 - `erpc worker deploy` to an environment kept in the ERPC account no longer
   ends by naming `erpc worker rollback` as the way back to the release
   before: `rollback` refuses such an environment.
