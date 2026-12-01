@@ -84,8 +84,9 @@ on standard input. In builds with the feature it points to the terminal command.
 
 The CLI logs in with the `.pub` the `ssh_key` setting names, or
 `~/.ssh/id_ed25519.pub` when it is unset, as `erpc worker` does. The
-private half comes from the `SSH_AUTH_SOCK` agent when that agent holds
-the key, otherwise from the file beside the `.pub`. The CLI checks the
+private half comes from the first SSH agent that holds the key, asked in
+the order `erpc worker` asks them: the 1Password SSH agent, then the
+`SSH_AUTH_SOCK` agent; otherwise from the file beside the `.pub`. The CLI checks the
 server against the host key erpc pinned when it made that VPS key-only
 (by `erpc ai`, or by the `erpc worker deploy` that started it as a server
 kept in the ERPC account, whose pin is found at the address the account

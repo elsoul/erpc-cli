@@ -563,7 +563,8 @@ impl Posture {
 
 /// How the check logs in to `rental` at `address`, from `identity` (the
 /// key erpc logs in with) and the host key it checks: `--host-key` with
-/// `--ssh-user`, else erpc's pin of this VPS from `pinned`. When it cannot,
+/// `--ssh-user`, else erpc's pin of this VPS (or of the server kept in the
+/// ERPC account at its address) from `pinned`. When it cannot,
 /// a line for each piece it lacks. Read on this machine only: nothing
 /// reaches the server or the account.
 fn login(

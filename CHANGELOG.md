@@ -68,6 +68,13 @@ whose version has no entry below.
   pin is the rental's VPS or a server kept in the account; never another
   VPS's pin, and a pin left at an address handed on to another machine
   stops at the host-key check.
+- The Security Check now takes the private half of its SSH key from the
+  1Password SSH agent, as `erpc worker deploy` does. It asked only the
+  `SSH_AUTH_SOCK` agent and the file beside the `.pub`, so with the key
+  only in 1Password it was refused (`ssh_authentication_denied`) where
+  deploy got in. Both now share one list of agents, asked in one order:
+  1Password's (macOS, then Linux), then `SSH_AUTH_SOCK`'s, the first that
+  holds the key; else the file beside the `.pub`.
 - `erpc worker deploy` to an environment kept in the ERPC account no longer
   ends by naming `erpc worker rollback` as the way back to the release
   before: `rollback` refuses such an environment.
