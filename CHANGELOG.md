@@ -58,6 +58,16 @@ whose version has no entry below.
   row with trailing spaces: every row shorter than the widest one was
   counted as an unknown service and left socket attribution, and with it the
   service settings, incomplete.
+- The Security Check (`erpc ai --security-check`, behind the
+  `security-check-pilot` feature) now finds the host key erpc pinned for a
+  VPS whose environment is kept in the ERPC account. `erpc worker deploy
+  --new-server` pins such a server by the account's id of it, with no VPS
+  id, and the check looked pins up by VPS id only, so it said no host key
+  was pinned and asked for `--host-key` and `--ssh-user`. It now takes the
+  key-only pin at the address the account lists for the rental when that
+  pin is the rental's VPS or a server kept in the account; never another
+  VPS's pin, and a pin left at an address handed on to another machine
+  stops at the host-key check.
 - `erpc worker deploy` to an environment kept in the ERPC account no longer
   ends by naming `erpc worker rollback` as the way back to the release
   before: `rollback` refuses such an environment.

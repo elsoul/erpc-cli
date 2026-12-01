@@ -286,8 +286,17 @@ impl HostLogin {
     }
 }
 
-/// The login erpc pinned for VPS `id` at `ip` once it made it key-only, read
-/// from this machine's pins: never a pin of the address alone.
+/// The login erpc pinned for VPS `id` at `ip`, the address the account
+/// lists for it, once it made it key-only, read from this machine's pins.
+///
+/// The pin at `ip` is taken when it is VPS `id`'s, or when it is a server
+/// kept in the ERPC account (`erpc worker deploy --new-server` pins VPS id
+/// 0 and the account's own id of the server, which the rental listing the
+/// check reads does not carry): then the address is what ties it to the
+/// rental. Never another VPS's pin, one erpc did not finish, or one with
+/// neither id (from before VPS ids were kept). A pin left at an address
+/// handed on to another machine holds the old machine's host key, so the
+/// login stops at the host-key check: it never gets in elsewhere.
 #[cfg(feature = "security-check-pilot")]
 pub(crate) fn security_pin(ip: &str, id: u64) -> Option<HostLogin> {
     security_pin_at(&pins_path().ok()?, ip, id)
@@ -296,10 +305,11 @@ pub(crate) fn security_pin(ip: &str, id: u64) -> Option<HostLogin> {
 /// [`security_pin`], from the pins at `path`.
 #[cfg(feature = "security-check-pilot")]
 pub(crate) fn security_pin_at(path: &Path, ip: &str, id: u64) -> Option<HostLogin> {
-    let pin = load_pins(path)
-        .ok()?
-        .remove(ip)
-        .filter(|pin| pin.key_only && u64::try_from(pin.vps_id).ok() == Some(id))?;
+    let pin = load_pins(path).ok()?.remove(ip).filter(|pin| {
+        pin.key_only
+            && (u64::try_from(pin.vps_id).ok() == Some(id)
+                || (pin.vps_id == 0 && pin.account_server.is_some()))
+    })?;
     Some(HostLogin {
         host_key: HostKey::parse(&pin.host_key).ok()?,
         user: pin.user,
@@ -1253,12 +1263,15 @@ mod tests {
         assert_eq!(identity(Some(&config), Some(&home), None), None);
     }
 
-    /// The Security Check takes only that VPS's pin, once erpc made it
-    /// key-only: never an unfinished one, another VPS's, one with no VPS
-    /// id, or one whose host key does not parse.
+    /// The Security Check takes the key-only pin at the rental's address
+    /// when it is that VPS's, or a server kept in the ERPC account's (VPS id
+    /// 0 and the account's id, as `erpc worker deploy --new-server` writes
+    /// it), or one machine's pin reached both ways: never an unfinished one,
+    /// another VPS's (with or without an account id), one with neither id,
+    /// one at another address, or one whose host key does not parse.
     #[cfg(feature = "security-check-pilot")]
     #[test]
-    fn the_security_check_takes_only_this_vps_key_only_pin() {
+    fn the_security_check_takes_this_vps_or_the_account_servers_key_only_pin() {
         use super::security_pin_at;
 
         let dir = tempfile::tempdir().expect("dir");
@@ -1266,22 +1279,45 @@ mod tests {
         for (ip, held) in [
             ("203.0.113.1", pin(KEY, 9, None, true)),
             ("203.0.113.2", pin(KEY, 9, None, false)),
-            ("203.0.113.3", pin(KEY, 0, Some(SERVER), true)),
+            ("203.0.113.3", pin(OTHER_KEY, 0, Some(SERVER), true)),
             ("203.0.113.4", pin("ssh-ed25519 AAAA", 9, None, true)),
+            ("203.0.113.5", pin(KEY, 0, Some(SERVER), false)),
+            ("203.0.113.6", pin(KEY, 0, None, true)),
+            ("203.0.113.7", pin(KEY, 11, Some(SERVER), true)),
+            ("203.0.113.8", pin(OTHER_KEY, 9, Some(SERVER), true)),
+            (
+                "203.0.113.10",
+                pin("ssh-ed25519 AAAA", 0, Some(SERVER), true),
+            ),
         ] {
             save_pin(&path, ip, held).expect("saved");
         }
-        let login = security_pin_at(&path, "203.0.113.1", 9).expect("pinned");
-        assert_eq!(
-            (login.host_key.to_openssh(), login.user.as_str(), login.port),
-            (KEY.to_owned(), "ubuntu", 22)
-        );
+        for (ip, id, key) in [
+            ("203.0.113.1", 9, KEY),
+            // The account's server, as the account lists it at this address
+            // under whatever VPS id it has.
+            ("203.0.113.3", 9, OTHER_KEY),
+            ("203.0.113.3", 10, OTHER_KEY),
+            // One machine reached both ways: its VPS id and the account's.
+            ("203.0.113.8", 9, OTHER_KEY),
+        ] {
+            let login = security_pin_at(&path, ip, id).expect("pinned");
+            assert_eq!(
+                (login.host_key.to_openssh(), login.user.as_str(), login.port),
+                (key.to_owned(), "ubuntu", 22),
+                "{ip} {id}"
+            );
+        }
         for (ip, id) in [
             ("203.0.113.1", 10),
             ("203.0.113.2", 9),
-            ("203.0.113.3", 9),
             ("203.0.113.4", 9),
+            ("203.0.113.5", 9),
+            ("203.0.113.6", 9),
+            ("203.0.113.7", 9),
+            ("203.0.113.8", 10),
             ("203.0.113.9", 9),
+            ("203.0.113.10", 9),
         ] {
             assert!(security_pin_at(&path, ip, id).is_none(), "{ip} {id}");
         }
