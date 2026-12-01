@@ -43,6 +43,7 @@ other = "当前 {current}，上一个 {previous}，保留 {n} 个版本"
 start_prompt = "在服务器上启动 {id}"
 restart_prompt = "在服务器上重启 {id}"
 refused = "未启动任何内容"
+restart_refused = "未重启任何内容"
 
 [stop]
 refused = "未停止任何内容"
@@ -62,6 +63,8 @@ none = "服务器上还没有版本。"
 
 [delete]
 refused = "未移除任何内容"
+pin_left = "已终止服务器的主机密钥可能仍固定在 erpc 配置旁的 vps_hosts.json 中：{error}；在登录该地址上的新服务器之前，请删除其条目"
+pin_left_at = "已终止服务器的主机密钥可能仍固定在 erpc 配置旁的 vps_hosts.json 中：{error}；在登录 {host} 上的新服务器之前，请删除 {host} 的条目"
 server_shared = "按本机的应用列表，这台服务器不只属于此应用：{others}。`--yes` 不会结束有或可能有其他应用或环境的服务器；未删除任何内容"
 server_shared_hint = "请在终端自己运行 `{delete}`（不加 `--yes`），每次终止前都会询问"
 server_unknown = "{name}（无法读取其服务器）"
@@ -165,6 +168,8 @@ bad_path = "{path} 不是路径：以 / 开头，且不含空格、引号或控�
 no_port = "erpc.toml 中没有 run.port，无法到达应用的 API"
 no_token = "应用拒绝了请求，而 [secrets] 中没有可发送的 API_TOKEN：`erpc worker secret put API_TOKEN{dir_scope}`"
 failed = "请求未成功：{why}\n{body}"
+no_trades = "该应用没有交易 API：它没有 {path}（HTTP 404）"
+no_trades_hint = "由 pump.fun 机器人模板创建的应用才有（`erpc worker init --template pumpfun-bot` 或 `hft`）；HelloWorld 没有。`erpc worker api{scope} <PATH>` 可请求应用自己的 API"
 
 [positions]
 warning = "此应用用密钥交易：停止期间它持有的东西不会卖出，持仓只能等待。请先按其 README 收尾；pumpfun 机器人：`erpc worker api{scope} /api/trade/start?mode=sell_only -X POST`，然后用 `erpc worker api{scope} /api/trade/status` 等到 active_positions 为 0"

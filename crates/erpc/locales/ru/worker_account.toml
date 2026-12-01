@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 not_yet = "окружение {env} хранится в аккаунте ERPC, и эта команда пока не работает с такими окружениями"
-not_yet_hint = "`erpc worker status{scope}` покажет его, и с ним работают `logs`, `start`, `stop`, `restart`, `releases`, `deploy`, `firewall` и `delete --release-server`"
+not_yet_hint = "`erpc worker status{scope}` покажет его, и с ним работают `logs`, `start`, `stop`, `restart`, `releases`, `api`, `trades`, `deploy`, `firewall` и `delete --release-server`"
 pins_unreadable = "не удаётся прочитать {path} ({error}); исправьте файл или уберите его, затем запустите команду снова"
 no_app = "в аккаунте ERPC нет приложения-воркера {app}"
 no_env = "в аккаунте ERPC нет окружения {env} для этого приложения"
