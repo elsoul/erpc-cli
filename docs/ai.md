@@ -111,8 +111,16 @@ network namespace and available system configuration.
   on-disk configuration, evaluated for the SSH connection. The running
   daemon may use different options or configuration. A configured
   `no` is reported as unknown for billing. The check also reads nftables
-  input filter evidence and fail2ban's sshd jail status, and may retry
-  denied reads of those two sources with non-interactive sudo.
+  input filter evidence and fail2ban's sshd jail status.
+- Non-interactive sudo (`sudo -n`), only after the login's own read of the
+  same thing was denied or left incomplete, and only for a fixed list of
+  reads, run without a shell: the nftables ruleset, fail2ban's status, the
+  OpenSSH settings above (`sshd -T -G -C` for this connection, which a
+  root-only drop-in such as Ubuntu's `50-cloud-init.conf` denies to other
+  logins) and the listening sockets with their processes (`ss -p`, which
+  leaves out other accounts' processes without root). When sudo asks for a
+  password or is refused, the login's own result stands. The key search
+  never runs with sudo.
 - File mode counts for systemd environment and credential source references.
   The collector checks a fixed systemd unit allowlist and eligible ERPC
   units that own sockets in the sampled namespace. It follows nested

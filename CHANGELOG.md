@@ -14,6 +14,18 @@ whose version has no entry below.
 
 ### Changed
 
+- The Security Check now reads OpenSSH's password and keyboard-interactive
+  settings and the processes behind each listening socket with
+  non-interactive sudo when the SSH login's own read is denied or left
+  incomplete, as it already did for the nftables ruleset and fail2ban. On
+  an ERPC VPS logged in to as `ubuntu`, `sshd -T` was denied by Ubuntu's
+  root-only `50-cloud-init.conf` and `ss -p` named no other account's
+  process, so those, and the service settings that wait on the sockets'
+  owners, were reported as could not be checked. The reads stay a fixed
+  list of commands without a shell, sudo is never asked for a password,
+  and a refused sudo leaves the login's own result. The consent prompt
+  and `docs/ai.md` list the reads; the key search still never uses sudo.
+
 - `erpc worker api` and `erpc worker trades` now work on an environment kept
   in the ERPC account: they reach its server with what the account says of
   it, trusted as `logs` trusts it. The HelloWorld quickstart in
@@ -42,6 +54,10 @@ whose version has no entry below.
   names `--forget` as the way for a server ended outside erpc. Any other
   server never reached (bare metal, or one not paid by the hour) is
   refused at once, as before.
+- The Security Check attributes a socket to its process when `ss` pads the
+  row with trailing spaces: every row shorter than the widest one was
+  counted as an unknown service and left socket attribution, and with it the
+  service settings, incomplete.
 - `erpc worker deploy` to an environment kept in the ERPC account no longer
   ends by naming `erpc worker rollback` as the way back to the release
   before: `rollback` refuses such an environment.
