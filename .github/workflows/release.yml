@@ -131,15 +131,45 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - name: "Isolate the build from the machine's shared state (self-hosted Mac)"
+        if: "runner.environment == 'self-hosted'"
+        run: |
+          set -euo pipefail
+          cargo_home="$RUNNER_TEMP/release-cargo-home"
+          mkdir -p "$cargo_home/bin" "$RUNNER_TEMP/release-config"
+          {
+            echo "CARGO_HOME=$cargo_home"
+            echo "RUSTC_WRAPPER="
+            echo "CARGO_BUILD_RUSTC_WRAPPER="
+            echo "INSTALLER_NO_MODIFY_PATH=1"
+            echo "CARGO_DIST_NO_MODIFY_PATH=1"
+            echo "CARGO_AUDITABLE_NO_MODIFY_PATH=1"
+            echo "XDG_CONFIG_HOME=$RUNNER_TEMP/release-config"
+          } >> "$GITHUB_ENV"
+          echo "$cargo_home/bin" >> "$GITHUB_PATH"
+        shell: "bash"
+      - name: "Install the pinned toolchain and its targets (self-hosted Mac)"
+        if: "runner.environment == 'self-hosted'"
+        run: "scripts/install-macos-toolchain.sh"
+        shell: "bash"
       - name: "Install zig, for the worker agents"
         uses: "mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29"
         with:
           "use-cache": false
+          "use-tool-cache": false
           "version": "0.14.1"
       - name: "Install cargo-zigbuild, for the worker agents"
         uses: "taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177"
+        if: "runner.environment == 'github-hosted'"
         with:
           "tool": "cargo-zigbuild@0.24.0"
+      - name: "Install cargo-zigbuild under RUNNER_TEMP, for the worker agents (self-hosted Mac)"
+        uses: "taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177"
+        if: "runner.environment == 'self-hosted'"
+        with:
+          "tool": "cargo-zigbuild@0.24.0"
+        env:
+          "HOME": "${{ runner.temp }}/release-tools-home"
       - name: "Build the worker agents erpc embeds"
         run: "scripts/build-worker-agents.sh"
         shell: "bash"
