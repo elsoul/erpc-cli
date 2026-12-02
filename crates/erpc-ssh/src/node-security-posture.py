@@ -103,11 +103,18 @@ NFT_DENIED = (b"Operation not permitted (you must be root)",
               b"cache initialization failed: Operation not permitted",
               b"Could not receive more data: Operation not permitted")
 FAIL2BAN_DENIED = (b"Permission denied to socket:",)
+# sshd names the file it could not open: on Ubuntu, cloud-init's drop-in
+# under /etc/ssh/sshd_config.d is root's alone (0600).
+SSHD_DENIED = (b": Permission denied",)
+SOCKETS = ["/usr/bin/ss", "-H", "-O", "-a", "-t", "-u", "-n", "-p"]
+SSHD_SETTINGS = ["/usr/sbin/sshd", "-T", "-G", "-C"]
 CONTROL_READS = {
     "ruleset": (["/usr/sbin/nft", "-j", "list", "ruleset"], NFT_DENIED, 1 << 19),
     "sshd_jail": (["/usr/bin/fail2ban-client", "status", "sshd"], FAIL2BAN_DENIED, 8192),
     "jail_list": (["/usr/bin/fail2ban-client", "status"], FAIL2BAN_DENIED, 8192),
+    "ssh_settings": (SSHD_SETTINGS, SSHD_DENIED, 65536),
 }
+SUDO = ["/usr/bin/sudo", "-n", "--"]
 
 
 def capture(argv, limit=65536, seconds=3, denial_markers=(), absent_line=None):
@@ -163,13 +170,35 @@ def capture(argv, limit=65536, seconds=3, denial_markers=(), absent_line=None):
             process.stderr.close()
 
 
-def control_read(operation):
-    # The complete sudo allowlist. No shell, probes, passwords, or caller arguments.
+def control_read(operation, connection=None):
+    # With socket_read, the complete sudo allowlist. No shell, probes,
+    # passwords, or caller arguments: the one argument added to a fixed
+    # command is ssh_settings' connection, which ssh_default_config builds
+    # from this login's own validated user, addresses and port.
     argv, denial_markers, limit = CONTROL_READS[operation]
+    if (operation == "ssh_settings") != (connection is not None):
+        raise ValueError()
+    if connection is not None:
+        argv = argv + [connection]
     data, truncated = capture(argv, limit=limit, denial_markers=denial_markers)
     if data is DENIED and not truncated:
-        return capture(["/usr/bin/sudo", "-n", "--"] + argv, limit=limit)
+        return capture(SUDO + argv, limit=limit)
     return data, truncated
+
+
+def socket_read():
+    """The listening sockets with the processes behind them. Without root,
+    ss leaves out every other account's process and still succeeds, so the
+    sockets are read again with non-interactive sudo when any is left
+    unattributed; when sudo is refused, the first read stands."""
+    limit = 1 << 20
+    data, capped = capture(SOCKETS, limit=limit)
+    if data is None or capped or not socket_report(data, capped)[2]:
+        return data, capped
+    elevated, elevated_capped = capture(SUDO + SOCKETS, limit=limit)
+    if elevated is None:
+        return data, capped
+    return elevated, elevated_capped
 
 
 def local_socket(value):
@@ -214,7 +243,8 @@ def socket_report(data, input_truncated):
             if endpoint is None:
                 continue
             scope, port = endpoint
-            process_list = fields[6] if len(fields) == 7 else b""
+            # ss pads its columns: the process list can end in spaces.
+            process_list = fields[6].rstrip() if len(fields) == 7 else b""
             matched = PROCESS.findall(process_list)
             processes = [(name, int(pid)) for name, pid in matched if int(pid) > 0]
             attributed = PROCESS_LIST.fullmatch(process_list) and len(processes) == len(matched)
@@ -314,8 +344,8 @@ def ssh_default_config():
     # config-dump exit before host keys are loaded. We never fall back to -T
     # alone. A numeric source avoids name lookups. This evaluates the default
     # file for this connection; the running daemon can use other options.
-    data, truncated = capture(["/usr/sbin/sshd", "-T", "-G", "-C",
-                               f"user={user},addr={source},host={source},laddr={local},lport={port}"])
+    data, truncated = control_read(
+        "ssh_settings", f"user={user},addr={source},host={source},laddr={local},lport={port}")
     if truncated or data is None or b"usedns no" not in data.splitlines():
         return ssh_settings(None)
     return ssh_settings(data)
@@ -591,7 +621,7 @@ def metadata_policy(pids, socket_attribution_incomplete):
 
 
 def report_linux():
-    sockets, capped = capture(["/usr/bin/ss", "-H", "-O", "-a", "-t", "-u", "-n", "-p"], limit=1 << 20)
+    sockets, capped = socket_read()
     ports, pids, socket_attribution_incomplete = socket_report(sockets, capped)
     nft, nft_capped = control_read("ruleset")
     nftables, firewall = filter_evidence(nft, nft_capped)
