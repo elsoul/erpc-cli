@@ -27,6 +27,10 @@ whose version has no entry below.
 
 ### Fixed
 
+- Update Miniflare's WebSocket dependency to ws 8.23.0 in the installer's
+  development tools to address [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).
+  The override only applies to affected ws 8.x releases.
+
 - `erpc worker deploy` to an environment kept in the ERPC account no longer
   ends by naming `erpc worker rollback` as the way back to the release
   before: `rollback` refuses such an environment.
