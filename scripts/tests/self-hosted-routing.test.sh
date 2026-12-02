@@ -18,13 +18,16 @@
 #     fromJSON('["self-hosted","macOS","ARM64"]') (the elsoul self-hosted
 #     macOS runner); in a job whose fallback is matrix.<key>, each route
 #     starts with `matrix.<key> == '<label>'`, a macos-* label for the
-#     macOS route and no macos-* label for the Linux one.
+#     macOS route and no macos-* label for the Linux one; the macOS route
+#     may instead start with `startsWith(matrix.<key>, 'macos-')`.
 # In a routed job, it expects a step that uses an action named like a cache,
 # or passes an input named cache*, to carry exactly
 # `if: runner.environment == 'github-hosted'`. In a job routed to the macOS
-# runner, a step that uses dtolnay/rust-toolchain (it runs `rustup default`)
-# or taiki-e/install-action (it writes to ~/.cargo/bin) must not run there:
-# the machine is persistent and shared.
+# runner, which is persistent and shared: a step that uses
+# dtolnay/rust-toolchain (it runs `rustup default`) must not run there; one
+# that uses taiki-e/install-action (it writes to ~/.cargo/bin) must not run
+# there either unless it sets HOME under ${{ runner.temp }}; and one that uses
+# mlugg/setup-zig must pass `use-tool-cache: false`.
 #
 # The current workflows must pass, and each weakened copy below must fail.
 #
@@ -72,6 +75,7 @@ REQUIRED_MACOS = sorted(
     + ["vars.CI_MACOS_GITHUB_HOSTED != 'true'"]
 )
 NOT_ON_MACOS = ("dtolnay/rust-toolchain", "taiki-e/install-action")
+TEMP_HOME = re.compile(r"^\s+HOME:[ \t]*\$\{\{ runner\.temp \}\}/[A-Za-z0-9._-]+[ \t]*$", re.M)
 OFF_MACOS_SELF_HOSTED = (
     "runner.environment == 'github-hosted'",
     "runner.os != 'macOS' || runner.environment == 'github-hosted'",
@@ -211,7 +215,14 @@ def problems(files):
                 kinds.append(kind)
                 clauses = clauses[:-1]
                 guard = clauses and re.fullmatch(r"matrix\.([A-Za-z0-9_-]+) == '([^']*)'", clauses[0])
-                if guard:
+                prefix = clauses and re.fullmatch(r"startsWith\(matrix\.([A-Za-z0-9_-]+), '([^']*)'\)", clauses[0])
+                if prefix:
+                    clauses = clauses[1:]
+                    if kind != "macos" or prefix[2] != "macos-":
+                        found.append(f"{where}: only the macos route may be guarded by startsWith(matrix.<key>, 'macos-')")
+                    elif not by_matrix or prefix[1] != by_matrix[1]:
+                        found.append(f"{where}: the {kind} route's matrix guard does not test the fallback's key")
+                elif guard:
                     clauses = clauses[1:]
                     if not by_matrix or guard[1] != by_matrix[1]:
                         found.append(f"{where}: the {kind} route's matrix guard does not test the fallback's key")
@@ -237,13 +248,20 @@ def problems(files):
                 caches = (uses and re.search("cache", uses[1], re.I)) or re.search(r"^\s+cache[A-Za-z-]*:", step, re.M)
                 if caches and (not cond or cond[1] not in HOSTED_ONLY):
                     found.append(f"{where}: a cache step can run on the self-hosted runners")
+                action = uses[1].split("@")[0] if uses else ""
                 if (
                     "macos" in kinds
-                    and uses
-                    and uses[1].split("@")[0] in NOT_ON_MACOS
+                    and action in NOT_ON_MACOS
                     and (not cond or cond[1] not in OFF_MACOS_SELF_HOSTED)
+                    and not (action == "taiki-e/install-action" and TEMP_HOME.search(step))
                 ):
-                    found.append(f"{where}: {uses[1].split('@')[0]} can run on the self-hosted macOS runner")
+                    found.append(f"{where}: {action} can run on the self-hosted macOS runner")
+                if (
+                    "macos" in kinds
+                    and action == "mlugg/setup-zig"
+                    and not re.search(r"^\s+use-tool-cache:[ \t]*false[ \t]*$", step, re.M)
+                ):
+                    found.append(f"{where}: mlugg/setup-zig can use the self-hosted macOS runner's tool cache")
         if len(re.findall(r"^\s*-?\s*runs-on:", text, re.M)) != read_runs_on:
             found.append(f"{path}: has a runs-on this check cannot read")
         if text.count("CI_SELF_HOSTED_LINUX") != read_mentions:
@@ -264,6 +282,7 @@ assert not actual, "the workflows fail the runner check:\n" + "\n".join(actual)
 
 CI = ".github/workflows/ci.yml"
 PUBLISH = ".github/workflows/release-publish.yml"
+PREFLIGHT = ".github/workflows/release-preflight.yml"
 RELEASE = ".github/workflows/release.yml"
 
 
@@ -318,6 +337,13 @@ bad = {
     "rust-toolchain runs on the Mac": mutated(
         CI, "      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'\n        uses: dtolnay/rust-toolchain@",
         "      - uses: dtolnay/rust-toolchain@", 1),
+    "install-action on the Mac without a temporary HOME": mutated(
+        CI, "          HOME: ${{ runner.temp }}/tools-home\n", "          HOME: /tmp/tools-home\n", 1),
+    "setup-zig on the Mac with the tool cache": mutated(CI, "          use-tool-cache: false\n", "", 1),
+    "a startsWith guard on a non-macOS prefix": mutated(
+        PREFLIGHT, "        startsWith(matrix.runner, 'macos-')\n", "        startsWith(matrix.runner, 'ubuntu-')\n"),
+    "smoke archives without the fork condition": mutated(
+        PUBLISH, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n", ""),
     "install-action runs on the Mac": mutated(
         CI, "      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'\n        uses: taiki-e/install-action@",
         "      - if: runner.os != 'Windows'\n        uses: taiki-e/install-action@", 1),

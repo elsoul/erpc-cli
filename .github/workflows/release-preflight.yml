@@ -39,8 +39,11 @@ jobs:
     name: build and smoke (${{ matrix.target }})
     strategy:
       fail-fast: false
-      # Smoke natively on Intel macOS. The tagged build cross-compiles the same
-      # target on Apple Silicon, and its archive is independently smoke-tested.
+      # The runner named for each target is native to it. Both macOS targets
+      # run on the elsoul self-hosted Mac (Apple Silicon) when the code is this
+      # repository's, as the tagged build does: the Intel archive is
+      # cross-compiled there and smoked under Rosetta 2. A fork's pull request,
+      # a bot's run or CI_MACOS_GITHUB_HOSTED=true keeps the named runner.
       matrix:
         include:
           - target: x86_64-unknown-linux-musl
@@ -53,7 +56,20 @@ jobs:
             runner: macos-15
           - target: x86_64-pc-windows-msvc
             runner: windows-2022
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{
+        startsWith(matrix.runner, 'macos-')
+        && vars.CI_MACOS_GITHUB_HOSTED != 'true'
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && fromJSON('["self-hosted","macOS","ARM64"]')
+        || matrix.runner
+      }}
     timeout-minutes: 60
     steps:
       - if: runner.os == 'Windows'
@@ -61,15 +77,41 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - name: Rosetta 2 for the Intel smoke (self-hosted Mac)
+        if: runner.environment == 'self-hosted' && matrix.target == 'x86_64-apple-darwin'
+        run: |
+          arch -x86_64 /usr/bin/true 2>/dev/null || {
+            echo "::error::Rosetta 2 is not installed on the self-hosted Mac (softwareupdate --install-rosetta)"
+            exit 1
+          }
+      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: 1.98.0
           targets: ${{ matrix.target }}
+      # Without the `rustup default` the action above runs: the Mac is shared,
+      # and rust-toolchain.toml selects 1.98.0 in this checkout.
+      - name: install the pinned toolchain (self-hosted Mac)
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+        run: rustup toolchain install 1.98.0 --profile minimal --target "$RELEASE_TARGET"
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: 0.14.1
           use-cache: false
-      - uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+          use-tool-cache: false
+      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
+        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+        with:
+          tool: cargo-dist@0.32.0,cargo-auditable,cargo-zigbuild@0.24.0
+      # With HOME in $RUNNER_TEMP, install-action writes there and not to the
+      # Mac's ~/.cargo/bin.
+      - name: install the tools under RUNNER_TEMP (self-hosted Mac)
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+        env:
+          HOME: ${{ runner.temp }}/tools-home
         with:
           tool: cargo-dist@0.32.0,cargo-auditable,cargo-zigbuild@0.24.0
       - if: runner.os == 'Linux'
@@ -84,3 +126,6 @@ jobs:
         run: |
           dist build --artifacts=local --target "$RELEASE_TARGET"
           scripts/release/check-security-check-archive.sh "target/distrib/erpc-$RELEASE_TARGET"
+      - name: sccache statistics (self-hosted Mac)
+        if: always() && runner.os == 'macOS' && runner.environment == 'self-hosted'
+        run: sccache --show-stats

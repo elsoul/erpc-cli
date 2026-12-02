@@ -45,12 +45,14 @@ env:
 # changes. The template jobs stay on ubuntu-latest: with the Rust cache they
 # finish there sooner than a cold build does on the runners.
 #
-# test (macos-latest) and gates-bash32 run on the elsoul self-hosted macOS
-# runner (Mac mini, labels self-hosted, macOS, ARM64) under the same
-# conditions: code from this repository, no dependency-update bot. Everything
-# else, a fork's pull request included, stays on macos-latest. Setting the
-# repository variable CI_MACOS_GITHUB_HOSTED to `true` sends both back to
-# macos-latest (the machine is on site only; use it when the runner is down).
+# Every macOS job runs on the elsoul self-hosted macOS runner (Mac mini,
+# labels self-hosted, macOS, ARM64) under the same conditions: code from this
+# repository, no dependency-update bot. Everything else, a fork's pull request
+# included, stays on the GitHub-hosted image the job names. Setting the
+# repository variable CI_MACOS_GITHUB_HOSTED to `true` sends them all back
+# (the machine is on site only; use it when the runner is down). The release
+# build itself (release.yml, generated) cannot read a variable: see
+# dist-workspace.toml.
 # Nothing in the workflow refuses a fork there: like the Linux routing, this
 # is routing, and a fork's run waits for a maintainer's approval.
 # That runner is persistent and shared by two runner processes (two jobs at
@@ -59,8 +61,7 @@ env:
 # Homebrew and no Xcode.app. On it the jobs skip the GitHub cache, do not run
 # `rustup default` (rust-toolchain.toml selects the toolchain), install pinned
 # tools under $RUNNER_TEMP only, and print `sccache --show-stats` at the end.
-# The worker-agents macOS leg stays on macos-15: it checks the image cargo-dist
-# builds the release on (scripts/tests/rebuild-runners.test.sh).
+# The release build does not use sccache (.github/build-setup.yml).
 jobs:
   fmt:
     name: rustfmt
@@ -150,12 +151,11 @@ jobs:
       - name: install the pinned toolchain (self-hosted macOS)
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
         run: rustup toolchain install 1.98.0 --profile minimal --component clippy,rustfmt
-      # GitHub's macOS images set LANG=en_US.UTF-8. The runner service has no
-      # LANG, so erpc would fall back to the machine's system language and the
-      # tests that read English help would fail.
-      - name: English locale, as on GitHub's images (self-hosted macOS)
+      # What GitHub's macOS image gives the tests and the Mac must have too.
+      # A missing one fails here, by name, instead of as a test failure.
+      - name: check the self-hosted Mac has what the tests need
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
-        run: echo "LANG=en_US.UTF-8" >> "$GITHUB_ENV"
+        run: scripts/check-macos-runner.sh
       - if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # fallback: none, so that a version install-action does not list fails
@@ -225,20 +225,54 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-22.04, ubuntu-22.04-arm, macos-15, windows-2022]
-    runs-on: ${{ matrix.runner }}
+    # The macOS leg runs where the macOS release builds: on the self-hosted
+    # Mac (dist-workspace.toml), with macos-15 as the fallback.
+    runs-on: >-
+      ${{
+        matrix.runner == 'macos-15'
+        && vars.CI_MACOS_GITHUB_HOSTED != 'true'
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && fromJSON('["self-hosted","macOS","ARM64"]')
+        || matrix.runner
+      }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: 1.98.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: install the pinned toolchain (self-hosted macOS)
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        run: rustup toolchain install 1.98.0 --profile minimal --target x86_64-apple-darwin
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # use-tool-cache: false keeps zig out of the runner's shared tool cache
+      # on the self-hosted Mac; GitHub-hosted runners do not use it either.
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: 0.14.1
           use-cache: false
-      - uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+          use-tool-cache: false
+      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
+        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+        with:
+          tool: cargo-zigbuild@0.24.0
+      # The same install under $RUNNER_TEMP on the self-hosted Mac: with HOME
+      # there, install-action writes to $HOME/.install-action/bin, not to the
+      # machine's ~/.cargo/bin.
+      - name: install cargo-zigbuild under RUNNER_TEMP (self-hosted macOS)
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+        env:
+          HOME: ${{ runner.temp }}/tools-home
         with:
           tool: cargo-zigbuild@0.24.0
       - name: build the worker agents as a release build does
@@ -267,12 +301,19 @@ jobs:
           archs=$(lipo -archs "$bin")
           [ "$archs" = x86_64 ] || { echo "built for '$archs', not x86_64"; exit 1; }
           # Run it where the image has Rosetta 2; it is not part of every
-          # Apple Silicon image, so its absence is reported, not failed.
+          # Apple Silicon image, so its absence is reported, not failed. The
+          # self-hosted Mac must have it: the Intel archive is smoked there.
           if arch -x86_64 /usr/bin/true 2>/dev/null; then
             arch -x86_64 "$bin" version --json
+          elif [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+            echo "::error::Rosetta 2 is not installed on the self-hosted Mac (softwareupdate --install-rosetta)"
+            exit 1
           else
             echo "no Rosetta 2 on this runner: built for x86_64, not run"
           fi
+      - name: sccache statistics (self-hosted macOS)
+        if: always() && runner.os == 'macOS' && runner.environment == 'self-hosted'
+        run: sccache --show-stats
 
   # The templates are not members of the workspace: nothing above compiles
   # them. This renders one as `erpc worker init` does and runs its own

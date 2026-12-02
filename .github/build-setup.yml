@@ -5,16 +5,56 @@
 # github-build-setup): the erpc worker agents erpc embeds, built the same
 # way on every runner (scripts/build-worker-agents.sh). The script sets
 # ERPC_REQUIRE_WORKER_AGENTS=1, so a release cannot ship without them.
+#
+# A release build reads nothing another workflow could write. The macOS
+# targets build on the elsoul self-hosted Mac, which keeps state between
+# jobs and serves CI as well, so there the first step points everything the
+# build writes or installs at this job's own $RUNNER_TEMP:
+#   - no compiler wrapper: the runner's RUSTC_WRAPPER=sccache shares one
+#     compile cache with every CI job, so it is set empty for the build;
+#   - CARGO_HOME (the crate registry, and where the dist and cargo-auditable
+#     installers put their binaries) starts empty, and those installers are
+#     told not to edit shell profiles or write install receipts;
+#   - zig is not taken from or put into the runner's tool cache, and
+#     cargo-zigbuild is installed with HOME in $RUNNER_TEMP.
+# The checkout is clean, so target/ starts empty too. The toolchain is
+# rustup's 1.98.0 (rust-toolchain.toml); rustup verifies what it installs.
+- name: Isolate the build from the machine's shared state (self-hosted Mac)
+  if: runner.environment == 'self-hosted'
+  shell: bash
+  run: |
+    set -euo pipefail
+    cargo_home="$RUNNER_TEMP/release-cargo-home"
+    mkdir -p "$cargo_home/bin" "$RUNNER_TEMP/release-config"
+    {
+      echo "CARGO_HOME=$cargo_home"
+      echo "RUSTC_WRAPPER="
+      echo "CARGO_BUILD_RUSTC_WRAPPER="
+      echo "INSTALLER_NO_MODIFY_PATH=1"
+      echo "CARGO_DIST_NO_MODIFY_PATH=1"
+      echo "CARGO_AUDITABLE_NO_MODIFY_PATH=1"
+      echo "XDG_CONFIG_HOME=$RUNNER_TEMP/release-config"
+    } >> "$GITHUB_ENV"
+    echo "$cargo_home/bin" >> "$GITHUB_PATH"
 - name: Install zig, for the worker agents
   uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
   with:
     version: 0.14.1
     # No cache: a release build reads nothing another workflow could write.
     use-cache: false
+    use-tool-cache: false
 - name: Install cargo-zigbuild, for the worker agents
+  if: runner.environment == 'github-hosted'
   uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
   with:
     # The version too: the agents it builds go inside the signed erpc.
+    tool: cargo-zigbuild@0.24.0
+- name: Install cargo-zigbuild under RUNNER_TEMP, for the worker agents (self-hosted Mac)
+  if: runner.environment == 'self-hosted'
+  uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+  env:
+    HOME: ${{ runner.temp }}/release-tools-home
+  with:
     tool: cargo-zigbuild@0.24.0
 - name: Build the worker agents erpc embeds
   shell: bash
