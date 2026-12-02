@@ -150,7 +150,7 @@ jobs:
       # rust-toolchain.toml selects 1.98.0 in this checkout.
       - name: install the pinned toolchain (self-hosted macOS)
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
-        run: rustup toolchain install 1.98.0 --profile minimal --component clippy,rustfmt
+        run: scripts/install-macos-toolchain.sh
       # What GitHub's macOS image gives the tests and the Mac must have too.
       # A missing one fails here, by name, instead of as a test failure.
       - name: check the self-hosted Mac has what the tests need
@@ -251,7 +251,7 @@ jobs:
           toolchain: 1.98.0
       - name: install the pinned toolchain (self-hosted macOS)
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
-        run: rustup toolchain install 1.98.0 --profile minimal --target x86_64-apple-darwin
+        run: scripts/install-macos-toolchain.sh
       - if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # use-tool-cache: false keeps zig out of the runner's shared tool cache

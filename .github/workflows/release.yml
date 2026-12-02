@@ -148,6 +148,10 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "$cargo_home/bin" >> "$GITHUB_PATH"
         shell: "bash"
+      - name: "Install the pinned toolchain and its targets (self-hosted Mac)"
+        if: "runner.environment == 'self-hosted'"
+        run: "scripts/install-macos-toolchain.sh"
+        shell: "bash"
       - name: "Install zig, for the worker agents"
         uses: "mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29"
         with:

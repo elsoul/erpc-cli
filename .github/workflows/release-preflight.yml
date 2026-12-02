@@ -93,9 +93,7 @@ jobs:
       # and rust-toolchain.toml selects 1.98.0 in this checkout.
       - name: install the pinned toolchain (self-hosted Mac)
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
-        env:
-          RELEASE_TARGET: ${{ matrix.target }}
-        run: rustup toolchain install 1.98.0 --profile minimal --target "$RELEASE_TARGET"
+        run: scripts/install-macos-toolchain.sh
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: 0.14.1

@@ -18,7 +18,8 @@
 #   - zig is not taken from or put into the runner's tool cache, and
 #     cargo-zigbuild is installed with HOME in $RUNNER_TEMP.
 # The checkout is clean, so target/ starts empty too. The toolchain is
-# rustup's 1.98.0 (rust-toolchain.toml); rustup verifies what it installs.
+# rustup's 1.98.0 (rust-toolchain.toml), in the machine's rustup, which CI
+# shares; rustup verifies what it downloads.
 - name: Isolate the build from the machine's shared state (self-hosted Mac)
   if: runner.environment == 'self-hosted'
   shell: bash
@@ -36,6 +37,10 @@
       echo "XDG_CONFIG_HOME=$RUNNER_TEMP/release-config"
     } >> "$GITHUB_ENV"
     echo "$cargo_home/bin" >> "$GITHUB_PATH"
+- name: Install the pinned toolchain and its targets (self-hosted Mac)
+  if: runner.environment == 'self-hosted'
+  shell: bash
+  run: scripts/install-macos-toolchain.sh
 - name: Install zig, for the worker agents
   uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
   with:
