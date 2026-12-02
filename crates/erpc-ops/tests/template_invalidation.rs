@@ -50,6 +50,11 @@ mod tests {
         let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
             .current_dir(root)
             .env("CARGO_TARGET_DIR", root.join("target"))
+            // What is checked is Cargo's own invalidation. A compiler wrapper
+            // such as sccache answered a rebuild after a nested template file
+            // was added with the compile from before it, which hid the file.
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
             .env_remove("CARGO_MAKEFLAGS")
             .env_remove("MAKEFLAGS")
             .args(arguments)

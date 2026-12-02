@@ -32,9 +32,20 @@ aarch64-unknown-linux-musl ubuntu-22.04-arm
 x86_64-apple-darwin macos-15-intel
 x86_64-pc-windows-msvc windows-2022
 x86_64-unknown-linux-musl ubuntu-22.04'
-  # Match the literal workflow expression.
+  [ "$pairs" = "$expected" ] || return 1
+  # The job runs on matrix.runner, or routes the macOS legs to the elsoul
+  # self-hosted Mac and falls back to matrix.runner (its conditions are
+  # checked by self-hosted-routing.test.sh). On the Mac the Intel archive
+  # runs under Rosetta 2, so the job must then refuse to run without it.
+  # Match the literal workflow text.
   # shellcheck disable=SC2016
-  [ "$pairs" = "$expected" ] && printf '%s\n' "$1" | grep -Fxq '    runs-on: ${{ matrix.runner }}'
+  if printf '%s\n' "$1" | grep -Fxq '    runs-on: ${{ matrix.runner }}'; then
+    return 0
+  fi
+  printf '%s\n' "$1" | grep -Fxq "        startsWith(matrix.runner, 'macos-')" \
+    && printf '%s\n' "$1" | grep -Fxq '        || matrix.runner' \
+    && printf '%s\n' "$1" | grep -Fxq "        if: runner.environment == 'self-hosted' && matrix.target == 'x86_64-apple-darwin'" \
+    && printf '%s\n' "$1" | grep -Fxq '          arch -x86_64 /usr/bin/true 2>/dev/null || {'
 }
 
 check_wiring() {
@@ -100,3 +111,9 @@ reject 'tagged smoke job must pair each target with its native runner' "$scratch
 
 swap_runners "$untagged" > "$scratch/wrong-untagged-runners.yml"
 reject 'untagged preflight must pair each target with its native runner' "$tagged" "$scratch/wrong-untagged-runners.yml"
+
+sed '/arch -x86_64 \/usr\/bin\/true/d' "$tagged" > "$scratch/no-tagged-rosetta.yml"
+reject 'tagged smoke job must pair each target with its native runner' "$scratch/no-tagged-rosetta.yml" "$untagged"
+
+sed '/arch -x86_64 \/usr\/bin\/true/d' "$untagged" > "$scratch/no-untagged-rosetta.yml"
+reject 'untagged preflight must pair each target with its native runner' "$tagged" "$scratch/no-untagged-rosetta.yml"
