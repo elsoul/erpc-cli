@@ -57,8 +57,9 @@ env:
 # is routing, and a fork's run waits for a maintainer's approval.
 # That runner is persistent and shared by two runner processes (two jobs at
 # a time). It has Rust stable through rustup, sccache as RUSTC_WRAPPER with
-# CARGO_INCREMENTAL=0, Node.js and npm, and the Command Line Tools; no
-# Homebrew and no Xcode.app. On it the jobs skip the GitHub cache, do not run
+# CARGO_INCREMENTAL=0, Node.js and npm, the Command Line Tools, Rosetta 2,
+# and Homebrew (/opt/homebrew, with gnupg and openssl@3); no Xcode.app. It
+# runs with LANG/LC_ALL=en_US.UTF-8. On it the jobs skip the GitHub cache, do not run
 # `rustup default` (rust-toolchain.toml selects the toolchain), install pinned
 # tools under $RUNNER_TEMP only, and print `sccache --show-stats` at the end.
 # The release build does not use sccache (.github/build-setup.yml).
