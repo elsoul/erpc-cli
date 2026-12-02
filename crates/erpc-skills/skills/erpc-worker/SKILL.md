@@ -427,7 +427,7 @@ postgres = true    # the app gets DATABASE_URL over the local socket, no passwor
 | Their apps on this machine | `erpc worker list` |
 | What erpc.toml describes and lacks | `erpc worker check` |
 | The wallet's SOL | `erpc worker key balance`; `erpc worker key send --to <PUBKEY> --sol <N>` moves it out |
-| Forget a server that is gone | `erpc worker delete --forget`; a line ended elsewhere: `--forget-line <ID>` on deploy or delete |
+| Forget a server that is gone | `erpc worker delete --forget` (an hourly VPS never reached goes once the account no longer has it, on a yes at a terminal); a line ended elsewhere: `--forget-line <ID>` on deploy or delete |
 
 - The firewall drops every inbound connection but SSH from the allow list, the app's
   `run.port` from `firewall.app_allow`, and a UDP Forwarding line's port (`--udp`) from the

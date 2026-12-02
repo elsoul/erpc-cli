@@ -623,7 +623,9 @@ pub(crate) enum Action {
         #[arg(long)]
         release_server: bool,
         /// Do not reach the server: the worker no longer runs there (the
-        /// server is gone, say), and the record goes without it.
+        /// server is gone, say), and the record goes without it. An hourly
+        /// server never reached goes only once the account you are signed
+        /// in to no longer has it, on your yes at a terminal.
         #[arg(long)]
         forget: bool,
         /// Take a data line off the record without ending it, by its id:
