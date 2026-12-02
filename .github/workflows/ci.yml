@@ -44,6 +44,23 @@ env:
 # Clearing the variable sends every job back to ubuntu-latest; nothing else
 # changes. The template jobs stay on ubuntu-latest: with the Rust cache they
 # finish there sooner than a cold build does on the runners.
+#
+# test (macos-latest) and gates-bash32 run on the elsoul self-hosted macOS
+# runner (Mac mini, labels self-hosted, macOS, ARM64) under the same
+# conditions: code from this repository, no dependency-update bot. Everything
+# else, a fork's pull request included, stays on macos-latest. Setting the
+# repository variable CI_MACOS_GITHUB_HOSTED to `true` sends both back to
+# macos-latest (the machine is on site only; use it when the runner is down).
+# Nothing in the workflow refuses a fork there: like the Linux routing, this
+# is routing, and a fork's run waits for a maintainer's approval.
+# That runner is persistent and shared by two runner processes (two jobs at
+# a time). It has Rust stable through rustup, sccache as RUSTC_WRAPPER with
+# CARGO_INCREMENTAL=0, Node.js and npm, and the Command Line Tools; no
+# Homebrew and no Xcode.app. On it the jobs skip the GitHub cache, do not run
+# `rustup default` (rust-toolchain.toml selects the toolchain), install pinned
+# tools under $RUNNER_TEMP only, and print `sccache --show-stats` at the end.
+# The worker-agents macOS leg stays on macos-15: it checks the image cargo-dist
+# builds the release on (scripts/tests/rebuild-runners.test.sh).
 jobs:
   fmt:
     name: rustfmt
@@ -101,24 +118,65 @@ jobs:
         && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
         && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
         && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
-        && vars.CI_SELF_HOSTED_LINUX || matrix.os
+        && vars.CI_SELF_HOSTED_LINUX
+        || matrix.os == 'macos-latest'
+        && vars.CI_MACOS_GITHUB_HOSTED != 'true'
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && fromJSON('["self-hosted","macOS","ARM64"]')
+        || matrix.os
       }}
+    env:
+      # Rust's own floor for aarch64-apple-darwin, written down so that every
+      # macOS build, here or on the self-hosted runner, targets the same one.
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.os == 'macos-latest' && '11.0' || '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: 1.98.0
           components: clippy
+      # The same pinned toolchain on the self-hosted macOS runner, without the
+      # `rustup default` the action above runs: that machine is shared, and
+      # rust-toolchain.toml selects 1.98.0 in this checkout.
+      - name: install the pinned toolchain (self-hosted macOS)
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        run: rustup toolchain install 1.98.0 --profile minimal --component clippy,rustfmt
       - if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # fallback: none, so that a version install-action does not list fails
       # here instead of being fetched without the listed SHA-256 check.
-      - uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
+        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
         with:
           tool: cargo-nextest@0.9.148
           fallback: none
+      # install-action writes to ~/.cargo/bin, which outlives the job on the
+      # self-hosted runner. There the same release, with the SHA-256
+      # install-action lists for it, goes under $RUNNER_TEMP instead.
+      - name: install cargo-nextest under RUNNER_TEMP (self-hosted macOS)
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        env:
+          NEXTEST_VERSION: "0.9.148"
+          NEXTEST_SHA256: "6c23b7fb4ca82c571fc8dfedbab45bfa773d45918f933170c85d21cd7f4b852b"
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/tools/bin"
+          mkdir -p "$bin"
+          curl -sSfL -o "$RUNNER_TEMP/cargo-nextest.tar.gz" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-universal-apple-darwin.tar.gz"
+          echo "${NEXTEST_SHA256}  $RUNNER_TEMP/cargo-nextest.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/cargo-nextest.tar.gz" -C "$bin" cargo-nextest
+          rm -f "$RUNNER_TEMP/cargo-nextest.tar.gz"
+          echo "$bin" >> "$GITHUB_PATH"
       # cargo-nextest runs the test binaries side by side, each test in a
       # process of its own, where cargo test runs the binaries one after
       # another. The same tests run either way.
@@ -143,6 +201,9 @@ jobs:
         run: |
           python3 crates/erpc-ssh/src/node-security-posture-test.py
           python3 -m unittest discover -s crates/erpc-ssh/tests -p test_security_updates.py
+      - name: sccache statistics (self-hosted macOS)
+        if: always() && runner.os == 'macOS' && runner.environment == 'self-hosted'
+        run: sccache --show-stats
 
   # The worker agents erpc embeds are cross-built with zig before every
   # release build (.github/build-setup.yml) on cargo-dist's four runners; both
@@ -416,7 +477,19 @@ jobs:
 
   gates-bash32:
     name: gates under bash 3.2 (macOS)
-    runs-on: macos-latest
+    runs-on: >-
+      ${{
+        vars.CI_MACOS_GITHUB_HOSTED != 'true'
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && fromJSON('["self-hosted","macOS","ARM64"]')
+        || 'macos-latest'
+      }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -425,7 +498,7 @@ jobs:
         run: |
           /bin/bash --version | head -1
           /bin/bash --version | head -1 | grep -q 'version 3\.2\.' || {
-            echo "macos-latest no longer ships bash 3.2; this job no longer tests what its name claims"
+            echo "this macOS runner no longer ships bash 3.2; this job no longer tests what its name claims"
             exit 1
           }
       - name: gates and their self-tests under /bin/bash

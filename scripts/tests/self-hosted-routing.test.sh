@@ -12,11 +12,19 @@
 #   - in release.yml only, ${{ matrix.runner }} over the `dist plan` matrix,
 #     whose runner set scripts/tests/rebuild-runners.test.sh ties to ci.yml's
 #     worker-agents matrix;
-#   - the self-hosted routing expression with exactly the conditions below
-#     and a GitHub-hosted fallback.
-# In a job routed through CI_SELF_HOSTED_LINUX, it expects a step that uses
-# an action named like a cache, or passes an input named cache*, to carry
-# exactly `if: runner.environment == 'github-hosted'`.
+#   - a self-hosted routing expression: one or more routes joined by ||,
+#     each with exactly the conditions below, then a GitHub-hosted fallback.
+#     A route ends in vars.CI_SELF_HOSTED_LINUX (the Linux runners) or in
+#     fromJSON('["self-hosted","macOS","ARM64"]') (the elsoul self-hosted
+#     macOS runner); in a job whose fallback is matrix.<key>, each route
+#     starts with `matrix.<key> == '<label>'`, a macos-* label for the
+#     macOS route and no macos-* label for the Linux one.
+# In a routed job, it expects a step that uses an action named like a cache,
+# or passes an input named cache*, to carry exactly
+# `if: runner.environment == 'github-hosted'`. In a job routed to the macOS
+# runner, a step that uses dtolnay/rust-toolchain (it runs `rustup default`)
+# or taiki-e/install-action (it writes to ~/.cargo/bin) must not run there:
+# the machine is persistent and shared.
 #
 # The current workflows must pass, and each weakened copy below must fail.
 #
@@ -55,6 +63,18 @@ REQUIRED = sorted(
         for ref in ("github.head_ref", "github.ref")
         for prefix in ("dependabot/", "renovate/")
     ]
+)
+# The macOS route: the same conditions without the Linux variable, plus a
+# switch that sends the jobs back to GitHub-hosted runners.
+MACOS_LABELS = "fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')"
+REQUIRED_MACOS = sorted(
+    [c for c in REQUIRED if c != "vars.CI_SELF_HOSTED_LINUX != ''"]
+    + ["vars.CI_MACOS_GITHUB_HOSTED != 'true'"]
+)
+NOT_ON_MACOS = ("dtolnay/rust-toolchain", "taiki-e/install-action")
+OFF_MACOS_SELF_HOSTED = (
+    "runner.environment == 'github-hosted'",
+    "runner.os != 'macOS' || runner.environment == 'github-hosted'",
 )
 DIST_PLAN_MATRIX = "${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}"
 HOSTED_ONLY = ("runner.environment == 'github-hosted'", "${{ runner.environment == 'github-hosted' }}")
@@ -139,10 +159,10 @@ def hosted_label(value, body):
 
 def problems(files):
     found = []
-    routed = 0
+    routed, routed_macos = 0, 0
     for path, text in sorted(files.items()):
         text = code(text)
-        read_runs_on, read_mentions = 0, 0
+        read_runs_on, read_mentions, read_macos = 0, 0, 0
         for name, body in jobs(text):
             where = f"{path}: job {name}"
             value = runs_on(body)
@@ -150,6 +170,7 @@ def problems(files):
                 continue
             read_runs_on += 1
             read_mentions += value.count("CI_SELF_HOSTED_LINUX")
+            read_macos += value.count(MACOS_LABELS)
             if value == "":
                 found.append(f"{where}: runs-on is a list or mapping, which this check does not accept")
                 continue
@@ -159,7 +180,7 @@ def problems(files):
                     found.append(f"{where}: runs-on {value!r} is not a GitHub-hosted label")
                 continue
             inner = expr[1].strip()
-            if "CI_SELF_HOSTED_LINUX" not in inner:
+            if "CI_SELF_HOSTED_LINUX" not in inner and MACOS_LABELS not in inner:
                 if (
                     path.endswith("/release.yml")
                     and inner == "matrix.runner"
@@ -169,37 +190,70 @@ def problems(files):
                 if not re.fullmatch(r"matrix\.[A-Za-z0-9_-]+", inner) or not hosted_label(inner, body):
                     found.append(f"{where}: runs-on {value!r} does not resolve to GitHub-hosted labels only")
                 continue
-            routed += 1
             either = split_top(inner, "||")
-            if len(either) != 2:
-                found.append(f"{where}: runs-on must be `<conditions> && vars.CI_SELF_HOSTED_LINUX || <hosted label>`")
+            if len(either) < 2:
+                found.append(f"{where}: runs-on must be `<conditions> && <runner> || ... || <hosted label>`")
                 continue
-            clauses, fallback = split_top(either[0], "&&"), either[1]
+            routes, fallback = either[:-1], either[-1]
             if not hosted_label(fallback, body):
                 found.append(f"{where}: the fallback {fallback!r} is not a GitHub-hosted label")
-            if clauses[-1] != "vars.CI_SELF_HOSTED_LINUX":
-                found.append(f"{where}: the label routed to is not vars.CI_SELF_HOSTED_LINUX")
-            clauses = clauses[:-1]
-            if clauses and re.fullmatch(r"matrix\.[A-Za-z0-9_-]+ == '[^']*'", clauses[0]):
-                clauses = clauses[1:]
-            if sorted(clauses) != REQUIRED:
-                missing = sorted(set(REQUIRED) - set(clauses))
-                extra = sorted(set(clauses) - set(REQUIRED))
-                found.append(f"{where}: routing conditions differ (missing {missing}, unexpected {extra})")
+            by_matrix = re.fullmatch(r"matrix\.([A-Za-z0-9_-]+)", fallback)
+            kinds = []
+            for route in routes:
+                clauses = split_top(route, "&&")
+                if clauses[-1] == "vars.CI_SELF_HOSTED_LINUX":
+                    kind, required = "linux", REQUIRED
+                elif clauses[-1] == MACOS_LABELS:
+                    kind, required = "macos", REQUIRED_MACOS
+                else:
+                    found.append(f"{where}: a route ends in {clauses[-1]!r}, not vars.CI_SELF_HOSTED_LINUX or {MACOS_LABELS}")
+                    continue
+                kinds.append(kind)
+                clauses = clauses[:-1]
+                guard = clauses and re.fullmatch(r"matrix\.([A-Za-z0-9_-]+) == '([^']*)'", clauses[0])
+                if guard:
+                    clauses = clauses[1:]
+                    if not by_matrix or guard[1] != by_matrix[1]:
+                        found.append(f"{where}: the {kind} route's matrix guard does not test the fallback's key")
+                    elif guard[2] not in (matrix_values(body, guard[1]) or []):
+                        found.append(f"{where}: the {kind} route's matrix guard names no value of the matrix")
+                    elif (kind == "macos") != guard[2].startswith("macos-"):
+                        found.append(f"{where}: the {kind} route's matrix guard {guard[2]!r} is the wrong OS")
+                elif by_matrix:
+                    found.append(f"{where}: the {kind} route has no matrix guard, so every matrix leg takes it")
+                if sorted(clauses) != required:
+                    missing = sorted(set(required) - set(clauses))
+                    extra = sorted(set(clauses) - set(required))
+                    found.append(f"{where}: {kind} routing conditions differ (missing {missing}, unexpected {extra})")
+            if len(kinds) != len(set(kinds)):
+                found.append(f"{where}: the same runners are routed to twice")
+            if "linux" in kinds:
+                routed += 1
+            if "macos" in kinds:
+                routed_macos += 1
             for step in re.split(r"^      - ", body, flags=re.M)[1:]:
                 uses = re.search(r"^(?:      )?\s*uses:[ \t]*['\"]?([^'\"\s]+)", step, re.M)
-                caches = (uses and re.search("cache", uses[1], re.I)) or re.search(r"^\s+cache[A-Za-z-]*:", step, re.M)
-                if not caches:
-                    continue
                 cond = re.search(r"^(?:\s*)if:[ \t]*(.*?)[ \t]*$", step, re.M)
-                if not cond or cond[1] not in HOSTED_ONLY:
+                caches = (uses and re.search("cache", uses[1], re.I)) or re.search(r"^\s+cache[A-Za-z-]*:", step, re.M)
+                if caches and (not cond or cond[1] not in HOSTED_ONLY):
                     found.append(f"{where}: a cache step can run on the self-hosted runners")
+                if (
+                    "macos" in kinds
+                    and uses
+                    and uses[1].split("@")[0] in NOT_ON_MACOS
+                    and (not cond or cond[1] not in OFF_MACOS_SELF_HOSTED)
+                ):
+                    found.append(f"{where}: {uses[1].split('@')[0]} can run on the self-hosted macOS runner")
         if len(re.findall(r"^\s*-?\s*runs-on:", text, re.M)) != read_runs_on:
             found.append(f"{path}: has a runs-on this check cannot read")
         if text.count("CI_SELF_HOSTED_LINUX") != read_mentions:
             found.append(f"{path}: mentions CI_SELF_HOSTED_LINUX outside a runs-on this check read")
+        if text.count(MACOS_LABELS) != read_macos:
+            found.append(f"{path}: names the self-hosted macOS labels outside a runs-on this check read")
     if not routed:
         found.append("no job is routed through CI_SELF_HOSTED_LINUX; update this check with the workflows")
+    if not routed_macos:
+        found.append("no job is routed to the self-hosted macOS runner; update this check with the workflows")
     return found
 
 
@@ -235,7 +289,38 @@ bad = {
     "clippy falls back to the runners": mutated(
         CI, "&& vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'", "&& vars.CI_SELF_HOSTED_LINUX || vars.CI_SELF_HOSTED_LINUX"),
     "test falls back to the runners": mutated(
-        CI, "&& vars.CI_SELF_HOSTED_LINUX || matrix.os", "&& vars.CI_SELF_HOSTED_LINUX || vars.CI_SELF_HOSTED_LINUX"),
+        CI, "        || matrix.os\n", "        || vars.CI_SELF_HOSTED_LINUX\n"),
+    "macOS kill switch dropped": mutated(CI, "        && vars.CI_MACOS_GITHUB_HOSTED != 'true'\n", "", 1),
+    "macOS fork condition dropped": mutated(
+        CI, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.triggering_actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.sender.login)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.pull_request.user.login)\n"
+            "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
+            "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
+            "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'",
+        "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.triggering_actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.sender.login)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.pull_request.user.login)\n"
+            "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
+            "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
+            "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'"),
+    "macOS job falls back to the runner": mutated(
+        CI, "        || 'macos-latest'\n", "        || fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n"),
+    "macOS route sends Windows to the Mac": mutated(
+        CI, "        || matrix.os == 'macos-latest'\n", "        || matrix.os == 'windows-latest'\n"),
+    "macOS route without its matrix guard": mutated(CI, "        || matrix.os == 'macos-latest'\n        && ", "        || "),
+    "macOS route to a bare self-hosted label": mutated(
+        CI, "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || matrix.os",
+        "        && 'self-hosted'\n        || matrix.os"),
+    "rust-toolchain runs on the Mac": mutated(
+        CI, "      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'\n        uses: dtolnay/rust-toolchain@",
+        "      - uses: dtolnay/rust-toolchain@", 1),
+    "install-action runs on the Mac": mutated(
+        CI, "      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'\n        uses: taiki-e/install-action@",
+        "      - if: runner.os != 'Windows'\n        uses: taiki-e/install-action@", 1),
     "a runner label in the routed matrix": mutated(
         CI, "os: [ubuntu-latest, macos-latest, windows-latest]", "os: [ubuntu-latest, macos-latest, windows-latest, self-hosted]"),
     "a runner label in a hosted matrix": mutated(
