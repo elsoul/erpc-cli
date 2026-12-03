@@ -159,12 +159,12 @@ jobs:
           "use-tool-cache": false
           "version": "0.14.1"
       - name: "Install cargo-zigbuild, for the worker agents"
-        uses: "taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177"
+        uses: "taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f"
         if: "runner.environment == 'github-hosted'"
         with:
           "tool": "cargo-zigbuild@0.24.0"
       - name: "Install cargo-zigbuild under RUNNER_TEMP, for the worker agents (self-hosted Mac)"
-        uses: "taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177"
+        uses: "taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f"
         if: "runner.environment == 'self-hosted'"
         with:
           "tool": "cargo-zigbuild@0.24.0"
