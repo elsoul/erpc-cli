@@ -240,7 +240,7 @@ services listed below.
 | `dashboard.erpc.global` | opened in the browser for signup and payment setup | none |
 | `erpc.global` | project home page, linked from package metadata | none |
 | `solana-snapshot-*.erpc.global` | snapshot mirrors | none |
-| `install.erpc.global` | installer script | none |
+| `install.erpc.global` | installer script, and its `/.well-known/security.txt` contact file | none |
 | the Sentry ingest host its DSN names: `o*.ingest.sentry.io`, `o*.ingest.de.sentry.io` or `o*.ingest.us.sentry.io` (`WORKER_REPORT_HOST_PATTERNS`; the worker refuses a DSN naming any other host) | installer worker error reports, only when its `SENTRY_DSN` secret is set ([Install counts](install-counts.md#error-reports)); the `erpc` CLI sends nothing there | the DSN's public key |
 | `github.com`, `api.github.com` | releases, attestations, the pinned restic `erpc backup` installs | none |
 | `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | release artifact downloads | none |
@@ -355,6 +355,7 @@ an instruction a reader will run.
 | `semver.org` | `CHANGELOG.md` |
 | `elsoul.nl` | `NOTICE` |
 | `docs.rs` | Exact dotenvy library source used to qualify the separate AQA publisher credential-loading behavior; documentation only |
+| `labo.elsoul.nl` | ELSOUL LABO B.V.'s vulnerability disclosure policy, linked from `SECURITY.md` |
 | `axodotdev.github.io` | the cargo-dist configuration comment |
 | `docs.github.com` | contributor documentation |
 | `reuse.software` | licensing documentation |

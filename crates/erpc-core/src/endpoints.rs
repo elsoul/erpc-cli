@@ -129,6 +129,7 @@ pub const DOCUMENTATION_HOSTS: &[&str] = &[
     "keepachangelog.com",
     "semver.org",
     "elsoul.nl",
+    "labo.elsoul.nl",
     // The chains' own documentation, linked from the assistant's skills.
     "docs.arc.io",
     "docs.anza.xyz",
