@@ -19,6 +19,22 @@ const MAX_FILES = 40;
 
 /** The branch prefix of the maintenance agent's own fix pull requests. */
 export const FIX_BRANCH_PREFIX = "maintenance-fix/";
+// Past this many fix branches the list is not trusted to be complete.
+const MAX_FIX_BRANCHES = 200;
+
+/**
+ * The dependency PR numbers that have a fix branch, from the branch names
+ * maintenance-fix/<number>-<sha>. These are refs of this repository, so a
+ * fork's branches are not among them. A branch left by a closed fix PR still
+ * counts, so a rejected fix is not tried again.
+ *
+ * @param {Array<{ ref: string }>} refs
+ */
+export function fixBranchesFor(refs) {
+  const pattern = new RegExp(`^refs/heads/${FIX_BRANCH_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(\\d+)-[0-9a-f]+$`);
+  const numbers = refs.map((ref) => pattern.exec(ref.ref ?? "")).filter(Boolean).map((match) => Number(match[1]));
+  return [...new Set(numbers)].sort((a, b) => a - b);
+}
 
 /** @param {string | undefined} value comma- or newline-separated */
 export function splitList(value) {
@@ -56,14 +72,10 @@ export async function collect(gh, config) {
   const branch = await gh.get(gh.repo(`/branches/${encodeURIComponent(base)}`));
   const open = await gh.list(gh.repo(`/pulls?state=open&base=${encodeURIComponent(base)}`));
   const matching = open.filter((pr) => isDependencyPr(pr, config, gh.repository));
-  // The dependency PRs that already have an open fix PR, from the fix
-  // branch's name, maintenance-fix/<number>-<sha>. Only branches in this
-  // repository count: a fork could name a branch anything.
-  const fixed = open
-    .filter((pr) => pr.head?.repo?.full_name?.toLowerCase() === gh.repository.toLowerCase())
-    .map((pr) => /^maintenance-fix\/(\d+)-[0-9a-f]+$/.exec(pr.head?.ref ?? ""))
-    .filter(Boolean)
-    .map((match) => Number(match[1]));
+  // Read from the repository's own refs, not from the open PR list, which
+  // a fork can flood. Not paginated: the endpoint answers every match.
+  const fixRefs = await gh.get(gh.repo(`/git/matching-refs/heads/${FIX_BRANCH_PREFIX}`));
+  if (!Array.isArray(fixRefs)) throw new Error("GitHub did not answer a list of fix branches");
 
   const prs = [];
   for (const summary of matching.slice(0, MAX_PRS)) {
@@ -77,7 +89,8 @@ export async function collect(gh, config) {
     base_sha: branch.commit.sha,
     open_dependency_prs: matching.length,
     truncated: matching.length > MAX_PRS,
-    open_fix_prs_for: [...new Set(fixed)].sort((a, b) => a - b),
+    fix_branches_for: fixBranchesFor(fixRefs),
+    fix_branches_complete: fixRefs.length < MAX_FIX_BRANCHES,
     prs,
   };
 }
@@ -127,7 +140,9 @@ async function collectOne(gh, number, base) {
     // The PR's base commit is how far behind it was built; behind_by is
     // how many commits the default branch has gained since.
     commits_behind_base: compare.behind_by,
-    changed_files: files.map((file) => file.filename),
+    // Both names of a renamed file, so a move out of a directory still
+    // shows the directory.
+    changed_files: [...new Set(files.flatMap((file) => [file.filename, file.previous_filename].filter(Boolean)))],
     // At the cap, the list may be incomplete.
     changed_files_complete: files.length < MAX_FILES,
     body: boundInput(pr.body, MAX_BODY_CHARS),

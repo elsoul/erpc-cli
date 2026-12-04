@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 
 import { plain } from "../../src/text.mjs";
-import { collect, FIX_BRANCH_PREFIX, splitList } from "./collect.mjs";
+import { collect, splitList } from "./collect.mjs";
 
 export const name = "dependency-prs";
 export const title = "Maintenance report: dependency pull requests";
@@ -128,38 +128,55 @@ export const MAX_FIXES = 2;
 
 /**
  * Paths a fix candidate's own changes may not touch: workflows and actions
- * are release and signing paths, and the GitHub App that opens fix PRs
- * cannot push them.
+ * are release and signing paths, which no automated fix should change.
  */
 const NOT_FIXABLE_PATHS = [".github/"];
 
 /**
- * The dependency PRs the fix stage may try, chosen by code from the
- * collected facts and the verdict enum. The model's words play no part:
- * only its verdict, which is one of VERDICTS.
+ * Mergeability GitHub reports once it has computed it, without a conflict.
+ * Anything else, including "unknown" while it is still computing, is not
+ * a candidate.
+ */
+const MERGEABLE_STATES = ["clean", "blocked", "unstable", "has_hooks", "behind"];
+
+/**
+ * The dependency PRs a fix stage may try: the model's verdict, filtered by
+ * code against the collected facts. Only the verdict, one of VERDICTS, is
+ * read from the answer; its words play no part.
  *
- * A PR is a candidate when the model says it needs a code change, its
- * branch is in this repository (collection checks that), its complete list
- * of changed files touches no workflow or action, it has no merge conflict,
- * and no open fix PR exists for it. Lowest numbers first, at most `max`.
+ * A PR is a candidate when all of these hold:
+ * - the model says it needs a code change;
+ * - one of its own Actions jobs failed (collection read a failed log), so a
+ *   green PR is never one, whatever the model says;
+ * - its branch is in this repository (collection checks that);
+ * - its complete list of changed files, with the old name of every renamed
+ *   file, touches nothing under .github/;
+ * - GitHub has computed that it merges without a conflict;
+ * - it is not a draft;
+ * - no fix branch exists for it, and the list of fix branches is complete.
  *
- * @param {{ prs: Array<{ number: number, changed_files: string[], changed_files_complete?: boolean, mergeable_state?: string, draft?: boolean }>, open_fix_prs_for?: number[] }} collected
+ * Lowest numbers first, at most `max`.
+ *
+ * @param {{ prs: Array<{ number: number, changed_files: string[], changed_files_complete?: boolean, mergeable?: boolean | null, mergeable_state?: string, draft?: boolean, failed_logs?: unknown[] }>, fix_branches_for?: number[], fix_branches_complete?: boolean }} collected
  * @param {Parameters<typeof assess>[1]} answer
  * @param {{ max?: number }} [opts]
  * @returns {number[]}
  */
 export function fixCandidates(collected, answer, { max = MAX_FIXES } = {}) {
+  if (collected.fix_branches_complete !== true) return [];
   const known = new Map(collected.prs.map((pr) => [pr.number, pr]));
-  const fixing = new Set(collected.open_fix_prs_for ?? []);
+  const fixing = new Set(collected.fix_branches_for ?? []);
   return assess(collected, answer)
     .filter((row) => row.verdict === "needs_code_change")
     .map((row) => known.get(row.number))
     .filter(
       (pr) =>
+        (pr.failed_logs ?? []).length > 0 &&
         pr.changed_files_complete === true &&
         !pr.changed_files.some((file) => NOT_FIXABLE_PATHS.some((path) => file.startsWith(path))) &&
-        pr.mergeable_state !== "dirty" &&
-        !pr.draft &&
+        pr.mergeable === true &&
+        MERGEABLE_STATES.includes(pr.mergeable_state) &&
+        pr.draft === false &&
         !fixing.has(pr.number),
     )
     .map((pr) => pr.number)
@@ -173,7 +190,7 @@ export function fixCandidates(collected, answer, { max = MAX_FIXES } = {}) {
  *
  * @param {ReturnType<typeof collect> extends Promise<infer T> ? T : never} collected
  * @param {{ overview: string, prs: Array<{ number: number, verdict: string, summary: string, cause: string, next_step: string }> }} answer
- * @param {{ runUrl?: string, model?: string, fixing?: boolean }} meta
+ * @param {{ runUrl?: string, model?: string }} meta
  */
 export function render(collected, answer, meta = {}) {
   const known = new Map(collected.prs.map((pr) => [pr.number, pr]));
@@ -199,9 +216,7 @@ export function render(collected, answer, meta = {}) {
     if (candidates.length > 0) {
       const list = candidates.map((number) => `#${number}`).join(", ");
       lines.push(
-        meta.fixing
-          ? `Will try to fix: ${list}. Each fix is opened as a pull request on a \`${FIX_BRANCH_PREFIX}\` branch for a person to approve.`
-          : `Fix candidates: ${list}. Chosen by code from the verdicts: a code change is needed, the PR changes no workflow or action, and it has no conflict and no open fix PR.`,
+        `Fix candidates: ${list}. The model's verdict, filtered by code: a job failed, the PR changes no workflow or action, it merges without a conflict, and it has no fix branch. Nothing acts on them yet.`,
       );
       lines.push("");
     }

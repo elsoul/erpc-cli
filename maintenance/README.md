@@ -16,13 +16,21 @@ pull requests (any bot, chosen by author and branch prefix) that says, for
 each one, whether it is ready, stale, broken by the update, a major upgrade
 to decide, superseded, or needs a closer look.
 
-The report also names **fix candidates**, chosen by code, not by the model.
-A candidate is a PR the model judged to need a code change, whose branch is
-in this repository, whose complete list of changed files touches nothing
-under `.github/`, and that has no merge conflict and no open fix PR on a
-`maintenance-fix/<number>-<sha>` branch. There are at most two per run. No
-stage acts on them yet: a later fix stage will open a fix PR for a person to
-approve.
+The report also names **fix candidates**: the model's verdict, filtered by
+code (`fixCandidates`). A candidate is a PR the model judged to need a code
+change, with all of these true:
+
+- one of its Actions jobs failed;
+- its branch is in this repository;
+- its complete list of changed files, with the old name of every renamed
+  file, touches nothing under `.github/`;
+- GitHub has computed that it merges without a conflict;
+- it is not a draft;
+- no `maintenance-fix/<number>-<sha>` branch exists for it, read from the
+  repository's refs.
+
+There are at most two per run. No stage acts on them yet: a later fix stage
+will open a fix PR for a person to approve.
 
 ## How a run works
 
