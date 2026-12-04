@@ -18,7 +18,9 @@
 # Two scoped lists sit beside them: NODE_HOSTS, allowed only in the
 # templates and catalogs a node runs, and WORKER_REPORT_HOST_PATTERNS, the
 # Sentry ingest hosts allowed only in installer/ files that are not prose,
-# where the installer Worker reports its errors. Only HOST_PATTERNS pairs
+# where the installer Worker reports its errors. CI_HOSTS are allowed only in
+# maintenance/ and .github/ files that are not prose: the scheduled
+# maintenance workflows reach them, erpc never does. Only HOST_PATTERNS pairs
 # may pin a host that contains an expression.
 #
 # Earlier versions of this gate tried to tell a documentation link from an
@@ -237,13 +239,15 @@ doc_hosts=$(read_consts DOCUMENTATION_HOSTS | extract_hosts)
 # Hosts the node reaches, accepted only in the templates erpc carries for it.
 node_hosts=$(read_consts NODE_HOSTS | extract_hosts)
 eth_validator_hosts=$(read_consts ETH_VALIDATOR_LOCAL_HOSTS | extract_hosts)
+# Hosts the maintenance workflows reach from CI, accepted only in their files.
+ci_hosts=$(read_consts CI_HOSTS | extract_hosts)
 all_consts=$(read_consts ALL)
 # Service hosts exclude documentation and the separately scoped node lists.
 # No `|| <fallback>`: grep exits 1 when it selects nothing, and a fallback
 # here would quietly make every declared host, documentation hosts included,
 # allowed in code. An empty result is caught by the tripwire below instead.
 service_hosts=$(printf '%s\n' "$all_consts" | extract_hosts \
-  | grep -vxF "$(printf '%s\n%s\n%s\n' "$doc_hosts" "$node_hosts" "$eth_validator_hosts")")
+  | grep -vxF "$(printf '%s\n%s\n%s\n%s\n' "$doc_hosts" "$node_hosts" "$eth_validator_hosts" "$ci_hosts")")
 extract_pairs() { grep -oE '\("[A-Za-z0-9.-]+",[[:space:]]*"[A-Za-z0-9.-]+"\)' \
   | sed -E 's/^\("([^"]+)",[[:space:]]*"([^"]+)"\)$/\1	\2/'; }
 # Pairs are read from their own lists, never from every const: a pair list
@@ -345,7 +349,7 @@ EOF
   return 1
 }
 
-# $1 host, $2 "prose", "code", "node" or "worker"
+# $1 host, $2 "prose", "code", "node", "worker" or "ci"
 host_allowed() {
   local host="$1" kind="$2" a
   host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
@@ -368,6 +372,13 @@ EOF
   host_matches_pairs "$host" "$patterns" && return 0
   if [ "$kind" = worker ] && host_matches_pairs "$host" "$worker_patterns"; then
     return 0
+  fi
+  if [ "$kind" = ci ]; then
+    while IFS= read -r a; do
+      [ -n "$a" ] && [ "$host" = "$a" ] && return 0
+    done <<EOF
+$ci_hosts
+EOF
   fi
   return 1
 }
@@ -969,6 +980,7 @@ for f in "${files[@]}"; do
   if [[ "$f" =~ $prose_re ]]; then kind=prose
   elif [[ "$f" =~ $node_re ]]; then kind=node
   elif [[ "$f" =~ ^installer/ ]]; then kind=worker
+  elif [[ "$f" =~ ^(maintenance|\.github)/ ]]; then kind=ci
   else kind=code; fi
 
   # The file is read with cat, which passes every byte and fails only when

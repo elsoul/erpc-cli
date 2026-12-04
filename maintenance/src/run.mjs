@@ -21,13 +21,11 @@
  * noticeLines(collected, answer). See maintenance/README.md.
  */
 
-import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { askForJson, DEFAULT_MODEL, prepareFederation } from "./claude.mjs";
-import { isWebhookUrl, payload, postNotice } from "./discord.mjs";
 import { GitHub } from "./github.mjs";
-import { upsertReport } from "./report.mjs";
+import { publishReport, webhookFrom } from "./publish.mjs";
 
 const TASKS = {
   "dependency-prs": () => import("../tasks/dependency-prs/index.mjs"),
@@ -59,6 +57,7 @@ async function main(argv) {
   }
 
   const dryRun = flags.includes("--dry-run");
+  const webhook = webhookFrom(process.env);
   const collected = JSON.parse(readFileSync(file, "utf8"));
   if (collected.task !== task.name || collected.repository !== repository) {
     throw new Error("the collected data is for another task or repository");
@@ -75,48 +74,25 @@ async function main(argv) {
   console.log(
     `usage: ${answer.usage.input_tokens} input, ${answer.usage.output_tokens} output tokens`,
   );
-  const runUrl =
-    process.env.GITHUB_SERVER_URL && process.env.GITHUB_RUN_ID
-      ? `${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`
-      : undefined;
+  const serverUrl = process.env.GITHUB_SERVER_URL || "https://github.com";
+  const runUrl = process.env.GITHUB_RUN_ID
+    ? `${serverUrl}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`
+    : undefined;
   const body = task.render(collected, answer.json, { runUrl, model: answer.model });
-  const webhook = process.env.DISCORD_WEBHOOK_URL ?? "";
-  if (webhook && !isWebhookUrl(webhook)) {
-    // Checked before anything is written, so a bad secret fails the run early.
-    throw new Error("DISCORD_WEBHOOK_URL does not have Discord's webhook form");
-  }
-  const notice = (issueUrl) =>
-    payload({
-      title: `${task.title}: ${repository}`,
-      url: issueUrl,
-      lines: task.noticeLines(collected, answer.json),
-      footer: "Verdicts are Claude's reading of CI results: check the report before acting.",
-    });
-
-  if (dryRun) {
-    console.log(`\n--- ${task.title} (dry run, not posted) ---\n`);
-    // In Actions, a log line starting with :: is a command to the runner;
-    // the model's words must not be able to issue one.
-    const stop = randomUUID();
-    if (process.env.GITHUB_ACTIONS === "true") console.log(`::stop-commands::${stop}`);
-    console.log(body);
-    if (task.noticeLines) {
-      const where = webhook ? "would be posted to the configured webhook" : "no webhook is configured";
-      console.log(`\n--- Discord notice (${where}) ---\n`);
-      console.log(JSON.stringify(notice(`${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}/issues`), null, 1));
-    }
-    if (process.env.GITHUB_ACTIONS === "true") console.log(`::${stop}::`);
-    return;
-  }
-  const issue = await upsertReport(gh, { key: task.name, title: task.title, body });
-  console.log(`${issue.action} issue #${issue.number}`);
-  if (process.env.GITHUB_STEP_SUMMARY) {
+  const { issue } = await publishReport({
+    task,
+    repository,
+    collected,
+    answer: answer.json,
+    body,
+    webhook,
+    dryRun,
+    gh,
+    serverUrl,
+    inActions: process.env.GITHUB_ACTIONS === "true",
+  });
+  if (issue && process.env.GITHUB_STEP_SUMMARY) {
     writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${task.title}: #${issue.number}\n`, { flag: "a" });
-  }
-  if (webhook && task.noticeLines) {
-    const issueUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}/issues/${issue.number}`;
-    await postNotice(webhook, notice(issueUrl));
-    console.log("posted the Discord notice");
   }
 }
 

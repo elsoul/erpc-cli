@@ -38,7 +38,10 @@ What bounds a run:
 
 - **No stored Anthropic or GitHub secret.** No Anthropic API key and no
   personal access token exist anywhere. The one optional secret is the
-  Discord webhook URL, which can only post to its own channel. The Anthropic token is minted per run under a federation
+  Discord webhook URL: whoever holds it can post to, and edit or delete
+  the webhook of, one channel, and nothing else. It is checked before
+  Claude is asked, so a malformed value fails the run before it costs or
+  writes anything. The Anthropic token is minted per run under a federation
   rule that matches one repository's `main`, the `schedule` and
   `workflow_dispatch` events, and workflow files named
   `maintenance-agent-*.yml`. The GitHub token is the job's own, limited by
@@ -56,7 +59,10 @@ What bounds a run:
   and issue link are built by the task's code (`noticeLines`), mentions are
   switched off with `allowed_mentions`, and the webhook URL is checked
   against Discord's form and never printed
-  ([`src/discord.mjs`](src/discord.mjs)).
+  ([`src/discord.mjs`](src/discord.mjs)). `discord.com` is declared in
+  `CI_HOSTS` (`crates/erpc-core/src/endpoints.rs`): the endpoint gate
+  accepts it only in `maintenance/` and `.github/`, and erpc never
+  contacts it.
 - **Untrusted input is bounded.** Bodies, titles and log tails are cut to
   fixed sizes and stripped of terminal escapes and invisible characters
   before Claude sees them, and are passed as data inside a delimited block.
