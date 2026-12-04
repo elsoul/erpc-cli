@@ -5,7 +5,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import { collect, isDependencyPr, splitList } from "../tasks/dependency-prs/collect.mjs";
-import { configFrom, render, schema, system, VERDICTS } from "../tasks/dependency-prs/index.mjs";
+import { configFrom, noticeLines, render, schema, system, VERDICTS } from "../tasks/dependency-prs/index.mjs";
 
 const collected = {
   task: "dependency-prs",
@@ -87,6 +87,24 @@ test("the report shows only collected PRs, once each, and flags any the answer s
   assert.ok(body.includes("| #8 | Not assessed |"));
   assert.ok(body.indexOf("| #3 |") < body.indexOf("| #5 |"), "worst verdict first");
   assert.ok(!/@[a-z]/.test(body), "the PR title's mention is neutralised");
+});
+
+test("the chat notice counts verdicts and carries none of the model's words", () => {
+  const lines = noticeLines(collected, {
+    overview: "@everyone see https://erpc.global/x",
+    prs: [
+      { number: 5, verdict: "ready", summary: "@everyone", cause: "", next_step: "https://erpc.global/x" },
+      { number: 3, verdict: "needs_code_change", summary: "breaks", cause: "", next_step: "" },
+      { number: 999, verdict: "ready", summary: "invented", cause: "", next_step: "" },
+    ],
+  });
+  assert.deepEqual(lines, [
+    "3 open dependency pull requests:",
+    "- Needs a code change: 1",
+    "- Ready to review: 1",
+    "- Not assessed: 1",
+  ]);
+  assert.deepEqual(noticeLines({ prs: [] }, { prs: [] }), ["No open dependency pull requests."]);
 });
 
 test("the schema and prompt agree on the verdicts", () => {

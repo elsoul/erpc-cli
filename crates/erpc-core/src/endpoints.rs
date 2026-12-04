@@ -70,6 +70,17 @@ pub const TOOLING_HOSTS: &[&str] = &[
     "api.anthropic.com",
 ];
 
+/// Hosts the scheduled maintenance workflows (`maintenance/`, `.github/`)
+/// contact from CI, and erpc never does. [`all_hosts`] leaves them out, so
+/// [`ensure_service_url`] and [`is_allowed_host`] refuse them, and the
+/// endpoint gate accepts them only in `maintenance/` and `.github/` files
+/// that are not prose.
+pub const CI_HOSTS: &[&str] = &[
+    // The Discord incoming webhook the maintenance workflow posts its
+    // report notice to.
+    "discord.com",
+];
+
 /// Solana public observations. The legacy native transaction helper uses only
 /// testnet; the registration observer reads both clusters without signing.
 /// No ERPC credential is sent.
@@ -747,6 +758,7 @@ mod tests {
             .chain(super::NODE_HOSTS.iter().copied())
             .chain(super::ETH_VALIDATOR_LOCAL_HOSTS.iter().copied())
             .chain(super::ADDRESS_ECHO_HOSTS.iter().copied())
+            .chain(super::CI_HOSTS.iter().copied())
             .filter(|h| !doc.contains(&format!("`{h}`")))
             .collect();
         for (prefix, suffix) in super::HOST_PATTERNS
@@ -788,6 +800,22 @@ mod tests {
         for h in super::ADDRESS_ECHO_HOSTS {
             assert!(
                 super::ensure_service_url(&format!("https://{h}/")).is_err(),
+                "{h} passes as an erpc destination"
+            );
+        }
+    }
+
+    /// The maintenance workflows' hosts are reached from CI, never by erpc.
+    #[test]
+    fn ci_hosts_are_not_erpc_destinations() {
+        for h in super::CI_HOSTS {
+            assert!(
+                !all_hosts().contains(h),
+                "{h} is both a CI host and an erpc destination"
+            );
+            assert!(!is_allowed_host(h), "{h} is allowed for erpc");
+            assert!(
+                super::ensure_service_url(&format!("https://{h}/api/webhooks/1/x")).is_err(),
                 "{h} passes as an erpc destination"
             );
         }

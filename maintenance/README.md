@@ -30,12 +30,18 @@ both through the composite action
    exchanges the job's GitHub OIDC token for a short-lived Anthropic token
    (Workload Identity Federation), sends the collected data to Claude with a
    fixed JSON schema, and creates or rewrites one issue that carries the
-   task's marker and was opened by `github-actions[bot]`.
+   task's marker and was opened by `github-actions[bot]`. If the caller
+   passes a Discord webhook, it then posts a notice that links the issue,
+   because GitHub notifies no one when an issue's body is edited.
 
 What bounds a run:
 
-- **No stored secret.** No Anthropic API key and no personal access token
-  exist anywhere. The Anthropic token is minted per run under a federation
+- **No stored Anthropic or GitHub secret.** No Anthropic API key and no
+  personal access token exist anywhere. The one optional secret is the
+  Discord webhook URL: whoever holds it can post to, and edit or delete
+  the webhook of, one channel, and nothing else. It is checked before
+  Claude is asked, so a malformed value fails the run before it costs or
+  writes anything. The Anthropic token is minted per run under a federation
   rule that matches one repository's `main`, the `schedule` and
   `workflow_dispatch` events, and workflow files named
   `maintenance-agent-*.yml`. The GitHub token is the job's own, limited by
@@ -49,6 +55,14 @@ What bounds a run:
   and issue references are broken so that nothing notifies anyone or
   autolinks ([`src/text.mjs`](src/text.mjs)). The PR numbers in the table
   are the ones the job collected, written by the task's code.
+- **The Discord notice holds no model text.** Its title, verdict counts
+  and issue link are built by the task's code (`noticeLines`), mentions are
+  switched off with `allowed_mentions`, and the webhook URL is checked
+  against Discord's form and never printed
+  ([`src/discord.mjs`](src/discord.mjs)). `discord.com` is declared in
+  `CI_HOSTS` (`crates/erpc-core/src/endpoints.rs`): the endpoint gate
+  accepts it only in `maintenance/` and `.github/`, and erpc never
+  contacts it.
 - **Untrusted input is bounded.** Bodies, titles and log tails are cut to
   fixed sizes and stripped of terminal escapes and invisible characters
   before Claude sees them, and are passed as data inside a delimited block.
@@ -114,8 +128,11 @@ Anthropic side (an organization admin, with an `org:admin` login):
 
 GitHub side: two repository variables, which are identifiers, not secrets:
 `ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`.
-Then one manual run with **dry-run** ticked prints the report in the job log
-without writing the issue.
+For the Discord notice, an Actions secret `DISCORD_MAINTENANCE_WEBHOOK`
+holding the channel's incoming-webhook URL (Channel settings, Integrations,
+Webhooks); without it the report is written and no notice is sent. Then one
+manual run with **dry-run** ticked prints the report and the notice in the
+job log without writing the issue or posting.
 
 ## Running it on another repository
 
@@ -131,6 +148,8 @@ same commit as the action, so pinning the action pins the runner.
           task: dependency-prs
           pr-authors: dependabot[bot]
           pr-head-prefixes: dependabot/   # optional; empty means any branch
+          # report job only, optional:
+          # discord-webhook: ${{ secrets.DISCORD_MAINTENANCE_WEBHOOK }}
 ```
 
 Keep `permissions: {}` at the top and both jobs' `if:` limited to that
@@ -159,6 +178,7 @@ A task is a directory under [`tasks/`](tasks/) whose `index.mjs` exports:
 | `collect(gh, config)` | Read-only collection; returns JSON with `task` and `repository` |
 | `system`, `schema` | The prompt, and the JSON schema Claude must answer in |
 | `render(collected, answer, meta)` | The issue body; every model field through `plain()` |
+| `noticeLines(collected, answer)` | Optional: the chat notice's lines, from the task's own data, never the model's words |
 
 Register it in `TASKS` in [`src/run.mjs`](src/run.mjs), add any inputs it
 needs to the action, add a `maintenance-agent-<task>.yml` workflow, and give

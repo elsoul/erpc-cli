@@ -3,8 +3,10 @@
 #
 # Weekly triage of open Dependabot pull requests, prepare-and-report only:
 # it reads each PR's CI results and failed logs, has Claude classify them,
-# and rewrites one report issue. It never merges, approves, comments on a
-# PR, pushes, or runs pull request code. See maintenance/README.md.
+# and rewrites one report issue, then posts a notice linking it to Discord
+# (GitHub sends no notification for an edited issue). It never merges,
+# approves, comments on a PR, pushes, or runs pull request code. See
+# maintenance/README.md.
 #
 # Anthropic access is Workload Identity Federation, with no stored key: the
 # report job's GitHub OIDC token is exchanged for a short-lived Anthropic
@@ -71,4 +73,5 @@ jobs:
           task: dependency-prs
           federation-rule-id: ${{ vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}
           organization-id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          discord-webhook: ${{ secrets.DISCORD_MAINTENANCE_WEBHOOK }}
           dry-run: ${{ inputs.dry-run == true }}

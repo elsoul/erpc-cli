@@ -255,6 +255,7 @@ services listed below.
 | `api.mainnet-beta.solana.com` | Read-only public validator-registration observations; Old Faithful nodes also read epochs and proxy unsupported archive queries here | none |
 | `docs.jito.wtf` | Jito's region table, read by the scheduled job that checks erpc's copy of it | none |
 | `api.anthropic.com` | Claude, called by the scheduled maintenance workflow (`maintenance/`) to triage dependency pull requests; also the audience of the GitHub OIDC token it exchanges | a short-lived Anthropic token from Workload Identity Federation, in CI only; never contacted by `erpc` |
+| `discord.com` | the scheduled maintenance workflow's notice that its report issue was updated, posted to an incoming webhook | the webhook URL, an Actions secret, in CI only; never contacted by `erpc` |
 | `127.0.0.1`, `localhost`, `[::1]` | operator-supplied RPC, WebSocket or webhook callback; local plaintext `http`/`ws` permitted; planned OAuth redirect listener and local MCP server | user-supplied URL credentials for local RPC or callbacks; session token planned for the local MCP server |
 | `127.0.0.10`, `127.0.0.11`, `127.0.0.12`, `127.0.0.13`, `127.0.0.14` | reserved fixed Polygon validator TLS authorities for Ethereum parent, Bor, Heimdall REST, Comet RPC and AMQP; distinct IP certificate SANs prevent one service leaf from impersonating another; no general loopback-range exception | public native requests and signed checkpoint transactions; AMQP authentication stays within its TLS connection |
 
