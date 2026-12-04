@@ -57,7 +57,16 @@ What bounds a run:
 
 Anthropic side (an organization admin, with an `org:admin` login):
 
-1. A service account for the runs to act as, with the `developer` role.
+1. A service account for the runs to act as, with the `developer` role,
+   added as a `workspace_user` to the workspace the rules will name.
+   Without that membership every exchange fails with `no_workspace`:
+
+   ```bash
+   ant organization:workspaces:service-accounts add \
+     --workspace-id <wrkspc_...> --service-account-id <svac_...> \
+     --workspace-role workspace_user
+   ```
+
 2. GitHub Actions' OIDC issuer registered as a federation issuer:
 
    ```bash
@@ -74,8 +83,15 @@ Anthropic side (an organization admin, with an `org:admin` login):
    recreated repository of the same name does not match), inference only,
    and short-lived tokens.
 
+   The subject must be the one GitHub actually issues. A repository that
+   uses immutable subjects gets `repo:<owner>@<owner id>/<repo>@<repo id>:...`
+   rather than `repo:<owner>/<repo>:...`; read the prefix from
+   `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` and use its
+   `sub_claim_prefix` when `use_immutable_subject` is true.
+
    ```bash
    REPO=<owner>/<repo> REPO_ID=<numeric id>
+   SUB_PREFIX="repo:${REPO}"   # or the immutable sub_claim_prefix
    ant beta:organization:federation:rules create \
      --name "maintenance-agent-${REPO#*/}" \
      --issuer-id <fdis_...> \
@@ -84,13 +100,16 @@ Anthropic side (an organization admin, with an `org:admin` login):
      --oauth-scope workspace:inference \
      --token-lifetime-seconds 900 \
      --match.audience https://api.anthropic.com \
-     --match.subject-prefix "repo:${REPO}:ref:refs/heads/main" \
+     --match.subject-prefix "${SUB_PREFIX}:ref:refs/heads/main" \
      --match.condition "claims.repository_id == '${REPO_ID}' && claims.event_name in ['schedule', 'workflow_dispatch'] && claims.workflow_ref.startsWith('${REPO}/.github/workflows/maintenance-agent-') && claims.workflow_ref.endsWith('.yml@refs/heads/main')"
    ```
 
-   Rules cannot be edited: create the replacement, switch the repository
-   variable, then archive the old rule. The workspace the rule names holds
-   the usage, so its spend limit is the agent's cost limit.
+   `ant organization:federation:rules update` replaces a rule's whole
+   `match` object, so pass every matcher again when changing one. When a
+   run is refused, the Authentication events tab of the Workload identity
+   page in Claude Console names the check that failed and the token's
+   claims. The workspace the rule names holds the usage, so its spend limit
+   is the agent's cost limit.
 
 GitHub side: two repository variables, which are identifiers, not secrets:
 `ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`.
