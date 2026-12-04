@@ -65,24 +65,64 @@ def load_result(path):
     return module
 
 
+ID = re.compile(r"^  ([A-Za-z0-9_-]+):[ \t]*$")
+
+
 def jobs(text):
-    """Job id -> its text, for the top-level `jobs:` map."""
+    """Job id -> its text for the top-level `jobs:` map, and the lines at a
+    job's indentation that are not a plain `  id:` line. Those are refused:
+    a job written as `  id: # note` or `  "id":` is still a job to GitHub,
+    and would otherwise be read as part of the job before it."""
     body = text.split("\njobs:\n", 1)[1]
-    found = {}
-    marks = list(re.finditer(r"^  ([A-Za-z0-9_-]+):[ \t]*$", body, re.M))
-    for i, m in enumerate(marks):
-        end = marks[i + 1].start() if i + 1 < len(marks) else len(body)
-        found[m.group(1)] = body[m.end():end]
-    return found
+    end = re.search(r"^[^\s#]", body, re.M)
+    if end:
+        body = body[:end.start()]
+    found, strays, current = {}, [], None
+    for line in body.split("\n"):
+        m = ID.match(line)
+        if m:
+            current = m.group(1)
+            found[current] = ""
+            continue
+        if re.match(r"^ {0,2}[^\s#]", line):
+            strays.append(line)
+        elif current is not None:
+            found[current] += line + "\n"
+    return found, strays
+
+
+# The `result` job, pinned as text but for its needs line (checked against
+# every other job). Any change to how it runs, such as a step-level `if:`,
+# continue-on-error or `|| true`, has to change this copy too.
+RESULT_JOB = """    name: ci result
+    if: ${{ always() }}
+    needs: <checked separately>
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RUST: ${{ needs.changes.outputs.rust }}
+        run: python3 scripts/ci-result.py
+"""
 
 
 def wiring(ci_text, other_workflows, result_module):
     """What is wrong with how ci.yml and ci-result.py fit together."""
     found = []
-    js = jobs(ci_text)
+    js, strays = jobs(ci_text)
+    for line in strays:
+        found.append(f"a line at job level that is not a plain job id: {line!r}")
     result = js.get("result")
     if result is None:
-        return ["no `result` job"]
+        return found + ["no `result` job"]
+    pinned = re.sub(r"^    needs:.*$", "    needs: <checked separately>", result, count=1, flags=re.M)
+    if pinned.rstrip("\n") != RESULT_JOB.rstrip("\n"):
+        found.append("the `result` job differs from its pinned text")
     if not re.search(r"^    name: ci result[ \t]*$", result, re.M):
         found.append("the `result` job is not named `ci result`")
     conds = re.findall(r"^    if:[ \t]*(.*?)[ \t]*$", result, re.M)
@@ -170,6 +210,16 @@ mutant("a non-Rust job added to RUST_JOBS",
        module_edit=lambda s: s.replace('    "dist-plan",\n}', '    "dist-plan",\n    "zizmor",\n}'))
 mutant("a Rust job dropped from RUST_JOBS",
        module_edit=lambda s: s.replace('    "dist-plan",\n}', "}"))
+EXTRA = "    name: extra\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit 1\n\n  result:\n"
+mutant("a new job whose id line carries a comment",
+       ci_text.replace("\n  result:\n", "\n  extra: # note\n" + EXTRA, 1))
+mutant("a new job with a quoted id",
+       ci_text.replace("\n  result:\n", '\n  "extra":\n' + EXTRA, 1))
+RUN = "        run: python3 scripts/ci-result.py\n"
+mutant("the verdict step allowed to fail", sub(RUN, RUN + "        continue-on-error: true\n"))
+mutant("the verdict step skipped", sub(RUN, RUN + "        if: false\n"))
+mutant("the verdict step's failure swallowed", sub(RUN, "        run: python3 scripts/ci-result.py || true\n"))
+mutant("the verdict step replaced", sub(RUN, "        run: echo ok\n"))
 
 # --- ci-result.py verdicts ---
 everything = sorted(module.EXPECTED)

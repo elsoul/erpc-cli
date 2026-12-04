@@ -61,7 +61,8 @@ def main():
     if not isinstance(needs, dict):
         sys.exit("NEEDS is not an object")
     for job, need in sorted(needs.items()):
-        print(f"{job}: {need.get('result') if isinstance(need, dict) else need!r}")
+        result = need.get("result") if isinstance(need, dict) else need
+        print(f"{job}: {result}")
     bad = verdict(needs, os.environ.get("RUST", ""))
     if bad:
         sys.exit("not passed: " + ", ".join(bad))
