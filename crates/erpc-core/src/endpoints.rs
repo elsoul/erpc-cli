@@ -68,6 +68,9 @@ pub const TOOLING_HOSTS: &[&str] = &[
     // Claude, called by the scheduled maintenance workflow (maintenance/)
     // with a federated token; also the audience of its GitHub OIDC token.
     "api.anthropic.com",
+    // The Discord incoming webhook the maintenance workflow posts its
+    // report notice to.
+    "discord.com",
 ];
 
 /// Solana public observations. The legacy native transaction helper uses only

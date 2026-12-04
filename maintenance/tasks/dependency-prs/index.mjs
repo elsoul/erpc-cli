@@ -74,17 +74,15 @@ const LABEL = {
 };
 
 /**
- * Builds the issue body from the collected facts and Claude's answer. Only
- * PR numbers that were collected are shown; a collected PR the answer left
- * out is listed as not assessed. Every model-written field passes through
- * `plain`.
+ * One row per collected PR, in report order. Only PR numbers that were
+ * collected are kept; a collected PR the answer left out, or gave an
+ * unknown verdict, is listed as not assessed.
  *
- * @param {ReturnType<typeof collect> extends Promise<infer T> ? T : never} collected
- * @param {{ overview: string, prs: Array<{ number: number, verdict: string, summary: string, cause: string, next_step: string }> }} answer
- * @param {{ runUrl?: string, model?: string }} meta
+ * @param {{ prs: Array<{ number: number }> }} collected
+ * @param {{ prs?: Array<{ number: number, verdict: string, summary: string, cause: string, next_step: string }> }} answer
  */
-export function render(collected, answer, meta = {}) {
-  const known = new Map(collected.prs.map((pr) => [pr.number, pr]));
+export function assess(collected, answer) {
+  const known = new Set(collected.prs.map((pr) => pr.number));
   const assessed = new Map();
   for (const item of answer.prs ?? []) {
     if (known.has(item.number) && !assessed.has(item.number) && VERDICTS.includes(item.verdict)) {
@@ -103,6 +101,39 @@ export function render(collected, answer, meta = {}) {
   );
   const order = [...VERDICTS, "not_assessed"];
   rows.sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict) || a.number - b.number);
+  return rows;
+}
+
+/**
+ * The lines of the chat notice: how many PRs got each verdict. Built from
+ * the verdict enum and counts only, never from the model's words.
+ *
+ * @param {Parameters<typeof assess>[0]} collected
+ * @param {Parameters<typeof assess>[1]} answer
+ */
+export function noticeLines(collected, answer) {
+  const rows = assess(collected, answer);
+  if (rows.length === 0) return ["No open dependency pull requests."];
+  const counts = new Map();
+  for (const row of rows) counts.set(row.verdict, (counts.get(row.verdict) ?? 0) + 1);
+  const lines = [`${rows.length} open dependency pull request${rows.length === 1 ? "" : "s"}:`];
+  for (const verdict of [...VERDICTS, "not_assessed"]) {
+    if (counts.has(verdict)) lines.push(`- ${LABEL[verdict]}: ${counts.get(verdict)}`);
+  }
+  return lines;
+}
+
+/**
+ * Builds the issue body from the collected facts and Claude's answer.
+ * Every model-written field passes through `plain`.
+ *
+ * @param {ReturnType<typeof collect> extends Promise<infer T> ? T : never} collected
+ * @param {{ overview: string, prs: Array<{ number: number, verdict: string, summary: string, cause: string, next_step: string }> }} answer
+ * @param {{ runUrl?: string, model?: string }} meta
+ */
+export function render(collected, answer, meta = {}) {
+  const known = new Map(collected.prs.map((pr) => [pr.number, pr]));
+  const rows = assess(collected, answer);
 
   const lines = [];
   lines.push(`Updated ${collected.collected_at} for \`${collected.base_branch}\` at \`${collected.base_sha.slice(0, 12)}\`.`);

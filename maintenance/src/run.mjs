@@ -9,18 +9,23 @@
  *       GITHUB_TOKEN with read permissions. No Anthropic access.
  *   node src/run.mjs report <task> <in.json> [--dry-run]
  *       Claude via Workload Identity Federation, then the one report issue
- *       is created or updated with GITHUB_TOKEN (issues: write). With
- *       --dry-run the body is printed and GitHub is not written to.
+ *       is created or updated with GITHUB_TOKEN (issues: write). If
+ *       DISCORD_WEBHOOK_URL is set and the task has noticeLines, a notice
+ *       linking the issue is posted to that Discord webhook. With
+ *       --dry-run the body and the notice are printed, and neither GitHub
+ *       nor Discord is written to.
  *
  * A task is a directory under tasks/ exporting name, title, system,
  * schema, configFrom(env), collect(gh, config) and
- * render(collected, answer, meta). See maintenance/README.md.
+ * render(collected, answer, meta), and optionally
+ * noticeLines(collected, answer). See maintenance/README.md.
  */
 
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { askForJson, DEFAULT_MODEL, prepareFederation } from "./claude.mjs";
+import { isWebhookUrl, payload, postNotice } from "./discord.mjs";
 import { GitHub } from "./github.mjs";
 import { upsertReport } from "./report.mjs";
 
@@ -75,6 +80,18 @@ async function main(argv) {
       ? `${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`
       : undefined;
   const body = task.render(collected, answer.json, { runUrl, model: answer.model });
+  const webhook = process.env.DISCORD_WEBHOOK_URL ?? "";
+  if (webhook && !isWebhookUrl(webhook)) {
+    // Checked before anything is written, so a bad secret fails the run early.
+    throw new Error("DISCORD_WEBHOOK_URL does not have Discord's webhook form");
+  }
+  const notice = (issueUrl) =>
+    payload({
+      title: `${task.title}: ${repository}`,
+      url: issueUrl,
+      lines: task.noticeLines(collected, answer.json),
+      footer: "Verdicts are Claude's reading of CI results: check the report before acting.",
+    });
 
   if (dryRun) {
     console.log(`\n--- ${task.title} (dry run, not posted) ---\n`);
@@ -83,6 +100,11 @@ async function main(argv) {
     const stop = randomUUID();
     if (process.env.GITHUB_ACTIONS === "true") console.log(`::stop-commands::${stop}`);
     console.log(body);
+    if (task.noticeLines) {
+      const where = webhook ? "would be posted to the configured webhook" : "no webhook is configured";
+      console.log(`\n--- Discord notice (${where}) ---\n`);
+      console.log(JSON.stringify(notice(`${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}/issues`), null, 1));
+    }
     if (process.env.GITHUB_ACTIONS === "true") console.log(`::${stop}::`);
     return;
   }
@@ -90,6 +112,11 @@ async function main(argv) {
   console.log(`${issue.action} issue #${issue.number}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${task.title}: #${issue.number}\n`, { flag: "a" });
+  }
+  if (webhook && task.noticeLines) {
+    const issueUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}/issues/${issue.number}`;
+    await postNotice(webhook, notice(issueUrl));
+    console.log("posted the Discord notice");
   }
 }
 
