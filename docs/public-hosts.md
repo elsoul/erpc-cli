@@ -16,9 +16,12 @@ code as authoritative if the two ever disagree.
   and plaintext schemes are refused outside loopback. Hosts in
   `DOCUMENTATION_HOSTS` are accepted in prose files only. Hosts matching
   `WORKER_REPORT_HOST_PATTERNS` are accepted only in files under `installer/`
-  that are not prose, for the installer Worker's error reports. There is no
-  heuristic about code blocks or command verbs; earlier versions had one and
-  every review round found both a bypass and a false positive in it.
+  that are not prose, for the installer Worker's error reports. Hosts in
+  `CI_HOSTS` are accepted only in files under `maintenance/` that are not
+  prose; the scheduled maintenance workflows reach them, erpc never does.
+  There is no heuristic about code blocks or command verbs; earlier versions
+  had one and every review round found both a bypass and a false positive in
+  it.
   A URL whose host is built from an expression is reported unless the literal
   text on both sides of the expression matches a declared `HOST_PATTERNS`
   pair, because an allowlisted prefix on its own says nothing about where the
