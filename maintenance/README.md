@@ -57,9 +57,10 @@ What bounds a run:
 
 Anthropic side (an organization admin, with an `org:admin` login):
 
-1. A service account for the runs to act as, with the `developer` role,
-   added as a `workspace_user` to the workspace the rules will name.
-   Without that membership every exchange fails with `no_workspace`:
+1. A service account for the runs to act as, with the `developer` role.
+   It is a member of the organization's default workspace from the start;
+   if the rules name any other workspace, add it there as a
+   `workspace_user`, or every exchange is refused with `no_workspace`:
 
    ```bash
    ant organization:workspaces:service-accounts add \
