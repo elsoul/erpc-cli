@@ -73,8 +73,8 @@ pub const TOOLING_HOSTS: &[&str] = &[
 /// Hosts the scheduled maintenance workflows (`maintenance/`, `.github/`)
 /// contact from CI, and erpc never does. [`all_hosts`] leaves them out, so
 /// [`ensure_service_url`] and [`is_allowed_host`] refuse them, and the
-/// endpoint gate accepts them only in `maintenance/` and `.github/` files
-/// that are not prose.
+/// endpoint gate accepts them only in `maintenance/` files that are not
+/// prose. Workflows pass such URLs as secrets, never as literals.
 pub const CI_HOSTS: &[&str] = &[
     // The Discord incoming webhook the maintenance workflow posts its
     // report notice to.

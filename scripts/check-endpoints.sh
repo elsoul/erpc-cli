@@ -15,12 +15,12 @@
 #   * DOCUMENTATION_HOSTS, allowed only in prose files (.md, .txt, NOTICE,
 #     CHANGELOG, AUTHORS) — link targets, never destinations.
 #
-# Two scoped lists sit beside them: NODE_HOSTS, allowed only in the
-# templates and catalogs a node runs, and WORKER_REPORT_HOST_PATTERNS, the
+# Three scoped lists sit beside them: NODE_HOSTS, allowed only in the
+# templates and catalogs a node runs; WORKER_REPORT_HOST_PATTERNS, the
 # Sentry ingest hosts allowed only in installer/ files that are not prose,
-# where the installer Worker reports its errors. CI_HOSTS are allowed only in
-# maintenance/ and .github/ files that are not prose: the scheduled
-# maintenance workflows reach them, erpc never does. Only HOST_PATTERNS pairs
+# where the installer Worker reports its errors; and CI_HOSTS, allowed only
+# in maintenance/ files that are not prose, which the scheduled maintenance
+# workflows reach and erpc never does. Only HOST_PATTERNS pairs
 # may pin a host that contains an expression.
 #
 # Earlier versions of this gate tried to tell a documentation link from an
@@ -980,7 +980,7 @@ for f in "${files[@]}"; do
   if [[ "$f" =~ $prose_re ]]; then kind=prose
   elif [[ "$f" =~ $node_re ]]; then kind=node
   elif [[ "$f" =~ ^installer/ ]]; then kind=worker
-  elif [[ "$f" =~ ^(maintenance|\.github)/ ]]; then kind=ci
+  elif [[ "$f" =~ ^maintenance/ ]]; then kind=ci
   else kind=code; fi
 
   # The file is read with cat, which passes every byte and fails only when

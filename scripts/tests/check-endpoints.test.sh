@@ -222,8 +222,8 @@ check_msg "Sentry lookalike refused in installer/" "installer/$sample_dir/probe.
 # Accepted in maintenance/ and .github/ code only.
 check "CI host in the maintenance agent" allow "maintenance/$sample_dir/probe.mjs" \
   'const HOOK = "https://discord.com/api/webhooks/1/x";'
-check "CI host in a workflow" allow ".github/$sample_dir/probe.yml" \
-  'url: https://discord.com/api/webhooks/1/x'
+check_msg "CI host refused in a workflow" ".github/$sample_dir/probe.yml" \
+  'url: https://discord.com/api/webhooks/1/x' "endpoint not in the allowlist"
 check_msg "CI host refused in an erpc crate" "crates/erpc-core/src/$sample_dir.rs" \
   'const URL: &str = "https://discord.com/api/webhooks/1/x";' "endpoint not in the allowlist"
 check_msg "CI host refused outside maintenance/ and .github/" "$sample_dir/probe.mjs" \
