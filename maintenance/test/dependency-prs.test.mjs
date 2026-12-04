@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { isDependencyPr, splitList } from "../tasks/dependency-prs/collect.mjs";
+import { collect, isDependencyPr, splitList } from "../tasks/dependency-prs/collect.mjs";
 import { configFrom, render, schema, system, VERDICTS } from "../tasks/dependency-prs/index.mjs";
 
 const collected = {
@@ -43,6 +43,34 @@ test("a PR counts only when its branch is here and its author, and any configure
   // A branch from a fork, or from a fork since deleted, is never counted.
   assert.equal(isDependencyPr(pr("github-actions[bot]", "bot/deps-weekly", "mallory/example"), managed, repo), false);
   assert.equal(isDependencyPr(pr("dependabot[bot]", "dependabot/cargo/x", null), anyBranch, repo), false);
+});
+
+test("collect passes the repository being triaged, so a fork's look-alike branch is skipped", async () => {
+  const repository = "octo-org/example";
+  const pull = (number, from) => ({
+    number,
+    title: `bump ${number}`,
+    user: { login: "dependabot[bot]" },
+    head: { ref: "dependabot/cargo/x", sha: `sha${number}`, repo: { full_name: from } },
+  });
+  const pulls = [pull(1, repository), pull(2, "mallory/example")];
+  const gh = {
+    repository,
+    repo: (path) => `/repos/${repository}${path}`,
+    async get(path) {
+      if (path === `/repos/${repository}`) return { default_branch: "main" };
+      if (path.endsWith("/branches/main")) return { commit: { sha: "base" } };
+      if (path.includes("/compare/")) return { behind_by: 0 };
+      const n = Number(path.match(/\/pulls\/(\d+)$/)?.[1]);
+      return pulls.find((p) => p.number === n);
+    },
+    async list(path) {
+      return path.includes("/pulls?") ? pulls : [];
+    },
+  };
+  const out = await collect(gh, { authors: ["dependabot[bot]"], headPrefixes: [] });
+  assert.deepEqual(out.prs.map((p) => p.number), [1]);
+  assert.equal(out.open_dependency_prs, 1);
 });
 
 test("the report shows only collected PRs, once each, and flags any the answer skipped", () => {
