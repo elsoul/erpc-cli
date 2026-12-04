@@ -64,9 +64,49 @@ env:
 # tools under $RUNNER_TEMP only, and print `sccache --show-stats` at the end.
 # The release build does not use sccache (.github/build-setup.yml).
 jobs:
+  # Which jobs this run needs. A pull request whose every changed path,
+  # renames' old paths included, is under maintenance/ (the Node.js
+  # maintenance agent, tested by maintenance-tests.yml) does not build or test
+  # the Rust workspace; every other run does. Any doubt runs everything: a
+  # push or merge group, a file list GitHub cut short, or an error here.
+  # The Rust jobs skip only on rust == 'false', so if this job fails they run.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.decide.outputs.rust }}
+    steps:
+      - id: decide
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -uo pipefail
+          rust=true
+          if [ "$EVENT" = pull_request ] \
+            && paths=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
+              --jq '.[] | [.filename, (.previous_filename // .filename)] | @tsv') \
+            && [ -n "$paths" ] \
+            && [ "$(printf '%s\n' "$paths" | wc -l | tr -d ' ')" = "$CHANGED" ] \
+            && outside=$(printf '%s\n' "$paths" | tr '\t' '\n' | awk '!/^maintenance\// { n++ } END { print n + 0 }') \
+            && [ "$outside" = 0 ]; then
+            rust=false
+          fi
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "Rust jobs run: $rust"
+
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -91,6 +131,8 @@ jobs:
         && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
         && vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'
       }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -137,6 +179,8 @@ jobs:
       # Rust's own floor for aarch64-apple-darwin, written down so that every
       # macOS build, here or on the self-hosted runner, targets the same one.
       MACOSX_DEPLOYMENT_TARGET: ${{ matrix.os == 'macos-latest' && '11.0' || '' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -242,6 +286,8 @@ jobs:
         && fromJSON('["self-hosted","macOS","ARM64"]')
         || matrix.runner
       }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -323,6 +369,8 @@ jobs:
   template:
     name: pumpfun template (render, clippy, test)
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -400,6 +448,8 @@ jobs:
   template-hello:
     name: hello template (render, clippy, test)
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -426,6 +476,8 @@ jobs:
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -439,6 +491,8 @@ jobs:
   audit:
     name: cargo-audit
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -585,6 +639,8 @@ jobs:
   dist-plan:
     name: cargo-dist plan
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -599,3 +655,36 @@ jobs:
       - run: dist generate --check
       - name: rebuild-compare runs where dist builds
         run: scripts/tests/rebuild-runners.test.sh
+
+  # The one check main's ruleset requires. It passes when every job above
+  # passed, or was skipped because this pull request changes nothing the
+  # Rust jobs read; anything else, including a failed or cancelled job or a
+  # job skipped for another reason, fails it.
+  result:
+    name: ci result
+    if: ${{ always() }}
+    needs: [changes, fmt, clippy, test, worker-agents, template, template-hello, deny, audit, reuse, secrets, gates-bash32, zizmor, dist-plan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RUST: ${{ needs.changes.outputs.rust }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$NEEDS" | RUST="$RUST" python3 -c '
+          import json, os, sys
+          rust_jobs = {"fmt", "clippy", "test", "worker-agents", "template", "template-hello", "deny", "audit", "dist-plan"}
+          skip_ok = os.environ["RUST"] == "false"
+          bad = []
+          for job, need in sorted(json.load(sys.stdin).items()):
+              result = need["result"]
+              ok = result == "success" or (result == "skipped" and skip_ok and job in rust_jobs)
+              print(f"{job}: {result}")
+              if not ok:
+                  bad.append(job)
+          if bad:
+              sys.exit("not passed: " + ", ".join(bad))
+          '
