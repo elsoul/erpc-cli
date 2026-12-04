@@ -65,6 +65,9 @@ pub const TOOLING_HOSTS: &[&str] = &[
     // Jito's region table, read by the scheduled job that checks the
     // region data erpc carries against it.
     "docs.jito.wtf",
+    // Claude, called by the scheduled maintenance workflow (maintenance/)
+    // with a federated token; also the audience of its GitHub OIDC token.
+    "api.anthropic.com",
 ];
 
 /// Solana public observations. The legacy native transaction helper uses only
@@ -170,6 +173,9 @@ pub const DOCUMENTATION_HOSTS: &[&str] = &[
     "nileex.io",
     "packages.ubuntu.com",
     "www.freedesktop.org",
+    // GitHub Actions' OIDC issuer, named in the maintenance agent's setup
+    // (maintenance/README.md) as the federation issuer; never contacted.
+    "token.actions.githubusercontent.com",
 ];
 
 /// Destinations used by carried chain templates, network catalogs and the

@@ -1,0 +1,17 @@
+{
+  "name": "erpc-maintenance-agent",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Scheduled repository maintenance: collect facts with GitHub's token, have Claude read them, post one report",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.mjs'"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.11.0"
+  }
+}

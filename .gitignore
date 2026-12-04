@@ -31,6 +31,9 @@ rustc-ice-*.txt
 /installer/.wrangler/
 /installer/dist/
 
+# Maintenance agent
+/maintenance/node_modules/
+
 # Never commit secrets
 .env
 .env.*

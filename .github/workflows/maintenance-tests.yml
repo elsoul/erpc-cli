@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Tests for the maintenance agent (maintenance/): the report sanitizer, the
+# issue upsert, the federation setup and the npm licence gate. They are the
+# controls behind "a hostile pull request can at worst produce a wrong
+# report", so they run on every change to the agent, not only in a local
+# hook. Named outside maintenance-agent-*.yml on purpose: that prefix is
+# what the Anthropic federation rule accepts, and this workflow has no
+# business with it.
+
+name: Maintenance agent tests
+
+on:
+  pull_request:
+    paths:
+      - "maintenance/**"
+      - ".github/actions/maintenance/**"
+      - ".github/workflows/maintenance-*.yml"
+      - "deny.toml"
+  push:
+    branches: [main]
+    paths:
+      - "maintenance/**"
+      - ".github/actions/maintenance/**"
+      - ".github/workflows/maintenance-*.yml"
+      - "deny.toml"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+      - name: Install the locked dependencies, with no install scripts
+        working-directory: maintenance
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test
+        working-directory: maintenance
+        run: npm test

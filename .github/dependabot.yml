@@ -32,3 +32,20 @@ updates:
       day: monday
     cooldown:
       default-days: 14
+  # The maintenance agent (maintenance/README.md): its locked SDK and the
+  # actions its composite action pins. Separate entries, so the PRs for the
+  # entries above keep their identity.
+  - package-ecosystem: npm
+    directory: /maintenance
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+  - package-ecosystem: github-actions
+    directory: /.github/actions/maintenance
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14

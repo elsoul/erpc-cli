@@ -422,7 +422,7 @@ mod tests {
     /// any edit to the page fails the test until this digest is changed in
     /// the same diff, where a reader checks the page. What the page says is
     /// that reader's job; that it cannot change unseen is this test's.
-    const PAGE_SHA256: &str = "f39752a397a52f48956e71595499ac4fcd6d771f2ef7ced64f844c67af8a8c1d";
+    const PAGE_SHA256: &str = "bed53e6a5eace1a6bb41228112fc79bee93bc45eecc512c3fd40a63605fcdd2d";
 
     /// The credentials cell of every host a session token goes to, as the
     /// pinned page states it. Read from the page by

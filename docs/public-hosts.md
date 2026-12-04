@@ -254,6 +254,7 @@ services listed below.
 | `api.testnet.solana.com` | Public validator-registration observations; the legacy native Solana CLI also reads and sends testnet transactions here | none |
 | `api.mainnet-beta.solana.com` | Read-only public validator-registration observations; Old Faithful nodes also read epochs and proxy unsupported archive queries here | none |
 | `docs.jito.wtf` | Jito's region table, read by the scheduled job that checks erpc's copy of it | none |
+| `api.anthropic.com` | Claude, called by the scheduled maintenance workflow (`maintenance/`) to triage dependency pull requests; also the audience of the GitHub OIDC token it exchanges | a short-lived Anthropic token from Workload Identity Federation, in CI only; never contacted by `erpc` |
 | `127.0.0.1`, `localhost`, `[::1]` | operator-supplied RPC, WebSocket or webhook callback; local plaintext `http`/`ws` permitted; planned OAuth redirect listener and local MCP server | user-supplied URL credentials for local RPC or callbacks; session token planned for the local MCP server |
 | `127.0.0.10`, `127.0.0.11`, `127.0.0.12`, `127.0.0.13`, `127.0.0.14` | reserved fixed Polygon validator TLS authorities for Ethereum parent, Bor, Heimdall REST, Comet RPC and AMQP; distinct IP certificate SANs prevent one service leaf from impersonating another; no general loopback-range exception | public native requests and signed checkpoint transactions; AMQP authentication stays within its TLS connection |
 
@@ -309,7 +310,7 @@ and Kaia artifact and trust-material transport remains HTTPS-only.
 | `raw.githubusercontent.com` | NEAR Mainnet genesis at its exact nearcore source revision; byte digest checked before native initialization |
 | `storage.googleapis.com` | Polygon's official network-specific Heimdall v2 migrated genesis, constrained to an immutable object generation, exact byte length and observed SHA-256 |
 | `tuf-repo-cdn.sigstore.dev`, `rekor.sigstore.dev` | Pinned Cosign verifies Polygon package signatures using signed TUF trust metadata and Rekor transparency evidence; no node or provider credential is sent |
-| `token.actions.githubusercontent.com` | Exact GitHub Actions OIDC issuer string checked in Polygon release certificates; this is an identity matcher, not an authentication request |
+| `token.actions.githubusercontent.com` | Exact GitHub Actions OIDC issuer string checked in Polygon release certificates; this is an identity matcher, not an authentication request. Also the federation issuer named in `maintenance/README.md` |
 | `kaia-chaindata-r2-logging.kaia-foundation.workers.dev` | Exact official Kaia live-pruned snapshot objects, with fixed metadata/checksum and bounded staging; no provider or ERPC credentials |
 | `binaries.hyperliquid.xyz`, `binaries.hyperliquid-testnet.xyz` | Official network-specific Hyperliquid supervisor artifacts and detached public signatures; ERPC checks fixed byte hashes and publisher fingerprint before publication |
 | `fred.stlouisfed.org`, `markets.newyorkfed.org`, `data.financialresearch.gov` | Public reference-rate feeds in the pinned AQA publisher source; native node traffic only, no ERPC access token or agent key is supplied to these feeds |

@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Weekly triage of open Dependabot pull requests, prepare-and-report only:
+# it reads each PR's CI results and failed logs, has Claude classify them,
+# and rewrites one report issue. It never merges, approves, comments on a
+# PR, pushes, or runs pull request code. See maintenance/README.md.
+#
+# Anthropic access is Workload Identity Federation, with no stored key: the
+# report job's GitHub OIDC token is exchanged for a short-lived Anthropic
+# token under a federation rule that matches only this repository's main
+# branch, workflow files named maintenance-agent-*.yml, and the schedule and
+# workflow_dispatch events.
+# The rule and organization IDs are repository variables, not secrets.
+
+name: Maintenance agent - dependency PRs
+
+on:
+  schedule:
+    # Tuesday, after Dependabot's Monday run has rebuilt its PRs.
+    - cron: "17 7 * * 2"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Print the report in the job log instead of updating the issue
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: maintenance-agent-dependency-prs
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.repository == 'elsoul/erpc-cli' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/maintenance
+        with:
+          phase: collect
+          task: dependency-prs
+          pr-authors: dependabot[bot]
+
+  report:
+    needs: collect
+    if: github.repository == 'elsoul/erpc-cli' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/maintenance
+        with:
+          phase: report
+          task: dependency-prs
+          federation-rule-id: ${{ vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}
+          organization-id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          dry-run: ${{ inputs.dry-run == true }}
