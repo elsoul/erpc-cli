@@ -18,7 +18,7 @@ operator is handled by ELSOUL LABO B.V. outside this repository.
 | Build provenance | GitHub Attestations on every release artifact | `actions/attest` via cargo-dist |
 | Release signatures | `release-manifest.json.minisig` | release workflow; key custody by ELSOUL LABO B.V. |
 | Dependency policy | `deny.toml`, `.cargo/audit.toml` | `cargo deny`, `cargo audit` in CI |
-| Vulnerability handling | `SECURITY.md` | maintainers |
+| Vulnerability handling | `SECURITY.md`; contact file at `https://install.erpc.global/.well-known/security.txt` | maintainers; the file is a constant in `installer/src/security-txt.ts` |
 | Verification procedure | `docs/verify-release.md` | maintainers |
 | Supported versions | `SECURITY.md` | maintainers |
 

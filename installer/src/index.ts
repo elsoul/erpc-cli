@@ -9,6 +9,8 @@
  *   GET /vX.Y.Z      -> shell installer pinned to that tag
  *   GET /vX.Y.Z/ps1  -> PowerShell installer pinned to that tag
  *   GET /healthz     -> 200
+ *   GET /.well-known/security.txt -> RFC 9116 contact file, a constant in
+ *                    src/security-txt.ts
  *
  * Trust model (docs/verify-release.md). This worker holds no signing keys
  * and no credential that could change what it serves, and it verifies no
@@ -16,8 +18,10 @@
  * Its one secret is the optional Sentry DSN (src/sentry.ts). Whoever holds
  * it can submit events to that Sentry project and cannot read them.
  *
- * Because it cannot verify anything, **everything it serves comes from GitHub
- * Releases and nothing else**. GitHub Actions resolves the tag before deploying
+ * Because it cannot verify anything, **every installer body it serves comes
+ * from GitHub Releases and nothing else**. Apart from short status text
+ * (`ok`, `not found`, ...), the only other body is the security.txt
+ * contact file, a constant in this script, not code. GitHub Actions resolves the tag before deploying
  * the worker, and the worker fetches the installer body for that tag. There is deliberately no R2 fallback: the body is piped
  * straight into a shell, so serving it from a source this worker cannot
  * verify would hand arbitrary code execution to anyone able to write to that
@@ -51,6 +55,7 @@ import { captureMessage, withSentry } from "@sentry/cloudflare";
 import { TAG_RE } from "./releases.ts";
 import { sentryOptions, type SentryEnv } from "./sentry.ts";
 import { looksLikeInstaller, withAfterInstall } from "./body.ts";
+import { SECURITY_TXT } from "./security-txt.ts";
 
 // Re-exported for the tests; the body logic lives in ./body.ts.
 export { AFTER_INSTALL, looksLikeInstaller, withAfterInstall } from "./body.ts";
@@ -84,6 +89,16 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
       return text("method not allowed", 405);
     }
     if (url.pathname === "/healthz") return text("ok", 200);
+    if (url.pathname === "/.well-known/security.txt") {
+      return new Response(SECURITY_TXT, {
+        status: 200,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "content-length": byteLength(SECURITY_TXT),
+          "cache-control": "public, max-age=3600",
+        },
+      });
+    }
 
     const parts = url.pathname.split("/").filter(Boolean);
     let tag: string | null = null;

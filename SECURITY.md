@@ -14,6 +14,13 @@ Please report vulnerabilities privately through
 [GitHub private vulnerability reporting](https://github.com/elsoul/erpc-cli/security/advisories/new).
 Do not open a public issue for security problems.
 
+You can also write to ELSOUL's security mailbox, security@elsoul.nl, under
+ELSOUL LABO B.V.'s
+[vulnerability disclosure policy](https://labo.elsoul.nl/en/legal/vulnerability-disclosure-policy/).
+From the first release after 0.1.0-rc.10, the installer host also serves an
+RFC 9116 contact file at `https://install.erpc.global/.well-known/security.txt`
+that names both ways and points back to this page.
+
 Include the affected version (`erpc version --json`), the platform, steps to
 reproduce, and the impact you observed. Encrypted reports are not required.
 
