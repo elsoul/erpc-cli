@@ -35,6 +35,7 @@ trap 'rm -rf "$work"' EXIT
 
 python3 - "$repo_root" "$work" <<'PY'
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -259,6 +260,30 @@ for env, want in [({"NEEDS": "not json"}, 1), ({"NEEDS": "[]"}, 1), ({}, 1)]:
     run = subprocess.run([sys.executable, result_py], env={**{"PATH": os.environ["PATH"]}, **env},
                          capture_output=True)
     ok(run.returncode == want, f"ci-result: unreadable NEEDS {env or '(unset)'} fails")
+
+# The script as CI runs it: its exit status, from NEEDS and RUST in the
+# environment, not only verdict()'s answer.
+
+
+def script(needs, rust):
+    return subprocess.run([sys.executable, result_py], capture_output=True,
+                          env={"PATH": os.environ["PATH"], "NEEDS": json.dumps(needs), "RUST": rust}).returncode
+
+
+for what, needs, rust, want in [
+    ("all passed", ctx(), "true", 0),
+    ("Rust jobs skipped on RUST=false", ctx(test="skipped", fmt="skipped"), "false", 0),
+    ("a job failed", ctx(zizmor="failure"), "true", 1),
+    ("a job failed on RUST=false", ctx(test="failure"), "false", 1),
+    ("a Rust job skipped on RUST=true", ctx(test="skipped"), "true", 1),
+    ("a Rust job skipped with RUST unset", ctx(test="skipped"), None, 1),
+]:
+    if rust is None:
+        code = subprocess.run([sys.executable, result_py], capture_output=True,
+                              env={"PATH": os.environ["PATH"], "NEEDS": json.dumps(needs)}).returncode
+    else:
+        code = script(needs, rust)
+    ok(code == want, f"ci-result script: {what} -> exit {want}")
 
 # --- ci-changes.sh on real merge commits ---
 changes_sh = os.path.join(root, "scripts/ci-changes.sh")
