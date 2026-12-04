@@ -132,8 +132,20 @@ same commit as the action, so pinning the action pins the runner.
           pr-head-prefixes: dependabot/   # optional; empty means any branch
 ```
 
-Keep `permissions: {}` at the top, each job's own permissions as here, and
-both jobs' `if:` limited to that repository and `refs/heads/main`.
+Keep `permissions: {}` at the top and both jobs' `if:` limited to that
+repository and `refs/heads/main`. A caller that does not check itself out
+needs no `contents` permission in the report job: give `collect` read access
+to `contents`, `pull-requests`, `actions` and `checks`, and `report` only
+`id-token: write` and `issues: write`.
+
+Only PRs whose branch lives in the repository itself are read, so a fork
+cannot get a PR into the report by naming its branch like a bot's.
+
+Nothing updates the pin for you: a version-tracking bot reads the comment
+as a release tag, and this repository's tags are for the CLI. When
+`maintenance/` or the action changes here, move each caller's pin to the
+new commit on `main` in a pull request of its own, and run it once with
+**dry-run** after it merges.
 
 ## Adding a task
 

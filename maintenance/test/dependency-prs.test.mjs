@@ -30,14 +30,19 @@ test("configuration lists split on commas and newlines", () => {
   });
 });
 
-test("a PR counts only when its author, and any configured prefix, match", () => {
-  const pr = (login, ref) => ({ user: { login }, head: { ref } });
+test("a PR counts only when its branch is here and its author, and any configured prefix, match", () => {
+  const repo = "octo-org/example";
+  const pr = (login, ref, from = repo) => ({ user: { login }, head: { ref, repo: from && { full_name: from } } });
   const anyBranch = { authors: ["dependabot[bot]"], headPrefixes: [] };
-  assert.equal(isDependencyPr(pr("dependabot[bot]", "dependabot/cargo/x"), anyBranch), true);
-  assert.equal(isDependencyPr(pr("someone", "dependabot/cargo/x"), anyBranch), false);
+  assert.equal(isDependencyPr(pr("dependabot[bot]", "dependabot/cargo/x"), anyBranch, repo), true);
+  assert.equal(isDependencyPr(pr("someone", "dependabot/cargo/x"), anyBranch, repo), false);
   const managed = { authors: ["github-actions[bot]"], headPrefixes: ["bot/deps"] };
-  assert.equal(isDependencyPr(pr("github-actions[bot]", "bot/deps-weekly"), managed), true);
-  assert.equal(isDependencyPr(pr("github-actions[bot]", "bot/release"), managed), false);
+  assert.equal(isDependencyPr(pr("github-actions[bot]", "bot/deps-weekly"), managed, repo), true);
+  assert.equal(isDependencyPr(pr("github-actions[bot]", "bot/release"), managed, repo), false);
+  assert.equal(isDependencyPr(pr("dependabot[bot]", "dependabot/cargo/x"), anyBranch, "Octo-Org/Example"), true);
+  // A branch from a fork, or from a fork since deleted, is never counted.
+  assert.equal(isDependencyPr(pr("github-actions[bot]", "bot/deps-weekly", "mallory/example"), managed, repo), false);
+  assert.equal(isDependencyPr(pr("dependabot[bot]", "dependabot/cargo/x", null), anyBranch, repo), false);
 });
 
 test("the report shows only collected PRs, once each, and flags any the answer skipped", () => {
