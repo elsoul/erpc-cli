@@ -26,10 +26,17 @@ export function splitList(value) {
 }
 
 /**
- * @param {{ user: { login: string }, head: { ref: string } }} pr
+ * A PR counts when its branch is in this repository, its author is one of
+ * the configured bots, and, if prefixes are configured, its branch name
+ * starts with one. A fork can name its branch anything, so the branch's
+ * repository is checked before its name means anything.
+ *
+ * @param {{ user: { login: string }, head: { ref: string, repo: { full_name: string } | null } }} pr
  * @param {{ authors: string[], headPrefixes: string[] }} config
+ * @param {string} repository owner/name of the repository being triaged
  */
-export function isDependencyPr(pr, { authors, headPrefixes }) {
+export function isDependencyPr(pr, { authors, headPrefixes }, repository) {
+  if (pr.head?.repo?.full_name?.toLowerCase() !== repository.toLowerCase()) return false;
   if (!authors.includes(pr.user?.login)) return false;
   if (headPrefixes.length === 0) return true;
   return headPrefixes.some((prefix) => pr.head?.ref?.startsWith(prefix));
@@ -45,7 +52,7 @@ export async function collect(gh, config) {
   const base = repo.default_branch;
   const branch = await gh.get(gh.repo(`/branches/${encodeURIComponent(base)}`));
   const open = await gh.list(gh.repo(`/pulls?state=open&base=${encodeURIComponent(base)}`));
-  const matching = open.filter((pr) => isDependencyPr(pr, config));
+  const matching = open.filter((pr) => isDependencyPr(pr, config, gh.repository));
 
   const prs = [];
   for (const summary of matching.slice(0, MAX_PRS)) {
