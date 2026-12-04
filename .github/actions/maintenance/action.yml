@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# One phase of a scheduled maintenance task (maintenance/README.md). A task
+# runs as two jobs: `collect` with a read-only GITHUB_TOKEN and no Anthropic
+# access, then `report` with `id-token: write` for Workload Identity
+# Federation and `issues: write` for its one report issue. The runner code
+# is this repository's maintenance/ directory at the same commit as this
+# file, so a caller that pins this action by SHA pins the runner too.
+
+name: Maintenance agent phase
+description: Collect facts for a maintenance task, or have Claude read them and update the report issue
+inputs:
+  phase:
+    description: collect or report
+    required: true
+  task:
+    description: A task under maintenance/tasks/, for example dependency-prs
+    required: true
+  pr-authors:
+    description: (dependency-prs) PR authors to read, comma-separated
+    required: false
+    default: ""
+  pr-head-prefixes:
+    description: (dependency-prs) head-branch prefixes to require, comma-separated; empty means any
+    required: false
+    default: ""
+  federation-rule-id:
+    description: (report) Anthropic federation rule, fdrl_...
+    required: false
+    default: ""
+  organization-id:
+    description: (report) Anthropic organization UUID
+    required: false
+    default: ""
+  dry-run:
+    description: (report) print the report instead of writing the issue
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      with:
+        node-version: "24"
+    # Only the report phase uses a dependency (the Anthropic SDK); collect
+    # runs on Node's standard library alone.
+    - name: Install the runner's locked dependencies
+      if: inputs.phase == 'report'
+      shell: bash
+      run: cd "$GITHUB_ACTION_PATH/../../../maintenance" && npm ci --ignore-scripts --no-audit --no-fund
+    - name: Collect
+      if: inputs.phase == 'collect'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        TASK: ${{ inputs.task }}
+        MAINTENANCE_PR_AUTHORS: ${{ inputs.pr-authors }}
+        MAINTENANCE_PR_HEAD_PREFIXES: ${{ inputs.pr-head-prefixes }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/maintenance"
+        node "$GITHUB_ACTION_PATH/../../../maintenance/src/run.mjs" collect "$TASK" "$RUNNER_TEMP/maintenance/collected.json"
+    - name: Keep the collected data for the report job
+      if: inputs.phase == 'collect'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: maintenance-${{ inputs.task }}
+        path: ${{ runner.temp }}/maintenance/collected.json
+        retention-days: 7
+        if-no-files-found: error
+    - name: Fetch the collected data
+      if: inputs.phase == 'report'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: maintenance-${{ inputs.task }}
+        path: ${{ runner.temp }}/maintenance
+    - name: Report
+      if: inputs.phase == 'report'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        TASK: ${{ inputs.task }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.federation-rule-id }}
+        ANTHROPIC_ORGANIZATION_ID: ${{ inputs.organization-id }}
+      run: |
+        flag=""
+        if [ "$DRY_RUN" = "true" ]; then flag="--dry-run"; fi
+        node "$GITHUB_ACTION_PATH/../../../maintenance/src/run.mjs" report "$TASK" "$RUNNER_TEMP/maintenance/collected.json" $flag

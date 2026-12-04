@@ -1,0 +1,153 @@
+<!--
+SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Maintenance agent
+
+Scheduled maintenance tasks for ELSOUL repositories, run in GitHub Actions,
+in which Claude reads facts that the job collected and writes one report.
+Every task **prepares and reports only**: it never merges, approves,
+comments on a pull request, pushes, or runs pull request code. A person
+acts on the report.
+
+The first task is `dependency-prs`: a weekly triage of open dependency-update
+pull requests (any bot, chosen by author and branch prefix) that says, for each one, whether it is ready, stale, broken by the
+update, a major upgrade to decide, superseded, or needs a closer look.
+
+## How a run works
+
+Each task is two jobs in its caller's workflow
+([`maintenance-agent-dependency-prs.yml`](../.github/workflows/maintenance-agent-dependency-prs.yml)),
+both through the composite action
+[`.github/actions/maintenance`](../.github/actions/maintenance/action.yml):
+
+1. **collect**: `GITHUB_TOKEN` with read permissions only, no Anthropic
+   access. It reads pull requests, their check results and the tail of
+   each failed job's log, and uploads them as an artifact.
+2. **report**: `contents: read`, `id-token: write` and `issues: write`,
+   nothing else. It
+   exchanges the job's GitHub OIDC token for a short-lived Anthropic token
+   (Workload Identity Federation), sends the collected data to Claude with a
+   fixed JSON schema, and creates or rewrites one issue that carries the
+   task's marker and was opened by `github-actions[bot]`.
+
+What bounds a run:
+
+- **No stored secret.** No Anthropic API key and no personal access token
+  exist anywhere. The Anthropic token is minted per run under a federation
+  rule that matches one repository's `main`, the `schedule` and
+  `workflow_dispatch` events, and workflow files named
+  `maintenance-agent-*.yml`. The GitHub token is the job's own, limited by
+  the workflow's `permissions:`.
+- **The model has no tools.** It answers in a JSON schema; the task's code
+  decides what is written. A pull request body or log that tries to steer it
+  can at worst produce a wrong report.
+- **The report is plain text.** Every model-written field is length-limited,
+  and every markdown metacharacter in it is backslash-escaped, so no link,
+  image, HTML or formatting can form; mentions, URL schemes, `www.` hosts
+  and issue references are broken so that nothing notifies anyone or
+  autolinks ([`src/text.mjs`](src/text.mjs)). The PR numbers in the table
+  are the ones the job collected, written by the task's code.
+- **Untrusted input is bounded.** Bodies, titles and log tails are cut to
+  fixed sizes and stripped of terminal escapes and invisible characters
+  before Claude sees them, and are passed as data inside a delimited block.
+
+## What a repository needs
+
+Anthropic side (an organization admin, with an `org:admin` login):
+
+1. A service account for the runs to act as, with the `developer` role.
+2. GitHub Actions' OIDC issuer registered as a federation issuer:
+
+   ```bash
+   ant beta:organization:federation:issuers create \
+     --name github-actions \
+     --issuer-url https://token.actions.githubusercontent.com \
+     --jwks '{type: discovery}'
+   ```
+
+3. One federation rule per repository. The rule is the security boundary,
+   so make it as narrow as this: the repository's `main`, a scheduled or
+   manual run, a `maintenance-agent-*.yml` workflow, the repository's
+   numeric ID (`gh api repos/<owner>/<repo> -q .id`, so a renamed or
+   recreated repository of the same name does not match), inference only,
+   and short-lived tokens.
+
+   ```bash
+   REPO=<owner>/<repo> REPO_ID=<numeric id>
+   ant beta:organization:federation:rules create \
+     --name "maintenance-agent-${REPO#*/}" \
+     --issuer-id <fdis_...> \
+     --target '{type: service_account, service_account_id: <svac_...>}' \
+     --workspace-id <wrkspc_...> \
+     --oauth-scope workspace:inference \
+     --token-lifetime-seconds 900 \
+     --match.audience https://api.anthropic.com \
+     --match.subject-prefix "repo:${REPO}:ref:refs/heads/main" \
+     --match.condition "claims.repository_id == '${REPO_ID}' && claims.event_name in ['schedule', 'workflow_dispatch'] && claims.workflow_ref.startsWith('${REPO}/.github/workflows/maintenance-agent-') && claims.workflow_ref.endsWith('.yml@refs/heads/main')"
+   ```
+
+   Rules cannot be edited: create the replacement, switch the repository
+   variable, then archive the old rule. The workspace the rule names holds
+   the usage, so its spend limit is the agent's cost limit.
+
+GitHub side: two repository variables, which are identifiers, not secrets:
+`ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`.
+Then one manual run with **dry-run** ticked prints the report in the job log
+without writing the issue.
+
+## Running it on another repository
+
+A repository does not copy this code. It adds a workflow named
+`maintenance-agent-<task>.yml`, shaped like this repository's, whose two
+jobs use this action pinned to a commit. The runner code is read from the
+same commit as the action, so pinning the action pins the runner.
+
+```yaml
+      - uses: elsoul/erpc-cli/.github/actions/maintenance@<commit sha> # <version>
+        with:
+          phase: collect            # and `report` in the second job
+          task: dependency-prs
+          pr-authors: dependabot[bot]
+          pr-head-prefixes: dependabot/   # optional; empty means any branch
+```
+
+Keep `permissions: {}` at the top, each job's own permissions as here, and
+both jobs' `if:` limited to that repository and `refs/heads/main`.
+
+## Adding a task
+
+A task is a directory under [`tasks/`](tasks/) whose `index.mjs` exports:
+
+| Export | What it is |
+| --- | --- |
+| `name`, `title` | The task's key (also the report marker) and its issue title |
+| `configFrom(env)` | Reads the task's inputs from the environment |
+| `collect(gh, config)` | Read-only collection; returns JSON with `task` and `repository` |
+| `system`, `schema` | The prompt, and the JSON schema Claude must answer in |
+| `render(collected, answer, meta)` | The issue body; every model field through `plain()` |
+
+Register it in `TASKS` in [`src/run.mjs`](src/run.mjs), add any inputs it
+needs to the action, add a `maintenance-agent-<task>.yml` workflow, and give
+it tests under [`test/`](test/). A task that must build or run code from a
+pull request does it in a job of its own with `permissions: {}`, and the
+jobs after it treat that job's output as untrusted data, as they treat PR
+text.
+
+## Local dry run
+
+With an `ant auth login` profile and the `gh` CLI, from this directory:
+
+```bash
+npm ci --ignore-scripts
+export GITHUB_TOKEN="$(gh auth token)" MAINTENANCE_REPOSITORY=elsoul/erpc-cli
+MAINTENANCE_PR_AUTHORS='dependabot[bot]' node src/run.mjs collect dependency-prs /tmp/collected.json
+node src/run.mjs report dependency-prs /tmp/collected.json --dry-run
+```
+
+A dry run calls Claude (about 80k input tokens for 14 PRs) and prints the
+report; it writes nothing to GitHub. Unit tests: `npm test`.
+
+Dependencies follow the project's 14-day rule; refresh the lockfile with
+`npm install --before=<date 14 days ago>`.
