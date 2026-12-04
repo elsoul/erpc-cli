@@ -64,43 +64,54 @@ env:
 # tools under $RUNNER_TEMP only, and print `sccache --show-stats` at the end.
 # The release build does not use sccache (.github/build-setup.yml).
 jobs:
-  # Which jobs this run needs. A pull request whose every changed path,
-  # renames' old paths included, is under maintenance/ (the Node.js
-  # maintenance agent, tested by maintenance-tests.yml) does not build or test
-  # the Rust workspace; every other run does. Any doubt runs everything: a
-  # push or merge group, a file list GitHub cut short, or an error here.
-  # The Rust jobs skip only on rust == 'false', so if this job fails they run.
+  # Which jobs this run needs: scripts/ci-changes.sh answers whether the Rust
+  # jobs may skip, which only a pull request into the default branch that
+  # changes nothing outside maintenance/ can. The Rust jobs skip only on
+  # rust == 'false', so if this job fails they run. Its contract with the
+  # `result` job is checked by scripts/tests/ci-result.test.sh.
   changes:
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      pull-requests: read
     outputs:
       rust: ${{ steps.decide.outputs.rust }}
     steps:
+      # The test merge commit and its two parents.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
       - id: decide
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          CHANGED: ${{ github.event.pull_request.changed_files }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          set -uo pipefail
-          rust=true
-          if [ "$EVENT" = pull_request ] \
-            && paths=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
-              --jq '.[] | [.filename, (.previous_filename // .filename)] | @tsv') \
-            && [ -n "$paths" ] \
-            && [ "$(printf '%s\n' "$paths" | wc -l | tr -d ' ')" = "$CHANGED" ] \
-            && outside=$(printf '%s\n' "$paths" | tr '\t' '\n' | awk '!/^maintenance\// { n++ } END { print n + 0 }') \
-            && [ "$outside" = 0 ]; then
-            rust=false
-          fi
+          set -euo pipefail
+          rust=$(scripts/ci-changes.sh)
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
           echo "Rust jobs run: $rust"
+
+  # The maintenance agent's tests (maintenance/). Not a Rust job: it runs on
+  # every change, so a pull request that skips the Rust jobs is still tested.
+  maintenance:
+    name: maintenance agent tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+      - name: Install the locked dependencies, with no install scripts
+        working-directory: maintenance
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test
+        working-directory: maintenance
+        run: npm test
 
   fmt:
     name: rustfmt
@@ -568,6 +579,7 @@ jobs:
           scripts/tests/workflow-audit.test.sh
           scripts/tests/installer-deploy.test.sh
           scripts/tests/self-hosted-routing.test.sh
+          scripts/tests/ci-result.test.sh
           scripts/tests/oss-review-variant.test.sh
           GITLEAKS="$RUNNER_TEMP/gitleaks" scripts/tests/gitleaks-rules.test.sh
       - name: hygiene gate (all tracked files)
@@ -618,6 +630,7 @@ jobs:
           /bin/bash scripts/tests/workflow-audit.test.sh
           /bin/bash scripts/tests/installer-deploy.test.sh
           /bin/bash scripts/tests/self-hosted-routing.test.sh
+          /bin/bash scripts/tests/ci-result.test.sh
           /bin/bash scripts/tests/oss-review-variant.test.sh
 
   zizmor:
@@ -656,35 +669,24 @@ jobs:
       - name: rebuild-compare runs where dist builds
         run: scripts/tests/rebuild-runners.test.sh
 
-  # The one check main's ruleset requires. It passes when every job above
-  # passed, or was skipped because this pull request changes nothing the
-  # Rust jobs read; anything else, including a failed or cancelled job or a
-  # job skipped for another reason, fails it.
+  # The aggregate of this workflow, the one check main's ruleset is meant to
+  # require in place of the job names: scripts/ci-result.py passes it only
+  # when every job passed, or is a Rust job skipped because `changes` said
+  # so. scripts/tests/ci-result.test.sh keeps `needs` equal to every other
+  # job here, the script's job lists equal to this file, and `if: always()`
+  # (a skipped job counts as passed, so this one must never skip).
   result:
     name: ci result
     if: ${{ always() }}
-    needs: [changes, fmt, clippy, test, worker-agents, template, template-hello, deny, audit, reuse, secrets, gates-bash32, zizmor, dist-plan]
+    needs: [changes, maintenance, fmt, clippy, test, worker-agents, template, template-hello, deny, audit, reuse, secrets, gates-bash32, zizmor, dist-plan]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
           RUST: ${{ needs.changes.outputs.rust }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$NEEDS" | RUST="$RUST" python3 -c '
-          import json, os, sys
-          rust_jobs = {"fmt", "clippy", "test", "worker-agents", "template", "template-hello", "deny", "audit", "dist-plan"}
-          skip_ok = os.environ["RUST"] == "false"
-          bad = []
-          for job, need in sorted(json.load(sys.stdin).items()):
-              result = need["result"]
-              ok = result == "success" or (result == "skipped" and skip_ok and job in rust_jobs)
-              print(f"{job}: {result}")
-              if not ok:
-                  bad.append(job)
-          if bad:
-              sys.exit("not passed: " + ", ".join(bad))
-          '
+        run: python3 scripts/ci-result.py
