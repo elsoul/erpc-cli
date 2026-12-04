@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 
 import { plain } from "../../src/text.mjs";
-import { collect, splitList } from "./collect.mjs";
+import { collect, FIX_BRANCH_PREFIX, splitList } from "./collect.mjs";
 
 export const name = "dependency-prs";
 export const title = "Maintenance report: dependency pull requests";
@@ -123,13 +123,57 @@ export function noticeLines(collected, answer) {
   return lines;
 }
 
+/** At most this many fix attempts per run. */
+export const MAX_FIXES = 2;
+
+/**
+ * Paths a fix candidate's own changes may not touch: workflows and actions
+ * are release and signing paths, and the GitHub App that opens fix PRs
+ * cannot push them.
+ */
+const NOT_FIXABLE_PATHS = [".github/"];
+
+/**
+ * The dependency PRs the fix stage may try, chosen by code from the
+ * collected facts and the verdict enum. The model's words play no part:
+ * only its verdict, which is one of VERDICTS.
+ *
+ * A PR is a candidate when the model says it needs a code change, its
+ * branch is in this repository (collection checks that), its complete list
+ * of changed files touches no workflow or action, it has no merge conflict,
+ * and no open fix PR exists for it. Lowest numbers first, at most `max`.
+ *
+ * @param {{ prs: Array<{ number: number, changed_files: string[], changed_files_complete?: boolean, mergeable_state?: string, draft?: boolean }>, open_fix_prs_for?: number[] }} collected
+ * @param {Parameters<typeof assess>[1]} answer
+ * @param {{ max?: number }} [opts]
+ * @returns {number[]}
+ */
+export function fixCandidates(collected, answer, { max = MAX_FIXES } = {}) {
+  const known = new Map(collected.prs.map((pr) => [pr.number, pr]));
+  const fixing = new Set(collected.open_fix_prs_for ?? []);
+  return assess(collected, answer)
+    .filter((row) => row.verdict === "needs_code_change")
+    .map((row) => known.get(row.number))
+    .filter(
+      (pr) =>
+        pr.changed_files_complete === true &&
+        !pr.changed_files.some((file) => NOT_FIXABLE_PATHS.some((path) => file.startsWith(path))) &&
+        pr.mergeable_state !== "dirty" &&
+        !pr.draft &&
+        !fixing.has(pr.number),
+    )
+    .map((pr) => pr.number)
+    .sort((a, b) => a - b)
+    .slice(0, max);
+}
+
 /**
  * Builds the issue body from the collected facts and Claude's answer.
  * Every model-written field passes through `plain`.
  *
  * @param {ReturnType<typeof collect> extends Promise<infer T> ? T : never} collected
  * @param {{ overview: string, prs: Array<{ number: number, verdict: string, summary: string, cause: string, next_step: string }> }} answer
- * @param {{ runUrl?: string, model?: string }} meta
+ * @param {{ runUrl?: string, model?: string, fixing?: boolean }} meta
  */
 export function render(collected, answer, meta = {}) {
   const known = new Map(collected.prs.map((pr) => [pr.number, pr]));
@@ -151,6 +195,16 @@ export function render(collected, answer, meta = {}) {
       );
     }
     lines.push("");
+    const candidates = fixCandidates(collected, answer);
+    if (candidates.length > 0) {
+      const list = candidates.map((number) => `#${number}`).join(", ");
+      lines.push(
+        meta.fixing
+          ? `Will try to fix: ${list}. Each fix is opened as a pull request on a \`${FIX_BRANCH_PREFIX}\` branch for a person to approve.`
+          : `Fix candidates: ${list}. Chosen by code from the verdicts: a code change is needed, the PR changes no workflow or action, and it has no conflict and no open fix PR.`,
+      );
+      lines.push("");
+    }
     lines.push("<details><summary>Causes</summary>");
     lines.push("");
     for (const row of rows) {

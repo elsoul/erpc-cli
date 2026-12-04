@@ -17,6 +17,9 @@ const MAX_FAILED_LOGS_PER_PR = 3;
 const MAX_BODY_CHARS = 2_000;
 const MAX_FILES = 40;
 
+/** The branch prefix of the maintenance agent's own fix pull requests. */
+export const FIX_BRANCH_PREFIX = "maintenance-fix/";
+
 /** @param {string | undefined} value comma- or newline-separated */
 export function splitList(value) {
   return String(value ?? "")
@@ -53,6 +56,14 @@ export async function collect(gh, config) {
   const branch = await gh.get(gh.repo(`/branches/${encodeURIComponent(base)}`));
   const open = await gh.list(gh.repo(`/pulls?state=open&base=${encodeURIComponent(base)}`));
   const matching = open.filter((pr) => isDependencyPr(pr, config, gh.repository));
+  // The dependency PRs that already have an open fix PR, from the fix
+  // branch's name, maintenance-fix/<number>-<sha>. Only branches in this
+  // repository count: a fork could name a branch anything.
+  const fixed = open
+    .filter((pr) => pr.head?.repo?.full_name?.toLowerCase() === gh.repository.toLowerCase())
+    .map((pr) => /^maintenance-fix\/(\d+)-[0-9a-f]+$/.exec(pr.head?.ref ?? ""))
+    .filter(Boolean)
+    .map((match) => Number(match[1]));
 
   const prs = [];
   for (const summary of matching.slice(0, MAX_PRS)) {
@@ -66,6 +77,7 @@ export async function collect(gh, config) {
     base_sha: branch.commit.sha,
     open_dependency_prs: matching.length,
     truncated: matching.length > MAX_PRS,
+    open_fix_prs_for: [...new Set(fixed)].sort((a, b) => a - b),
     prs,
   };
 }
@@ -116,6 +128,8 @@ async function collectOne(gh, number, base) {
     // how many commits the default branch has gained since.
     commits_behind_base: compare.behind_by,
     changed_files: files.map((file) => file.filename),
+    // At the cap, the list may be incomplete.
+    changed_files_complete: files.length < MAX_FILES,
     body: boundInput(pr.body, MAX_BODY_CHARS),
     checks,
     failed_logs,

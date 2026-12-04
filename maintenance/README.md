@@ -12,8 +12,17 @@ comments on a pull request, pushes, or runs pull request code. A person
 acts on the report.
 
 The first task is `dependency-prs`: a weekly triage of open dependency-update
-pull requests (any bot, chosen by author and branch prefix) that says, for each one, whether it is ready, stale, broken by the
-update, a major upgrade to decide, superseded, or needs a closer look.
+pull requests (any bot, chosen by author and branch prefix) that says, for
+each one, whether it is ready, stale, broken by the update, a major upgrade
+to decide, superseded, or needs a closer look.
+
+The report also names **fix candidates**, chosen by code, not by the model.
+A candidate is a PR the model judged to need a code change, whose branch is
+in this repository, whose complete list of changed files touches nothing
+under `.github/`, and that has no merge conflict and no open fix PR on a
+`maintenance-fix/<number>-<sha>` branch. There are at most two per run. No
+stage acts on them yet: a later fix stage will open a fix PR for a person to
+approve.
 
 ## How a run works
 
