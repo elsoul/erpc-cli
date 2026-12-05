@@ -235,6 +235,7 @@ EOF
 # `--` ends the options, so a caller passing file names it does not control
 # says so. Without it a staged file named --print-exceptions, which sorts first,
 # turned the pre-commit run into this listing and exit 0, with nothing scanned.
+# Any other first argument starting with a dash is an unknown option.
 staged=no
 if [ "${1:-}" = "--" ]; then
   shift
@@ -248,6 +249,15 @@ elif [ "${1:-}" = "--staged" ]; then
     echo "--staged lists the staged paths itself and takes no file names" >&2
     exit 2
   fi
+else
+  # Refused by name rather than looked up as a path, so that a mistyped option
+  # says what is wrong.
+  case "${1:-}" in
+    -*)
+      echo "unknown option $1; put -- before a file name that starts with a dash" >&2
+      exit 2
+      ;;
+  esac
 fi
 
 # With --staged the allowlist is the one the commit will hold, so a host declared
@@ -340,19 +350,17 @@ fi
 # NUL-separated: without -z, git quotes a non-ASCII name and the quoted form is
 # not a path, so that file would be skipped without a word.
 #
-# A path git cannot produce marks a failed listing. The listing runs in a process
-# substitution, so its exit status reaches nothing else, and a failure would
-# otherwise read as a tree with fewer files in it. The marker has a NUL on each
-# side because a git that dies partway through a name leaves that part unended,
-# and a marker with nothing before it would join it and go unrecognised.
+# A path git cannot produce marks a listing that finished. The listing runs in a
+# process substitution, so no exit status reaches this shell, and a git that fails,
+# or a substitution that never ran, must not read as a tree with fewer files in it.
 list_files() {
-  local listing_failed=no f
+  local listing_complete=no f
   files=()
   while IFS= read -r -d '' f; do
-    if [ "$f" = "/__listing_failed__" ]; then listing_failed=yes; continue; fi
+    if [ "$f" = "/__listing_complete__" ]; then listing_complete=yes; continue; fi
     files+=("$f")
-  done < <(git "$@" -z || printf '\0/__listing_failed__\0')
-  if [ "$listing_failed" = yes ]; then
+  done < <(git "$@" -z && printf '/__listing_complete__\0')
+  if [ "$listing_complete" = no ]; then
     echo "git $1 failed; refusing to report a clean result" >&2
     exit 2
   fi
