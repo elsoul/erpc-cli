@@ -21,6 +21,8 @@ import {
 import { applyAndCheck, expectedCandidates, stale, unexpectedArtifacts } from "../src/fixrun.mjs";
 
 const HEAD = "a".repeat(40);
+// git hooks export GIT_DIR and friends; a test repository must not inherit them.
+const GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
 const ZERO = "0".repeat(40);
 const raw = (...entries) => entries.map(([meta, path]) => `${meta}\0${path}\0`).join("");
 const modified = (path, mode = "100644") => [`:100644 ${mode} ${ZERO} ${ZERO} M`, path];
@@ -162,7 +164,7 @@ function localRepository() {
   const root = mkdtempSync(join(tmpdir(), "fix-test-"));
   const repo = join(root, "o", "r");
   mkdirSync(join(repo, "crates", "c", "src"), { recursive: true });
-  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", env: GIT_ENV }).trim();
   git("init", "-q");
   writeFileSync(join(repo, "crates", "c", "src", "lib.rs"), "pub fn a() -> usize { 1 }\n");
   writeFileSync(join(repo, "Cargo.toml"), "[workspace]\n");
@@ -175,7 +177,7 @@ function localRepository() {
 function patchFrom(repo, git, edit) {
   edit();
   git("add", "-A", "-N");
-  const patch = execFileSync("git", ["diff", "--binary", "HEAD"], { cwd: repo });
+  const patch = execFileSync("git", ["diff", "--binary", "HEAD"], { cwd: repo, env: GIT_ENV });
   git("reset", "-q", "--hard");
   git("clean", "-qfd");
   return patch;
@@ -210,10 +212,10 @@ test("a nested repository in the patched tree is refused as a gitlink", () => {
     const sub = join(repo, "crates", "c", "src", "sub.rs");
     const gitlink = patchFrom(repo, git, () => {
       mkdirSync(sub);
-      execFileSync("git", ["init", "-q"], { cwd: sub });
+      execFileSync("git", ["init", "-q"], { cwd: sub, env: GIT_ENV });
       writeFileSync(join(sub, "a.rs"), "\n");
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "add", "-A"], { cwd: sub });
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "s"], { cwd: sub });
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "add", "-A"], { cwd: sub, env: GIT_ENV });
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "s"], { cwd: sub, env: GIT_ENV });
     });
     const { check } = applyAndCheck({ ...where, patch: gitlink });
     assert.equal(check.ok, false);
