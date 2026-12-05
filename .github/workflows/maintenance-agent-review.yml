@@ -84,3 +84,13 @@ jobs:
           flag=""
           if [ "$DRY_RUN" = "true" ]; then flag="--dry-run"; fi
           node maintenance/src/review.mjs post "$RUNNER_TEMP/reviews.json" $flag
+      # assess exits 0 when one PR failed, so that the others are posted;
+      # the job fails here instead. The failed PR gets no marker and is
+      # tried again next hour.
+      - name: Fail if a fix pull request could not be reviewed
+        if: steps.assess.outputs.failed != '0'
+        env:
+          FAILED: ${{ steps.assess.outputs.failed }}
+        run: |
+          echo "::error::$FAILED fix pull request(s) could not be reviewed; see the review step's log"
+          exit 1
