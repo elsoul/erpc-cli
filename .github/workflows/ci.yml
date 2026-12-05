@@ -70,6 +70,27 @@ env:
 # `rustup default` (rust-toolchain.toml selects the toolchain), install pinned
 # tools under $RUNNER_TEMP only, and print `sccache --show-stats` at the end.
 # The release build does not use sccache (.github/build-setup.yml).
+#
+# The test job's windows-latest leg runs on the self-hosted Windows runners
+# when the repository variable CI_SELF_HOSTED_WINDOWS names their label,
+# under the same conditions as the Linux runners: code from this repository,
+# no dependency-update bot (the maintenance App included), no merge queue
+# run. Like the Linux routing this is not a guard, and it holds only this
+# repository's jobs. Set the variable only for runners that refuse a fork's
+# jobs and Dependabot's and Renovate's themselves, in a job-started hook
+# before the first step, as the Linux runners do; this routing is what keeps
+# this repository's maintenance App jobs and merge queue runs off them.
+# Set it only for runners that each run one job at a time, in a runner
+# group open to no repository but elsoul's own, every one of which routes
+# its jobs to them under these same conditions: the toolchain and the
+# pinned cargo-nextest the job installs (rustup default, $CARGO_HOME/bin)
+# stay between jobs on purpose, unlike on the shared macOS runner, so a job
+# from any repository in the group leaves what the next job here runs. They
+# must have what GitHub's Windows image gives the tests: Python 3 as
+# `python` and a JDK on PATH; scripts/check-windows-runner.ps1 names a
+# missing one.
+# Clearing the variable sends the leg back to windows-latest. The
+# worker-agents job keeps windows-2022, the release build's runner.
 jobs:
   # Which jobs this run needs: scripts/ci-changes.sh answers whether the Rust
   # jobs may skip, which only a pull request into the default branch that
@@ -200,6 +221,19 @@ jobs:
         && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
         && !contains(github.ref, 'maintenance-fix/')
         && fromJSON('["self-hosted","macOS","ARM64"]')
+        || matrix.os == 'windows-latest'
+        && vars.CI_SELF_HOSTED_WINDOWS != ''
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && github.event_name != 'merge_group'
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.pull_request.user.login)
+        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.head_ref, 'maintenance-fix/')
+        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && !contains(github.ref, 'maintenance-fix/')
+        && vars.CI_SELF_HOSTED_WINDOWS
         || matrix.os
       }}
     env:
@@ -228,6 +262,12 @@ jobs:
       - name: check the self-hosted Mac has what the tests need
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
         run: scripts/check-macos-runner.sh
+      # What GitHub's Windows image gives the tests and the self-hosted Windows
+      # runner must have too. A missing one fails here, by name.
+      - name: check the self-hosted Windows runner has what the tests need
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+        shell: pwsh
+        run: scripts/check-windows-runner.ps1
       - if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # fallback: none, so that a version install-action does not list fails

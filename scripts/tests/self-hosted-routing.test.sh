@@ -14,12 +14,15 @@
 #     worker-agents matrix;
 #   - a self-hosted routing expression: one or more routes joined by ||,
 #     each with exactly the conditions below, then a GitHub-hosted fallback.
-#     A route ends in vars.CI_SELF_HOSTED_LINUX (the Linux runners) or in
+#     A route ends in vars.CI_SELF_HOSTED_LINUX (the Linux runners), in
+#     vars.CI_SELF_HOSTED_WINDOWS (the Windows runner) or in
 #     fromJSON('["self-hosted","macOS","ARM64"]') (the elsoul self-hosted
 #     macOS runner); in a job whose fallback is matrix.<key>, each route
 #     starts with `matrix.<key> == '<label>'`, a macos-* label for the
-#     macOS route and no macos-* label for the Linux one; the macOS route
-#     may instead start with `startsWith(matrix.<key>, 'macos-')`.
+#     macOS route, a windows-* label for the Windows route and neither for
+#     the Linux one; the macOS route may instead start with
+#     `startsWith(matrix.<key>, 'macos-')`. The Windows route must have a
+#     matrix guard.
 # In a routed job, it expects a step that uses an action named like a cache,
 # or passes an input named cache*, to carry exactly
 # `if: runner.environment == 'github-hosted'`. In a job routed to the macOS
@@ -67,6 +70,11 @@ REQUIRED = sorted(
         for ref in ("github.head_ref", "github.ref")
         for prefix in ("dependabot/", "renovate/", "maintenance-fix/")
     ]
+)
+# The Windows route: the same conditions with the Windows variable.
+REQUIRED_WINDOWS = sorted(
+    [c for c in REQUIRED if c != "vars.CI_SELF_HOSTED_LINUX != ''"]
+    + ["vars.CI_SELF_HOSTED_WINDOWS != ''"]
 )
 # The macOS route: the same conditions without the Linux variable, plus a
 # switch that sends the jobs back to GitHub-hosted runners.
@@ -164,10 +172,10 @@ def hosted_label(value, body):
 
 def problems(files):
     found = []
-    routed, routed_macos = 0, 0
+    routed, routed_macos, routed_windows = 0, 0, 0
     for path, text in sorted(files.items()):
         text = code(text)
-        read_runs_on, read_mentions, read_macos = 0, 0, 0
+        read_runs_on, read_mentions, read_macos, read_windows = 0, 0, 0, 0
         for name, body in jobs(text):
             where = f"{path}: job {name}"
             value = runs_on(body)
@@ -176,6 +184,7 @@ def problems(files):
             read_runs_on += 1
             read_mentions += value.count("CI_SELF_HOSTED_LINUX")
             read_macos += value.count(MACOS_LABELS)
+            read_windows += value.count("CI_SELF_HOSTED_WINDOWS")
             if value == "":
                 found.append(f"{where}: runs-on is a list or mapping, which this check does not accept")
                 continue
@@ -185,7 +194,7 @@ def problems(files):
                     found.append(f"{where}: runs-on {value!r} is not a GitHub-hosted label")
                 continue
             inner = expr[1].strip()
-            if "CI_SELF_HOSTED_LINUX" not in inner and MACOS_LABELS not in inner:
+            if "CI_SELF_HOSTED_LINUX" not in inner and "CI_SELF_HOSTED_WINDOWS" not in inner and MACOS_LABELS not in inner:
                 if (
                     path.endswith("/release.yml")
                     and inner == "matrix.runner"
@@ -208,10 +217,15 @@ def problems(files):
                 clauses = split_top(route, "&&")
                 if clauses[-1] == "vars.CI_SELF_HOSTED_LINUX":
                     kind, required = "linux", REQUIRED
+                elif clauses[-1] == "vars.CI_SELF_HOSTED_WINDOWS":
+                    kind, required = "windows", REQUIRED_WINDOWS
                 elif clauses[-1] == MACOS_LABELS:
                     kind, required = "macos", REQUIRED_MACOS
                 else:
-                    found.append(f"{where}: a route ends in {clauses[-1]!r}, not vars.CI_SELF_HOSTED_LINUX or {MACOS_LABELS}")
+                    found.append(
+                        f"{where}: a route ends in {clauses[-1]!r}, not vars.CI_SELF_HOSTED_LINUX, "
+                        f"vars.CI_SELF_HOSTED_WINDOWS or {MACOS_LABELS}"
+                    )
                     continue
                 kinds.append(kind)
                 clauses = clauses[:-1]
@@ -229,8 +243,12 @@ def problems(files):
                         found.append(f"{where}: the {kind} route's matrix guard does not test the fallback's key")
                     elif guard[2] not in (matrix_values(body, guard[1]) or []):
                         found.append(f"{where}: the {kind} route's matrix guard names no value of the matrix")
-                    elif (kind == "macos") != guard[2].startswith("macos-"):
+                    elif (kind == "macos") != guard[2].startswith("macos-") or (kind == "windows") != guard[
+                        2
+                    ].startswith("windows-"):
                         found.append(f"{where}: the {kind} route's matrix guard {guard[2]!r} is the wrong OS")
+                elif kind == "windows":
+                    found.append(f"{where}: the windows route has no matrix guard")
                 elif by_matrix:
                     found.append(f"{where}: the {kind} route has no matrix guard, so every matrix leg takes it")
                 if sorted(clauses) != required:
@@ -243,6 +261,8 @@ def problems(files):
                 routed += 1
             if "macos" in kinds:
                 routed_macos += 1
+            if "windows" in kinds:
+                routed_windows += 1
             for step in re.split(r"^      - ", body, flags=re.M)[1:]:
                 uses = re.search(r"^(?:      )?\s*uses:[ \t]*['\"]?([^'\"\s]+)", step, re.M)
                 cond = re.search(r"^(?:\s*)if:[ \t]*(.*?)[ \t]*$", step, re.M)
@@ -269,10 +289,14 @@ def problems(files):
             found.append(f"{path}: mentions CI_SELF_HOSTED_LINUX outside a runs-on this check read")
         if text.count(MACOS_LABELS) != read_macos:
             found.append(f"{path}: names the self-hosted macOS labels outside a runs-on this check read")
+        if text.count("CI_SELF_HOSTED_WINDOWS") != read_windows:
+            found.append(f"{path}: mentions CI_SELF_HOSTED_WINDOWS outside a runs-on this check read")
     if not routed:
         found.append("no job is routed through CI_SELF_HOSTED_LINUX; update this check with the workflows")
     if not routed_macos:
         found.append("no job is routed to the self-hosted macOS runner; update this check with the workflows")
+    if not routed_windows:
+        found.append("no job is routed through CI_SELF_HOSTED_WINDOWS; update this check with the workflows")
     return found
 
 
@@ -386,6 +410,63 @@ bad = {
     "a label GitHub does not host": mutated(CI, "  fmt:\n    name: rustfmt\n    runs-on: ubuntu-latest",
                                             "  fmt:\n    name: rustfmt\n    runs-on: ubuntu-1"),
 }
+WIN_ROUTE_END = "        && vars.CI_SELF_HOSTED_WINDOWS\n        || matrix.os\n"
+
+
+def win_mutated(old, new):
+    """Weaken the Windows route of ci.yml only."""
+    text = workflows[CI]
+    start = text.index("        || matrix.os == 'windows-latest'\n")
+    end = text.index(WIN_ROUTE_END, start)
+    route = text[start:end]
+    assert old in route, f"mutation source not found in the Windows route: {old!r}"
+    return {**workflows, CI: text[:start] + route.replace(old, new, 1) + text[end:]}
+
+bad.update({
+    "Windows fork condition dropped": mutated(
+        CI, "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n"
+            "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n",
+        "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n"),
+    "Windows variable check dropped": mutated(CI, "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n", ""),
+    "Windows route removed": {**workflows, CI: re.sub(
+        r"        \|\| matrix\.os == 'windows-latest'\n.*?        && vars\.CI_SELF_HOSTED_WINDOWS\n", "",
+        workflows[CI], count=1, flags=re.S)},
+    "Windows route without its matrix guard": mutated(
+        CI, "        || matrix.os == 'windows-latest'\n        && ", "        || "),
+    "Windows route sends Linux to Windows": mutated(
+        CI, "        || matrix.os == 'windows-latest'\n", "        || matrix.os == 'ubuntu-latest'\n"),
+    "Windows route sends macOS to Windows": mutated(
+        CI, "        || matrix.os == 'windows-latest'\n", "        || matrix.os == 'macos-latest'\n"),
+    "Linux route sends Windows to Linux": mutated(
+        CI, "        matrix.os == 'ubuntu-latest'\n        && vars.CI_SELF_HOSTED_LINUX != ''",
+        "        matrix.os == 'windows-latest'\n        && vars.CI_SELF_HOSTED_LINUX != ''"),
+    "Windows route bypassed with ||": mutated(
+        CI, WIN_ROUTE_END, "        || vars.CI_SELF_HOSTED_WINDOWS\n        || matrix.os\n"),
+    "Windows job falls back to the runner": mutated(
+        CI, WIN_ROUTE_END, "        && vars.CI_SELF_HOSTED_WINDOWS\n        || vars.CI_SELF_HOSTED_WINDOWS\n"),
+    "a job without a matrix routed to Windows": mutated(
+        CI, "&& vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'",
+        "&& vars.CI_SELF_HOSTED_LINUX || vars.CI_SELF_HOSTED_WINDOWS != ''\n"
+            "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
+            "        && github.event_name != 'merge_group'\n"
+            + "".join(f"        && !contains({BOTS}, {who})\n" for who in (
+                "github.actor", "github.triggering_actor", "github.event.sender.login", "github.event.pull_request.user.login"))
+            + "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
+            "        && !contains(github.head_ref, 'maintenance-fix/')\n"
+            "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
+            "        && !contains(github.ref, 'maintenance-fix/')\n"
+            "        && vars.CI_SELF_HOSTED_WINDOWS || 'ubuntu-latest'", 1),
+    **{f"Windows route without {what}": win_mutated(old, new) for what, old, new in (
+        ("the merge queue condition", "        && github.event_name != 'merge_group'\n", ""),
+        ("the maintenance App as actor",
+         "\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.actor)",
+         "\"renovate[bot]\"]'), github.actor)"),
+        ("the maintenance-fix/ head_ref condition", "        && !contains(github.head_ref, 'maintenance-fix/')\n", ""),
+        ("the maintenance-fix/ ref condition", "        && !contains(github.ref, 'maintenance-fix/')\n", ""),
+    )},
+    "Windows variable read outside runs-on": mutated(
+        CI, "      - run: cargo clippy", "      - run: echo ${{ vars.CI_SELF_HOSTED_WINDOWS }}\n      - run: cargo clippy"),
+})
 for who in ("github.actor", "github.triggering_actor", "github.event.sender.login", "github.event.pull_request.user.login"):
     bad[f"bot check on {who} dropped"] = mutated(CI, f"&& !contains({BOTS}, {who})\n", "")
 bad["merge_group condition dropped"] = mutated(CI, "        && github.event_name != 'merge_group'\n", "", 1)
