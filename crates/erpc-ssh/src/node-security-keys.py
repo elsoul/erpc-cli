@@ -28,6 +28,10 @@ FILE_LIMIT = 64 * 1024
 TAIL_LIMIT = 1024 * 1024
 CMDLINE_LIMIT = 256 * 1024
 MAX_DEPTH = 48
+# JSON nested deeper than this is not read as a keystore. Python 3.13 and
+# older stop near 1000 levels with a RecursionError and 3.14 does not, so the
+# bound is set here, below both, to give one answer on every version.
+JSON_DEPTH = 256
 MAX_COUNT = 100000
 # Places shown per group, the longest one shown and all of them together,
 # in characters, each counted with 3 for its quotes and comma. The encoding
@@ -130,9 +134,42 @@ def folded(name):
     return name.encode("utf-8").replace(b"_", b"").replace(b"-", b"").lower()
 
 
+JSON_SPECIAL = re.compile(rb'[\[\]{}"\\]')
+
+
+def nested_deeper(contents, limit):
+    """Whether the JSON in contents opens more than limit arrays or objects
+    at once, brackets inside strings not counted. Text that is not JSON may
+    be counted wrongly; the parser refuses it either way."""
+    depth = 0
+    in_string = False
+    escaped = -1
+    for found in JSON_SPECIAL.finditer(contents):
+        at = found.start()
+        if at == escaped:
+            continue
+        char = contents[at]
+        if in_string:
+            if char == 0x5C:
+                escaped = at + 1
+            elif char == 0x22:
+                in_string = False
+        elif char == 0x22:
+            in_string = True
+        elif char in b"[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in b"]}":
+            depth -= 1
+    return False
+
+
 def keystore(contents):
     """A JSON object with a private key field and no crypto object. Python's
     parser builds the values too; only the field names are kept."""
+    if nested_deeper(contents, JSON_DEPTH):
+        return False
     try:
         names = json.loads(contents.decode("utf-8"), parse_constant=refuse,
                            object_pairs_hook=lambda pairs: [name for name, _ in pairs])
