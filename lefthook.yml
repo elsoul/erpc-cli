@@ -10,12 +10,12 @@ pre-commit:
   commands:
     gitleaks:
       run: gitleaks protect --staged --redact --config .gitleaks.toml
+    # No {staged_files}: lefthook drops a name with a leading or trailing space
+    # before the command sees it. These gates list the paths themselves.
     oss-hygiene:
-      glob: "*"
-      run: scripts/check-oss-hygiene.sh {staged_files}
+      run: scripts/check-oss-hygiene.sh --staged
     endpoints:
-      glob: "*"
-      run: scripts/check-endpoints.sh {staged_files}
+      run: scripts/check-endpoints.sh --staged
     chain-imports:
       glob: "crates/erpc/src/chains/**/*.rs"
       run: scripts/check-chain-imports.sh
