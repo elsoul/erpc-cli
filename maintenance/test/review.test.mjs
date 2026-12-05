@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { APP_LOGIN, ciState, commentBody, due, fixDiff, fixedPr, marker, postOne, ready, reviewNotice } from "../src/review.mjs";
+import { APP_LOGIN, assessItems, ciState, commentBody, due, fixDiff, fixedPr, marker, postOne, ready, reviewNotice } from "../src/review.mjs";
 
 const HEAD = "c".repeat(40);
 const ci = (name, status, conclusion, slug = "github-actions") => ({ name, status, conclusion, app: { slug } });
@@ -143,4 +143,66 @@ test("due: the App's open fix PRs with CI finished and no review for the head", 
   };
   const numbers = (await due(gh)).map((i) => i.number);
   assert.deepEqual(numbers, [1, 6], "a marker from anyone but the App does not count");
+});
+
+test("the comment says what Claude saw: the fix commit, a cut diff, or nothing", () => {
+  assert.match(commentBody(item, { verdict: "pass", summary: "s", whole: true }), /no concerns on the fix commit \(not Dependabot's/);
+  assert.match(commentBody(item, { verdict: "pass", summary: "s", whole: false }), /diff cut short, so it did not see the whole fix/);
+  const notAsked = commentBody(item, { verdict: "concerns", summary: "", whole: false, asked: false });
+  assert.match(notAsked, /Claude was not asked/);
+  assert.doesNotMatch(notAsked, /raised/);
+  assert.doesNotMatch(notAsked, /\n\n\n/);
+  const notice = reviewNotice("o/r", item, { verdict: "concerns", summary: "", whole: false, asked: false }, false);
+  assert.match(JSON.stringify(notice), /was not asked/);
+  assert.doesNotMatch(JSON.stringify(notice), /raised/);
+  const ok = reviewNotice("o/r", item, { verdict: "pass", summary: "", whole: true }, true);
+  assert.match(JSON.stringify(ok), /did not read Dependabot's manifest and lockfile changes/);
+});
+
+test("an empty compare diff is not a whole fix", async () => {
+  const D = "d".repeat(40);
+  const gh = {
+    repo: (p) => `/repos/o/r${p}`,
+    get: async (path) => (path.includes("/commits/") ? { parents: [{ sha: D }] } : path.includes("/pulls/") ? { head: { sha: D } } : ""),
+  };
+  assert.deepEqual(await fixDiff(gh, item), { diff: "", whole: false });
+});
+
+test("a failed notice still leaves the marker; a failed comment is an error", async () => {
+  const pr = { state: "open", node_id: "PR_x", head: { sha: HEAD }, user: { login: APP_LOGIN } };
+  const result = { item, review: { verdict: "pass", summary: "s", whole: true } };
+  const gh = postingGitHub(pr);
+  const failing = async () => {
+    gh.calls.push("notify");
+    throw new Error("discord down");
+  };
+  assert.match(await postOne(gh, result, { webhook: "w", dryRun: false, notify: failing }), /^commented, auto-merge on$/);
+  assert.deepEqual(gh.calls, [`graphql:${HEAD}`, "notify", "POST /repos/o/r/issues/160/comments"]);
+
+  const noComment = postingGitHub(pr);
+  noComment.request = async (method, path) => {
+    if (path.endsWith("/comments")) throw new Error("GitHub answered 502");
+    return {};
+  };
+  await assert.rejects(postOne(noComment, result, { webhook: undefined, dryRun: false }), /502/);
+});
+
+test("one PR that throws is left out; the others are still reviewed", async () => {
+  const D = "d".repeat(40);
+  const good = { ...item, number: 161, fixed: 35 };
+  const gh = {
+    repo: (p) => `/repos/o/r${p}`,
+    get: async (path, opts) => {
+      if (path === "/repos/o/r/pulls/34") throw new Error("GitHub answered 502");
+      if (path.includes("/commits/")) return { parents: [{ sha: D }] };
+      if (path.includes("/pulls/")) return { head: { sha: D } };
+      if (opts?.raw) return "diff --git a/x b/x";
+      throw new Error(`unexpected ${path}`);
+    },
+  };
+  const ask = async () => ({ json: { verdict: "pass", summary: "fine" } });
+  const { results, failures } = await assessItems(gh, [item, good], { ask });
+  assert.equal(failures, 1);
+  assert.deepEqual(results.map((r) => r.item.number), [161]);
+  assert.equal(results[0].review.whole, true);
 });
