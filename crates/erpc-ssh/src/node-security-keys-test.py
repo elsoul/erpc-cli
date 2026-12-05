@@ -225,9 +225,21 @@ class DetectorTests(unittest.TestCase):
         # Only the top level's fields count; a nested key field does not.
         self.assertIsNone(self.kind("x.json", '{"wallet": {"privateKey": "%s"}}' % key))
         self.assertIsNone(self.kind("x.json", "[" * 100000))
-        # Nested deeper than the parser goes.
+        # Nested deeper than JSON_DEPTH, on every Python version: 3.14's
+        # parser reads 20000 levels where older ones raise RecursionError.
         self.assertIsNone(self.kind("x.json", '{"privateKey": 1, "a": ' * 20000))
         self.assertIsNone(self.kind("x.json", '{"privateKey": 1, "a": ' * 20000 + "1" + "}" * 20000))
+        depth = KEYS["JSON_DEPTH"]
+        nested = lambda levels: '{"privateKey": 1, "a": ' * levels + "1" + "}" * levels
+        self.assertEqual(self.kind("x.json", nested(depth)), "unencrypted_keystore")
+        self.assertIsNone(self.kind("x.json", nested(depth + 1)))
+        # Brackets inside strings do not count as nesting, after an escaped
+        # quote too; an escaped backslash ends no string.
+        self.assertEqual(self.kind("x.json", '{"privateKey": "%s"}' % ("[" * 1000)), "unencrypted_keystore")
+        self.assertEqual(self.kind("x.json", '{"privateKey": "%s", "n": "\\"%s"}' % (key, "[" * 1000)),
+                         "unencrypted_keystore")
+        self.assertIsNone(self.kind("x.json", '{"privateKey": 1, "n": "\\\\", "a": ' + "[" * (depth + 1)
+                                    + "]" * (depth + 1) + "}"))
 
     def test_env_files_count_secrets_written_out(self):
         key = hex_key()
