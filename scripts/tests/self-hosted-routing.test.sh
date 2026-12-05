@@ -46,11 +46,12 @@ HOSTED_LABELS = {
     "windows-latest", "windows-2022", "windows-2025",
 }
 
-BOTS = "fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]')"
+BOTS = "fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]')"
 REQUIRED = sorted(
     [
         "vars.CI_SELF_HOSTED_LINUX != ''",
         "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)",
+        "github.event_name != 'merge_group'",
     ]
     + [
         f"!contains({BOTS}, {who})"
@@ -64,7 +65,7 @@ REQUIRED = sorted(
     + [
         f"!contains({ref}, '{prefix}')"
         for ref in ("github.head_ref", "github.ref")
-        for prefix in ("dependabot/", "renovate/")
+        for prefix in ("dependabot/", "renovate/", "maintenance-fix/")
     ]
 )
 # The macOS route: the same conditions without the Linux variable, plus a
@@ -312,19 +313,25 @@ bad = {
     "macOS kill switch dropped": mutated(CI, "        && vars.CI_MACOS_GITHUB_HOSTED != 'true'\n", "", 1),
     "macOS fork condition dropped": mutated(
         CI, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.triggering_actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.sender.login)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.pull_request.user.login)\n"
+            "        && github.event_name != 'merge_group'\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.triggering_actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.event.sender.login)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.event.pull_request.user.login)\n"
             "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
+            "        && !contains(github.head_ref, 'maintenance-fix/')\n"
             "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
+            "        && !contains(github.ref, 'maintenance-fix/')\n"
             "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'",
-        "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.triggering_actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.sender.login)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.pull_request.user.login)\n"
+        "        && github.event_name != 'merge_group'\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.triggering_actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.event.sender.login)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.event.pull_request.user.login)\n"
             "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
+            "        && !contains(github.head_ref, 'maintenance-fix/')\n"
             "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
+            "        && !contains(github.ref, 'maintenance-fix/')\n"
             "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'"),
     "macOS job falls back to the runner": mutated(
         CI, "        || 'macos-latest'\n", "        || fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n"),
@@ -381,8 +388,10 @@ bad = {
 }
 for who in ("github.actor", "github.triggering_actor", "github.event.sender.login", "github.event.pull_request.user.login"):
     bad[f"bot check on {who} dropped"] = mutated(CI, f"&& !contains({BOTS}, {who})\n", "")
+bad["merge_group condition dropped"] = mutated(CI, "        && github.event_name != 'merge_group'\n", "", 1)
+bad["maintenance bot left out of the bot list"] = mutated(CI, ',"elsoul-maintenance-bot[bot]"', "", 1)
 for ref in ("github.head_ref", "github.ref"):
-    for prefix in ("dependabot/", "renovate/"):
+    for prefix in ("dependabot/", "renovate/", "maintenance-fix/"):
         bad[f"{prefix} check on {ref} dropped"] = mutated(CI, f"!contains({ref}, '{prefix}')", "true")
 
 accepted = [name for name, files in bad.items() if not problems(files)]
