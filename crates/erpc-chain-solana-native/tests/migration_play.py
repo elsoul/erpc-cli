@@ -15,6 +15,7 @@ try:
     QUALIFIED=ansible.release.__version__=='2.19.15'
 except ImportError:
     QUALIFIED=False
+assert QUALIFIED or not os.environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'),'pinned Ansible test cannot skip'
 SOURCE=Path(__file__).resolve().parents[1]/'templates/ansible/solana-native/migration.yml'
 
 

@@ -328,9 +328,12 @@ jobs:
   # Ansible upgrade could break them unseen. This job builds the venv the way
   # crates/erpc-ops/node/node-run.sh does on a node, from
   # crates/erpc-ops/node/requirements.txt with Ubuntu 24.04's Python 3.12,
-  # puts it first on PATH and sets ERPC_REQUIRE_PINNED_ANSIBLE, so a harness
-  # that cannot find the pinned Ansible fails instead of skipping. Then
-  # scripts/ansible-harnesses.py runs the harnesses cargo does not call.
+  # puts it first on PATH, so the harnesses cargo starts with `python3` get
+  # the pinned Ansible, and sets ERPC_REQUIRE_PINNED_ANSIBLE, which the
+  # harnesses that check the pinned version read to fail instead of skip.
+  # Then scripts/ansible-harnesses.py runs the harnesses cargo does not call,
+  # failing on any unittest skip, after --check confirms its list is every
+  # such harness (scripts/tests/ansible-harnesses.test.sh tests both).
   # umask 022 and a TMPDIR under RUNNER_TEMP, because the offline fixtures
   # refuse group- or world-writable files and parents, and /tmp is
   # world-writable.
@@ -348,6 +351,8 @@ jobs:
         with:
           toolchain: 1.98.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: The harness list is every harness cargo does not call
+        run: python3 scripts/ansible-harnesses.py --check
       - name: Build the pinned Ansible venv
         run: |
           set -euo pipefail
@@ -369,7 +374,11 @@ jobs:
           export TMPDIR="$RUNNER_TEMP/tmp"
           export ERPC_TEST_ANSIBLE_PYTHON="$RUNNER_TEMP/ansible-venv/bin/python"
           export ERPC_TEST_ARC_CAPTURE="$RUNNER_TEMP/arc-capture.json"
-          command -v python3
+          found=$(command -v python3)
+          [ "$found" = "$RUNNER_TEMP/ansible-venv/bin/python3" ] || {
+            echo "python3 on PATH is $found, not the pinned venv's" >&2
+            exit 1
+          }
           cargo test --workspace --locked
       - name: Harnesses cargo does not call
         if: ${{ !cancelled() }}
@@ -701,6 +710,7 @@ jobs:
           scripts/tests/ci-result.test.sh
           scripts/tests/check-lockfile-age.test.sh
           scripts/tests/oss-review-variant.test.sh
+          scripts/tests/ansible-harnesses.test.sh
           GITLEAKS="$RUNNER_TEMP/gitleaks" scripts/tests/gitleaks-rules.test.sh
       - name: hygiene gate (all tracked files)
         run: scripts/check-oss-hygiene.sh
@@ -756,6 +766,7 @@ jobs:
           /bin/bash scripts/tests/ci-result.test.sh
           /bin/bash scripts/tests/check-lockfile-age.test.sh
           /bin/bash scripts/tests/oss-review-variant.test.sh
+          /bin/bash scripts/tests/ansible-harnesses.test.sh
 
   # CONTRIBUTING.md: a crates.io release must be public for 14 days before it
   # enters Cargo.lock. Dependabot's cooldown covers only the version it
