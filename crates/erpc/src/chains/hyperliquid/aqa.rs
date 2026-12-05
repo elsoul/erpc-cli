@@ -172,8 +172,8 @@ fn request(node: &Publisher, action: &str, intent: Option<&str>) -> Result<Value
     }
     let mut value = json!({"action":action,"contract":node.contract,"policy":policy,"target":{
         "id":format!("aqa-{}",catalog["version"].as_str().ok_or("invalid publisher version")?),
-        "sha256":pin["sha256"],"signed_at":pin["signed_at"],"helper_sha":format!("{:x}",helper.finalize()),
-        "config_id":format!("{:x}",Sha256::digest(policy.to_string().as_bytes()))}});
+        "sha256":pin["sha256"],"signed_at":pin["signed_at"],"helper_sha":base16ct::lower::encode_string(&helper.finalize()),
+        "config_id":base16ct::lower::encode_string(&Sha256::digest(policy.to_string().as_bytes()))}});
     if let Some(intent) = intent {
         value["intent"] = json!(intent);
     }
@@ -1121,10 +1121,9 @@ mod tests {
         assert_eq!(vars["all"]["hosts"][&node.name]["aqa_ssh_port"], 2200);
         assert_eq!(
             request["target"]["config_id"],
-            format!(
-                "{:x}",
-                Sha256::digest(request["policy"].to_string().as_bytes())
-            )
+            base16ct::lower::encode_string(&Sha256::digest(
+                request["policy"].to_string().as_bytes()
+            ))
         );
         assert!(!vars.to_string().contains(&node.agent_key_ref));
         facts.ssh_port = 0;

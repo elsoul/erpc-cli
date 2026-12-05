@@ -80,6 +80,8 @@ aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-
 # Already in the lock through dbus-secret-service; the parked file uses it to
 # name the session a rotation replaced without writing that token down.
 sha2 = { version = "0.11.1", default-features = false }
+# Hex-encodes sha2 0.11 digests, which no longer implement LowerHex.
+base16ct = { version = "1.0.0", default-features = false, features = ["alloc"] }
 # Hidden input (`erpc worker secret put`); asked only at a terminal.
 dialoguer = { version = "0.12.0", default-features = false }
 # Arrow-key choices, drawn with a description beside each option; asked only

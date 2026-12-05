@@ -17,6 +17,7 @@ publish = true
 erpc-chain-rollup.workspace = true
 erpc-core.workspace = true
 reqwest.workspace = true
+base16ct.workspace = true
 sha2.workspace = true
 include_dir.workspace = true
 serde.workspace = true

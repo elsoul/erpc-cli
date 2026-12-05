@@ -92,7 +92,7 @@ fn compiled_original_migration_bundles_reach_real_carried_and_direct_controllers
                     value["cutover"] = json!({"receipt":{"schema":1,"intent":request.intent,
                         "inventory_id":request.contract.inventory_id,"reserved_version":2,
                         "source_sha256":request.legacy.source_sha256,
-                        "contract_sha256":format!("{:x}",Sha256::digest(serde_json::to_vec(&contract).unwrap())),
+                        "contract_sha256":base16ct::lower::encode_string(&Sha256::digest(serde_json::to_vec(&contract).unwrap())),
                         "config_sha256":"b".repeat(64),
                         "custody_sha256":"3d1f13179711d5f24425c90e5fd23bcd7042c461f6d7f57cca5a32e04d6faf02"},
                         "provider_version":if action==Action::MigrationFinalize{Some(3)}else{None}});

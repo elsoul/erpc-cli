@@ -12,7 +12,13 @@ use sha2::{Digest, Sha256};
 #[test]
 fn actual_official_manifest_bytes_match_both_pinned_platforms() {
     let index = include_bytes!("fixtures/image-index.json");
-    assert_eq!(format!("sha256:{:x}", Sha256::digest(index)), INDEX);
+    assert_eq!(
+        format!(
+            "sha256:{}",
+            base16ct::lower::encode_string(&Sha256::digest(index))
+        ),
+        INDEX
+    );
     let value: serde_json::Value = serde_json::from_slice(index).expect("public OCI fixture");
     for (platform, bytes) in [
         (
@@ -25,7 +31,10 @@ fn actual_official_manifest_bytes_match_both_pinned_platforms() {
         ),
     ] {
         assert_eq!(
-            format!("sha256:{:x}", Sha256::digest(bytes)),
+            format!(
+                "sha256:{}",
+                base16ct::lower::encode_string(&Sha256::digest(bytes))
+            ),
             platform.digest()
         );
         let descriptor = value["manifests"]

@@ -108,7 +108,7 @@ fn key_inspection_command() -> String {
     let Ok(payload) = key_inspection_payload() else {
         return "false".into();
     };
-    let digest = format!("{:x}", Sha256::digest(payload));
+    let digest = base16ct::lower::encode_string(&Sha256::digest(payload));
     let source = format!(
         r"import base64,hashlib,sys,zlib
 try:

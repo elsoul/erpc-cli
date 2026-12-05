@@ -96,7 +96,7 @@ async fn get(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
 }
 
 fn sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    base16ct::lower::encode_string(&Sha256::digest(bytes))
 }
 fn hash(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|v| v.is_ascii_hexdigit())

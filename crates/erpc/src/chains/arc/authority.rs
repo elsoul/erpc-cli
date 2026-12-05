@@ -36,7 +36,7 @@ pub(crate) fn contract(node: &RpcNode, network: &Network) -> Result<Value, Strin
     Ok(json!({
         "owner":owner,"network":name,"chain_id":network.chain_id,"genesis_hash":network.genesis_hash,
         "public_key":node.consensus_public_key,"rpc_type":node.rpc_type,
-        "host_key_sha256":format!("{:x}",Sha256::digest(node.host_key.as_bytes()))
+        "host_key_sha256":base16ct::lower::encode_string(&Sha256::digest(node.host_key.as_bytes()))
     }))
 }
 
@@ -219,7 +219,10 @@ pub(crate) fn directory(node: &RpcNode, platform: &str) -> Option<String> {
         ("platform", platform),
         ("version", node.version.as_str()),
     ]);
-    serde_json::to_vec(&source)
-        .ok()
-        .map(|raw| format!("/opt/arc/releases/{:x}", Sha256::digest(raw)))
+    serde_json::to_vec(&source).ok().map(|raw| {
+        format!(
+            "/opt/arc/releases/{}",
+            base16ct::lower::encode_string(&Sha256::digest(raw))
+        )
+    })
 }

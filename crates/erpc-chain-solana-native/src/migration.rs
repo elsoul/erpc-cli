@@ -35,7 +35,7 @@ pub struct OriginalAccount {
 }
 
 fn digest(raw: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(raw))
+    base16ct::lower::encode_string(&Sha256::digest(raw))
 }
 
 fn text(raw: &[u8]) -> Result<&str, String> {

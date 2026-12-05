@@ -177,7 +177,7 @@ pub fn peers(values: &[String], own_identity: Option<&str>) -> Result<Vec<Peer>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
+    use sha2::{Digest as _, Sha256};
     use std::fmt::Write;
 
     fn peer(seed: &[u8], address: &str, kind: &str) -> String {
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn read_only_staking_getter_selectors_match_the_pinned_solidity_storage_api() {
-        use sha3::Keccak256;
+        use sha3::{Digest as _, Keccak256};
         for (name, expected) in [
             ("gcId()", [0x6d, 0x27, 0x14, 0xdb]),
             ("nodeId()", [0x13, 0x9d, 0x7f, 0xed]),

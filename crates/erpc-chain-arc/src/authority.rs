@@ -85,7 +85,7 @@ pub fn helper_hash() -> Result<String, String> {
                 .ok_or("missing carried Arc authority module")?,
         );
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(base16ct::lower::encode_string(&hash.finalize()))
 }
 
 /// Isolated carried entrypoint; its sole argument is the sealed run's script.

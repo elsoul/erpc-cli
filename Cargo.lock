@@ -836,6 +836,7 @@ name = "erpc"
 version = "0.1.0-rc.10"
 dependencies = [
  "aws-lc-rs",
+ "base16ct",
  "base64 0.23.1",
  "clap",
  "clap_complete",
@@ -954,6 +955,7 @@ dependencies = [
 name = "erpc-chain"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-auth",
  "erpc-chain-hyperliquid",
  "erpc-chain-monad",
@@ -974,6 +976,7 @@ dependencies = [
 name = "erpc-chain-arc"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "base64 0.23.1",
  "ed25519-dalek",
  "erpc-auth",
@@ -1035,6 +1038,7 @@ dependencies = [
 name = "erpc-chain-eth"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "blst",
  "erpc-core",
  "include_dir",
@@ -1050,6 +1054,7 @@ dependencies = [
 name = "erpc-chain-hyperliquid"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "include_dir",
  "k256",
  "secrecy",
@@ -1106,6 +1111,7 @@ dependencies = [
 name = "erpc-chain-nitro"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-core",
  "include_dir",
  "serde",
@@ -1117,6 +1123,7 @@ dependencies = [
 name = "erpc-chain-op"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-chain-rollup",
  "erpc-core",
  "include_dir",
@@ -1131,6 +1138,7 @@ dependencies = [
 name = "erpc-chain-polygon"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-core",
  "include_dir",
  "serde",
@@ -1177,6 +1185,7 @@ dependencies = [
 name = "erpc-chain-solana-native"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "include_dir",
  "serde",
  "serde_json",
@@ -1227,6 +1236,7 @@ version = "0.1.0-rc.10"
 name = "erpc-ops"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-ssh",
  "flate2",
  "serde",
@@ -1257,6 +1267,7 @@ dependencies = [
 name = "erpc-ssh"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "base64 0.23.1",
  "flate2",
  "sha2 0.11.1",

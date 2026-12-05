@@ -8,8 +8,8 @@
 use k256::ecdsa::SigningKey;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use sha3::Keccak256;
+use sha2::{Digest as _, Sha256};
+use sha3::{Digest as _, Keccak256};
 use zeroize::Zeroizing;
 
 const POP_DOMAIN: &[u8] = b"BLS_POP_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_";

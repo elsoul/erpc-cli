@@ -147,7 +147,7 @@ fn helpers(files: &BTreeMap<String, Vec<u8>>) -> String {
         digest.update([0]);
         digest.update(Sha256::digest(bytes));
     }
-    format!("{:x}", digest.finalize())
+    base16ct::lower::encode_string(&digest.finalize())
 }
 
 fn bundle(name: &str, request: &Value) -> Result<(erpc_ops::bundle::Built, String), String> {
