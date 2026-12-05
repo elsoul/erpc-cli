@@ -5,6 +5,6 @@
   "description": "The pinned Claude Code the maintenance agent's fix job runs, installed without install scripts",
   "license": "Apache-2.0",
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.337"
+    "@anthropic-ai/claude-code": "2.1.330"
   }
 }

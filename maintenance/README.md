@@ -40,19 +40,33 @@ The fix job (`maintenance/src/fixrun.mjs prepare`, then Claude Code):
 
 - stops if the PR closed or its head moved since the report;
 - checks out `main` for the runner code and the PR head into `pr/`;
-- runs the Claude Code pinned in `fixer/` (installed with
-  `--ignore-scripts`, the native binary run directly) with no GitHub
-  token and no secret in its environment. It authenticates through the
-  same federation rule; `src/oidc-refresh.mjs` keeps the OIDC token file
-  fresh while it runs. Its tools are reading, editing, and
-  `cargo check`, `cargo clippy` and `cargo test`; web access and file
-  creation through `Write` are off; 60 turns and 40 minutes at most;
-- keeps `git diff` of `pr/` and Claude Code's summary as an artifact.
+- copies the PR's files (no `.git`) into a work directory and runs the
+  Claude Code pinned in `fixer/` (installed with `--ignore-scripts`, the
+  native binary run directly) in a container from a digest-pinned Rust
+  image (`fixer/in-container.sh`). The container runs as the runner's
+  user, unprivileged, and sees only the work directory, the read-only
+  binary, the prompt and the Anthropic identity token file: not the PR's
+  `.git`, not the Actions runtime or OIDC request tokens, no GitHub
+  token, no secret. Claude Code authenticates through the same federation
+  rule; `src/oidc-refresh.mjs`, outside the container, renews the token
+  file while it runs. Settings come from the user scope only
+  (`--setting-sources user`, an empty `HOME`), so the PR's
+  `.claude/settings.json` is not read; a local run with a planted
+  settings hook, `.mcp.json` server and `CLAUDE.md` started none of them. Its tools are reading, editing, and
+  `cargo check`, `cargo clippy` and `cargo test`; web tools and `Write`
+  are off; 60 turns and 40 minutes at most;
+- outside the container, takes the diff of the work directory against
+  the PR's `.git`, with git's global and system configuration and hooks
+  off, and keeps it and Claude Code's summary as an artifact.
 
-Building the PR runs the updated crate's build scripts in a job that can
-mint OIDC tokens for this workflow. Nothing but the federation rule trusts
-that subject, and the rule's workspace spend limit bounds what those
-tokens can cost.
+Running cargo runs the updated crate's build scripts and proc macros, and
+`cargo test` runs code the model can edit, so the model can in effect run
+code in the container. Egress from the container is not restricted. The
+identity token file is renewed for the whole run, so code there can
+exchange it under the federation rule for up to 40 minutes, and send the
+resulting Anthropic token elsewhere; the Anthropic workspace's spend limit
+bounds what that could cost. The patch is untrusted: the publish job
+checks it.
 
 The publish job (`fixrun.mjs publish`) runs no model and no PR code. For
 each patch it:
@@ -66,13 +80,17 @@ each patch it:
   files, no binaries, at most 20 files and 600 lines, and never
   `endpoints.rs` or `allowlist.rs`. Manifests and `Cargo.lock` are a
   person's change;
+- takes only the PR numbers the report job named (`FIX_CANDIDATES`), not
+  whatever artifacts exist;
 - creates the commit through the API, so GitHub signs it, on
   `maintenance-fix/<number>-<sha>` from the PR head, and opens a pull
   request to `main`. The title and commit message are code-written; Claude
   Code's summary goes into the body through `plain()`.
 
-The repository's ruleset requires a maintainer's approval to merge, and no
-token the workflow holds can give one.
+The repository's ruleset requires a maintainer's approval to merge. The
+App authors the fix PR and so cannot approve it, the workflows' own token
+may not approve pull requests (a repository setting), and the publish code
+submits no reviews.
 
 ### Review stage
 

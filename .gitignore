@@ -33,6 +33,7 @@ rustc-ice-*.txt
 
 # Maintenance agent
 /maintenance/node_modules/
+/maintenance/fixer/node_modules/
 
 # Never commit secrets
 .env

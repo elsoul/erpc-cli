@@ -19,7 +19,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -55,10 +55,10 @@ async function prepare(gh, [planFile, numberText, outDir]) {
  * git with no global or system configuration, so that no filter, hook or
  * helper from the runner's setup runs on the patched tree.
  */
-function git(dir, args, opts = {}) {
-  return execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false", ...args], {
+function git(dir, home, args, opts = {}) {
+  return execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false", "-c", "core.fsmonitor=false", ...args], {
     cwd: dir,
-    env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" },
+    env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" },
     encoding: "utf8",
     maxBuffer: 10 * 1024 * 1024,
     ...opts,
@@ -67,22 +67,27 @@ function git(dir, args, opts = {}) {
 
 /** Applies a patch to a fresh copy of the PR head and checks the result. */
 export function applyAndCheck({ repository, serverUrl, headSha, patch }) {
-  const dir = mkdtempSync(join(tmpdir(), "maintenance-fix-"));
+  const root = mkdtempSync(join(tmpdir(), "maintenance-fix-"));
+  // HOME is an empty directory of its own, outside the patched tree.
+  const home = join(root, "home");
+  const dir = join(root, "repo");
+  mkdirSync(home);
+  mkdirSync(dir);
   try {
-    git(dir, ["init", "-q"]);
+    git(dir, home, ["init", "-q"]);
     // A public repository: the fetch needs no credentials.
-    git(dir, ["fetch", "-q", "--depth=1", `${serverUrl}/${repository}`, headSha]);
-    git(dir, ["checkout", "-q", "--detach", headSha]);
-    git(dir, ["apply", "--index", "--whitespace=nowarn", "-"], { input: patch });
-    const raw = git(dir, ["diff", "--cached", "--raw", "--no-renames", "-z", "--no-abbrev"]);
-    const numstat = git(dir, ["diff", "--cached", "--numstat", "--no-renames", "-z"]);
+    git(dir, home, ["fetch", "-q", "--depth=1", `${serverUrl}/${repository}`, headSha]);
+    git(dir, home, ["checkout", "-q", "--detach", headSha]);
+    git(dir, home, ["apply", "--index", "--whitespace=nowarn", "-"], { input: patch });
+    const raw = git(dir, home, ["diff", "--cached", "--raw", "--no-renames", "-z", "--no-abbrev"]);
+    const numstat = git(dir, home, ["diff", "--cached", "--numstat", "--no-renames", "-z"]);
     const check = checkPatch(raw, numstat);
     const contents = check.ok
       ? Object.fromEntries(check.files.map((path) => [path, readFileSync(join(dir, path)).toString("base64")]))
       : {};
     return { check, contents };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -110,22 +115,48 @@ async function openFix(gh, { meta, check, contents, summary, dryRun, runUrl }) {
   console.log(`opened #${pr.number} from ${branch}`);
 }
 
+/** The report job's fix candidates, a JSON list of PR numbers. */
+export function expectedCandidates(raw) {
+  let list;
+  try {
+    list = JSON.parse(raw ?? "");
+  } catch {
+    throw new Error("FIX_CANDIDATES is not set to the report job's list");
+  }
+  if (!Array.isArray(list) || !list.every((n) => Number.isInteger(n) && n > 0)) {
+    throw new Error("FIX_CANDIDATES is not a list of PR numbers");
+  }
+  return new Set(list);
+}
+
+/** Artifact directories that are not `maintenance-fix-<n>` for a candidate n. */
+export function unexpectedArtifacts(names, candidates) {
+  return names.filter((name) => !candidates.has(Number(/^maintenance-fix-([1-9]\d*)$/.exec(name)?.[1])));
+}
+
 async function publish(gh, [dir, ...flags]) {
   const dryRun = flags.includes("--dry-run");
   const serverUrl = process.env.GITHUB_SERVER_URL || "https://github.com";
   const runUrl = process.env.GITHUB_RUN_ID
     ? `${serverUrl}/${gh.repository}/actions/runs/${process.env.GITHUB_RUN_ID}`
     : undefined;
+  // The PR numbers the report job chose, passed by the workflow, not read from the artifacts.
+  const candidates = expectedCandidates(process.env.FIX_CANDIDATES);
   const existing = await gh.get(gh.repo("/git/matching-refs/heads/maintenance-fix/"));
   if (!Array.isArray(existing)) throw new Error("GitHub did not list the fix branches");
+  // Fail closed: an artifact for a PR the report did not name stops everything.
+  const names = readdirSync(dir).sort();
+  const unexpected = unexpectedArtifacts(names, candidates);
+  if (unexpected.length) throw new Error(`unexpected fix artifacts: ${unexpected.join(", ")}`);
   let failures = 0;
-  for (const name of readdirSync(dir).sort()) {
+  for (const name of names) {
     try {
       const meta = JSON.parse(readFileSync(join(dir, name, "meta.json"), "utf8"));
       if (!Number.isInteger(meta.number) || meta.number <= 0 || !SHA.test(meta.head_sha)) {
         throw new Error("meta.json is not a PR number and a head SHA");
       }
       if (name !== `maintenance-fix-${meta.number}`) throw new Error(`${name} does not match #${meta.number}`);
+      if (!candidates.has(meta.number)) throw new Error(`#${meta.number} is not one of the report's candidates`);
       const branch = fixBranch(meta.number, meta.head_sha);
       if (existing.some((ref) => ref.ref.startsWith(`refs/heads/maintenance-fix/${meta.number}-`))) {
         console.log(`#${meta.number}: a fix branch exists already, skipped`);

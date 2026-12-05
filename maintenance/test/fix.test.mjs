@@ -3,7 +3,7 @@
 
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,7 +18,7 @@ import {
   planEntry,
   pullRequestText,
 } from "../src/fix.mjs";
-import { applyAndCheck, stale } from "../src/fixrun.mjs";
+import { applyAndCheck, expectedCandidates, stale, unexpectedArtifacts } from "../src/fixrun.mjs";
 
 const HEAD = "a".repeat(40);
 const ZERO = "0".repeat(40);
@@ -63,6 +63,26 @@ test("deletions, mode changes, symlinks and binaries are refused", () => {
   assert.match(checkPatch(raw(modified(path, "100755")), stat([1, 1, path])).problems.join(), /mode/);
   assert.match(checkPatch(raw(added("crates/erpc-worker/src/link.rs", "120000")), stat([1, 0, "x"])).problems.join(), /regular/);
   assert.match(checkPatch(raw(modified(path)), stat(["-", "-", path])).problems.join(), /binary/);
+});
+
+test("gitlinks and renames are refused", () => {
+  const path = "crates/erpc-worker/src/edit.rs";
+  assert.match(checkPatch(raw(added("crates/erpc-worker/src/sub", "160000")), stat(["-", "-", "crates/erpc-worker/src/sub"])).problems.join(), /regular/);
+  // A rename carries two paths; the reader takes one per entry and refuses the rest.
+  const renamed = `:100644 100644 ${ZERO} ${ZERO} R100\0crates/erpc-worker/src/old.rs\0${path}\0`;
+  const result = checkPatch(renamed, stat([0, 0, path]));
+  assert.equal(result.ok, false);
+  assert.match(result.problems.join(), /could not be read|status R100/);
+});
+
+test("publish takes only the PR numbers the report job named", () => {
+  assert.deepEqual([...expectedCandidates("[34,35]")], [34, 35]);
+  assert.throws(() => expectedCandidates(undefined), /FIX_CANDIDATES/);
+  assert.throws(() => expectedCandidates("{}"), /list of PR numbers/);
+  assert.throws(() => expectedCandidates('["34"]'), /list of PR numbers/);
+  assert.throws(() => expectedCandidates("[0]"), /list of PR numbers/);
+  const names = ["maintenance-fix-34", "maintenance-fix-99", "maintenance-fix-034", "other"];
+  assert.deepEqual(unexpectedArtifacts(names, new Set([34])), ["maintenance-fix-99", "maintenance-fix-034", "other"]);
 });
 
 test("an empty or oversized patch, or unreadable git output, is refused", () => {
@@ -180,4 +200,56 @@ test("a patch is applied to a fresh copy of the head and judged from git's view 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a nested repository in the patched tree is refused as a gitlink", () => {
+  const { root, repo, head, git } = localRepository();
+  try {
+    const where = { repository: "o/r", serverUrl: `file://${root}`, headSha: head };
+    // Named like Rust source, so only the mode refuses it.
+    const sub = join(repo, "crates", "c", "src", "sub.rs");
+    const gitlink = patchFrom(repo, git, () => {
+      mkdirSync(sub);
+      execFileSync("git", ["init", "-q"], { cwd: sub });
+      writeFileSync(join(sub, "a.rs"), "\n");
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "add", "-A"], { cwd: sub });
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "s"], { cwd: sub });
+    });
+    const { check } = applyAndCheck({ ...where, patch: gitlink });
+    assert.equal(check.ok, false);
+    assert.match(check.problems.join(), /not a regular file \(mode 160000\)/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const WORKFLOW = readFileSync(new URL("../../.github/workflows/maintenance-agent-dependency-prs.yml", import.meta.url), "utf8");
+
+/** The lines of one job, from its key to the next job's. */
+function job(name) {
+  const start = WORKFLOW.indexOf(`\n  ${name}:\n`);
+  assert.ok(start >= 0, name);
+  const rest = WORKFLOW.slice(start + 1);
+  const next = rest.slice(1).search(/\n {2}[a-z-]+:\n/);
+  return next < 0 ? rest : rest.slice(0, next + 1);
+}
+
+test("the fix job runs Claude Code in a container that sees no runner token", () => {
+  const fix = job("fix");
+  assert.match(fix, /contents: read/);
+  assert.doesNotMatch(fix, /contents: write|pull-requests: write|secrets\./);
+  const run = fix.slice(fix.indexOf("docker run"), fix.indexOf('"$IMAGE" sh /opt/fix.sh'));
+  assert.match(run, /--user "\$\(id -u\):\$\(id -g\)"/);
+  assert.match(run, /claude-code-linux-x64:\/opt\/claude:ro/);
+  assert.match(run, /"\$oidc:\/oidc:ro"/);
+  assert.doesNotMatch(run, /--privileged|--cap-add|docker\.sock|ACTIONS_|GITHUB_TOKEN|--network[= ]host|pr\/\.git|"pr:/);
+  assert.match(fix, /rust:[0-9.]+-bookworm@sha256:[0-9a-f]{64}/);
+});
+
+test("only the publish job holds the App's token, and it has no OIDC", () => {
+  const publish = job("publish");
+  assert.match(publish, /needs: \[report, fix\]/);
+  assert.match(publish, /FIX_CANDIDATES: \$\{\{ needs\.report\.outputs\.fix-candidates \}\}/);
+  assert.doesNotMatch(publish, /id-token/);
+  assert.doesNotMatch(job("fix"), /MAINTENANCE_APP_PRIVATE_KEY/);
 });

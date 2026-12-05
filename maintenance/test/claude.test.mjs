@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { strict as assert } from "node:assert";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -36,6 +36,26 @@ test("in Actions, the OIDC token is requested for Anthropic's audience and store
   assert.equal(env.ANTHROPIC_BASE_URL, undefined);
   assert.equal(readFileSync(env.ANTHROPIC_IDENTITY_TOKEN_FILE, "utf8"), JWT);
   assert.equal(statSync(env.ANTHROPIC_IDENTITY_TOKEN_FILE).mode & 0o777, 0o600);
+});
+
+test("the fix job's named token file is replaced whole, with no partial file left", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fed-"));
+  const file = join(dir, "identity.jwt");
+  const env = {
+    RUNNER_TEMP: dir,
+    MAINTENANCE_IDENTITY_TOKEN_FILE: file,
+    ACTIONS_ID_TOKEN_REQUEST_URL: "https://api.github.com/oidc-request",
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req",
+    ANTHROPIC_FEDERATION_RULE_ID: "fdrl_1",
+    ANTHROPIC_ORGANIZATION_ID: "org",
+  };
+  let n = 0;
+  const fakeFetch = async () => ({ ok: true, json: async () => ({ value: `a${++n}.b.c` }) });
+  await prepareFederation(env, fakeFetch);
+  await prepareFederation(env, fakeFetch);
+  assert.equal(env.ANTHROPIC_IDENTITY_TOKEN_FILE, file);
+  assert.equal(readFileSync(file, "utf8"), "a2.b.c");
+  assert.deepEqual(readdirSync(dir), ["identity.jwt"]);
 });
 
 test("in Actions without a rule, the run stops instead of looking for other credentials", async () => {

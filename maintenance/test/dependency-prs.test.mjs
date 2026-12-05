@@ -185,7 +185,7 @@ test("fix candidates are the model's verdict filtered by code against the facts"
   // An incomplete list of fix branches stops every attempt.
   assert.deepEqual(fixCandidates({ ...facts, fix_branches_complete: false }, answer), []);
   assert.deepEqual(fixCandidates({ ...facts, fix_branches_complete: undefined }, answer), []);
-  assert.match(render(facts, answer), /Fix candidates: #10, #16\. .*Nothing acts on them yet\./);
+  assert.match(render(facts, answer), /Fix candidates: #10, #16\. .*When the fix stage is on, it tries each one\./);
 });
 
 test("the report shows only collected PRs, once each, and flags any the answer skipped", () => {

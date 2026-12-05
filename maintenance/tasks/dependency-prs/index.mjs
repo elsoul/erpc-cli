@@ -216,7 +216,7 @@ export function render(collected, answer, meta = {}) {
     if (candidates.length > 0) {
       const list = candidates.map((number) => `#${number}`).join(", ");
       lines.push(
-        `Fix candidates: ${list}. The model's verdict, filtered by code: a job failed, the PR changes no workflow or action, it merges without a conflict, and it has no fix branch. Nothing acts on them yet.`,
+        `Fix candidates: ${list}. The model's verdict, filtered by code: a job failed, the PR changes no workflow or action, it merges without a conflict, and it has no fix branch. When the fix stage is on, it tries each one.`,
       );
       lines.push("");
     }

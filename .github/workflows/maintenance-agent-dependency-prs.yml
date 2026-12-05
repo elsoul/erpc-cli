@@ -16,16 +16,18 @@
 # The rule and organization IDs are repository variables, not secrets.
 #
 # Fix stage. For the PRs the report's code picks as fix candidates, a fix
-# job runs Claude Code on the PR head with no GitHub write access and no
-# secrets: it may read and edit files and run cargo check, clippy and test,
-# and its only output is a patch. Building the PR runs the updated crate's
-# build scripts in a job that can mint OIDC tokens for this workflow; the
-# Anthropic workspace's spend limit bounds what they could do with them.
+# job runs Claude Code on a copy of the PR's files in a container that holds
+# no GitHub token, no secret and no Actions runtime or OIDC request token:
+# it may read and edit files and run cargo check, clippy and test, and its
+# only output is a patch, which is untrusted. cargo runs the updated
+# crate's build scripts, and egress is open, so code in the container can
+# use the Anthropic identity token it holds, renewed for the whole run; the
+# Anthropic workspace's spend limit bounds that.
 # A publish job with no model and no PR code then applies each patch to a
 # clean copy of the PR head, refuses anything outside Rust source and tests
 # (maintenance/src/fix.mjs), and with the GitHub App's token creates the
 # commit through the API and opens a pull request. Merging it needs a
-# maintainer's approval (the ruleset). The stage runs only when the
+# maintainer's approval (the ruleset); the App, its author, cannot give it. The stage runs only when the
 # dispatch input `fix`, or for the schedule the repository variable
 # MAINTENANCE_FIX_MODE, is dry-run or open.
 
@@ -147,57 +149,69 @@ jobs:
           ref: ${{ steps.prepare.outputs.head }}
           path: pr
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with:
-          toolchain: 1.98.0
-          components: clippy
       - name: Install the pinned Claude Code, without install scripts
         run: |
           cd maintenance/fixer && npm ci --ignore-scripts --no-audit --no-fund
           test -x node_modules/@anthropic-ai/claude-code-linux-x64/claude
-      # No GitHub token and no secret reaches this step. Claude Code
-      # authenticates through Workload Identity Federation with the job's
-      # OIDC token, which oidc-refresh.mjs keeps fresh while it runs.
-      - name: Let Claude Code try a fix
-        working-directory: pr
+      # Claude Code and everything cargo runs (the updated crate's build
+      # scripts and proc macros) stay in a container that sees a copy of the
+      # PR's files and nothing of the runner: not the PR's .git, not the
+      # Actions runtime or OIDC request tokens, not the runner's sudo. All it
+      # holds is the Anthropic identity token file, which oidc-refresh.mjs
+      # renews from outside for the federation exchange.
+      - name: Let Claude Code try a fix, in a container
         env:
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          DISABLE_AUTOUPDATER: "1"
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          IMAGE: rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922
         run: |
-          unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL GITHUB_TOKEN GH_TOKEN
-          export ANTHROPIC_IDENTITY_TOKEN_FILE="$RUNNER_TEMP/anthropic-identity-token.jwt"
-          node "$GITHUB_WORKSPACE/maintenance/src/oidc-refresh.mjs" &
+          work="$RUNNER_TEMP/work" oidc="$RUNNER_TEMP/oidc"
+          mkdir -p "$work" "$oidc"
+          git -C pr archive HEAD | tar -x -C "$work"
+          docker pull -q "$IMAGE"
+          MAINTENANCE_IDENTITY_TOKEN_FILE="$oidc/identity.jwt" node maintenance/src/oidc-refresh.mjs &
           refresher=$!
           trap 'kill "$refresher" 2>/dev/null' EXIT
-          for _ in $(seq 30); do [ -s "$ANTHROPIC_IDENTITY_TOKEN_FILE" ] && break; sleep 1; done
+          for _ in $(seq 30); do [ -s "$oidc/identity.jwt" ] && break; sleep 1; done
+          test -s "$oidc/identity.jwt"
           status=0
-          timeout 2400 "$GITHUB_WORKSPACE/maintenance/fixer/node_modules/@anthropic-ai/claude-code-linux-x64/claude" \
-            -p "$(cat "$RUNNER_TEMP/fix/prompt.txt")" \
-            --model claude-opus-5-5 \
-            --permission-mode dontAsk \
-            --max-turns 60 \
-            --output-format json \
-            --allowedTools "Read" "Glob" "Grep" "Edit" "Bash(cargo check *)" "Bash(cargo clippy *)" "Bash(cargo test *)" \
-            --disallowedTools "WebFetch" "WebSearch" "Write" "NotebookEdit" "Task" \
+          timeout 2400 docker run --rm --init \
+            --user "$(id -u):$(id -g)" \
+            --volume "$work:/work" \
+            --volume "$GITHUB_WORKSPACE/maintenance/fixer/node_modules/@anthropic-ai/claude-code-linux-x64:/opt/claude:ro" \
+            --volume "$oidc:/oidc:ro" \
+            --volume "$RUNNER_TEMP/fix/prompt.txt:/prompt.txt:ro" \
+            --volume "$GITHUB_WORKSPACE/maintenance/fixer/in-container.sh:/opt/fix.sh:ro" \
+            --workdir /work \
+            --env HOME=/tmp/home \
+            --env ANTHROPIC_FEDERATION_RULE_ID \
+            --env ANTHROPIC_ORGANIZATION_ID \
+            --env ANTHROPIC_IDENTITY_TOKEN_FILE=/oidc/identity.jwt \
+            --env DISABLE_AUTOUPDATER=1 \
+            --env CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+            "$IMAGE" sh /opt/fix.sh \
             > "$RUNNER_TEMP/fix/claude.json" || status=$?
           jq '{subtype, is_error, num_turns, total_cost_usd}' "$RUNNER_TEMP/fix/claude.json" || true
           exit "$status"
-      # The diff is taken by this workflow's own commands, not repository
-      # code. It is untrusted all the same: the publish job checks it.
+      # The diff is taken outside the container, against the PR's own .git,
+      # which the container never saw, with git's global and system
+      # configuration off. It is untrusted all the same: publish checks it.
       - name: Keep the patch
         if: success()
         env:
           PR: ${{ matrix.pr }}
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
         run: |
           out="$RUNNER_TEMP/out/maintenance-fix-$PR"
           mkdir -p "$out"
-          git -C pr add -A
-          git -C pr diff --cached --binary HEAD > "$out/fix.patch"
+          rm -rf "$RUNNER_TEMP/work/target"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false --git-dir=pr/.git --work-tree="$RUNNER_TEMP/work" "$@"; }
+          g add -A
+          g diff --cached --binary HEAD > "$out/fix.patch"
+          g diff --cached --stat HEAD
           jq -r '.result // ""' "$RUNNER_TEMP/fix/claude.json" | head -c 4000 > "$out/summary.txt"
           cp "$RUNNER_TEMP/fix/meta.json" "$out/meta.json"
-          git -C pr diff --cached --stat HEAD
       - if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -207,7 +221,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: fix
+    needs: [report, fix]
     if: >-
       !cancelled() && needs.fix.result != 'skipped'
       && github.repository == 'elsoul/erpc-cli' && github.ref == 'refs/heads/main'
@@ -241,6 +255,7 @@ jobs:
       - name: Check the patches and open the fix pull requests
         env:
           GITHUB_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          FIX_CANDIDATES: ${{ needs.report.outputs.fix-candidates }}
         run: |
           flag=""
           if [ "$FIX_MODE" != "open" ]; then flag="--dry-run"; fi

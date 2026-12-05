@@ -42,6 +42,14 @@ updates:
       day: monday
     cooldown:
       default-days: 14
+  # The Claude Code the fix job runs, pinned to one exact version.
+  - package-ecosystem: npm
+    directory: /maintenance/fixer
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
   - package-ecosystem: github-actions
     directory: /.github/actions/maintenance
     schedule:
