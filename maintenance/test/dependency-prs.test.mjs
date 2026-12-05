@@ -296,3 +296,29 @@ test("collect reads a PR again when GitHub is still computing whether it merges"
   assert.equal(out.prs[0].mergeable_state, "behind");
   assert.deepEqual(slept, [2000]);
 });
+
+test("collect shares one 60-second wait budget across all its PRs", async () => {
+  const repository = "o/r";
+  const numbers = [1, 2, 3, 4, 5, 6];
+  const summary = (number) => ({ number, user: { login: "dependabot[bot]" }, head: { ref: "dependabot/cargo/x", repo: { full_name: repository } } });
+  const gh = {
+    repository,
+    repo: (path) => `/repos/${repository}${path}`,
+    async get(path) {
+      if (path === `/repos/${repository}`) return { default_branch: "main" };
+      if (path.endsWith("/branches/main")) return { commit: { sha: "base" } };
+      if (path.includes("/compare/")) return { behind_by: 0 };
+      if (path.includes("/git/matching-refs/")) return [];
+      const number = Number(path.match(/\/pulls\/(\d+)$/)[1]);
+      return { ...summary(number), title: "bump", head: { ...summary(number).head, sha: `sha${number}` }, mergeable: null };
+    },
+    async list(path) {
+      return path.includes("/pulls?") ? numbers.map(summary) : [];
+    },
+  };
+  const slept = [];
+  await collect(gh, { authors: ["dependabot[bot]"], headPrefixes: [] }, { sleep: async (ms) => slept.push(ms) });
+  // Four PRs wait 2+4+8 s each (56 s); the fifth waits 2 s, as 4 s would pass the minute; the sixth has 2 s left.
+  assert.deepEqual(slept, [...Array(4).fill([2000, 4000, 8000]).flat(), 2000, 2000]);
+  assert.equal(slept.reduce((a, b) => a + b, 0), 60_000);
+});

@@ -78,7 +78,7 @@ export async function collect(gh, config, { sleep = wait } = {}) {
   if (!Array.isArray(fixRefs)) throw new Error("GitHub did not answer a list of fix branches");
 
   const prs = [];
-  // One waiting budget for the whole run, so thirty slow PRs cannot use up the job's time.
+  // One waiting budget for the whole run: at most a minute of the job's ten, however many PRs wait.
   const budget = { ms: MAX_MERGEABLE_WAIT_MS };
   for (const summary of matching.slice(0, MAX_PRS)) {
     prs.push(await collectOne(gh, summary.number, base, { sleep, budget }));
@@ -102,8 +102,8 @@ const MAX_MERGEABLE_WAIT_MS = 60_000;
 
 /**
  * The PR, read again while GitHub is still computing whether it merges:
- * the first read of a PR nobody opened lately answers `mergeable: null`,
- * which would keep it out of the fix candidates.
+ * until it has, a read answers `mergeable: null`, which would keep the PR
+ * out of the fix candidates.
  */
 export async function readPr(gh, number, { sleep = wait, delays = [2000, 4000, 8000], budget = { ms: Infinity } } = {}) {
   let pr = await gh.get(gh.repo(`/pulls/${number}`));
