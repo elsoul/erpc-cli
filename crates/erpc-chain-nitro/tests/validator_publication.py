@@ -117,8 +117,8 @@ class Publication(unittest.TestCase):
         try:
             import ansible
             import yaml
-        except ImportError: self.skipTest('run this composed fixture with pinned Ansible2.18.19 Python')
-        if ansible.__version__ != '2.18.19': self.skipTest('pinned Ansible2.18.19 is required')
+        except ImportError: self.skipTest('run this composed fixture with pinned Ansible2.19.15 Python')
+        if ansible.__version__ != '2.19.15': self.skipTest('pinned Ansible2.19.15 is required')
         storage_path = self.source/'storage.py'; text = storage_path.read_text()
         text = text.replace('ROOT_UID = 0','ROOT_UID = '+str(os.getuid()))
         text = text.replace("TRUST_ANCHOR = Path('/')",'TRUST_ANCHOR = Path('+repr(str(self.root))+')')

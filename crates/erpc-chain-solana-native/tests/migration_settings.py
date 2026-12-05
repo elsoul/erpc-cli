@@ -20,7 +20,7 @@ import native_files as files
 from mounts import owner
 try:
     from ansible.parsing.dataloader import DataLoader
-    from ansible.template import Templar
+    from ansible.template import Templar, trust_as_template
 except ImportError:
     Templar = None
 
@@ -96,7 +96,7 @@ class Policy(unittest.TestCase):
             variables = {'validator_type': 'agave', 'installed_agave_version': '4.3.2' if network == 'mainnet' else '4.4.0-beta.1',
                          'vote_account': '3'*44, 'identity_account': '2'*44, 'rpc_type': 'SendTx RPC'}
             templar = Templar(loader=DataLoader(), variables=variables)
-            raw = templar.template((directory / (network+'-'+role) / 'start-validator.sh.j2').read_text()).encode()
+            raw = templar.template(trust_as_template((directory / (network+'-'+role) / 'start-validator.sh.j2').read_text())).encode()
             request = {'network': network, 'role': role, 'vote_account': variables['vote_account'] if role == 'validator' else None,
                        'historical': {'uid': 1001}}
             with patch.object(legacy, 'read_public', return_value=OVERRIDE) as read:

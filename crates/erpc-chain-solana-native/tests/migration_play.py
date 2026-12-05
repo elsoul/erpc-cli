@@ -12,13 +12,13 @@ sys.dont_write_bytecode=True
 try:
     import ansible.release
     import yaml
-    QUALIFIED=ansible.release.__version__=='2.18.19'
+    QUALIFIED=ansible.release.__version__=='2.19.15'
 except ImportError:
     QUALIFIED=False
 SOURCE=Path(__file__).resolve().parents[1]/'templates/ansible/solana-native/migration.yml'
 
 
-@unittest.skipUnless(QUALIFIED,'use the qualified hash-pinned Ansible2.18.19 interpreter')
+@unittest.skipUnless(QUALIFIED,'use the qualified hash-pinned Ansible2.19.15 interpreter')
 class PublicPlay(unittest.TestCase):
     def execute(self,action,extra=False):
         with tempfile.TemporaryDirectory() as temporary:

@@ -29,7 +29,7 @@ from ansible import release
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 from ansible.playbook.conditional import Conditional
-assert release.__version__ == '2.18.19', 'use the hash-qualified repository Ansible runtime'
+assert release.__version__ == '2.19.15', 'use the hash-qualified repository Ansible runtime'
 DOCUMENT = json.load(sys.stdin)
 CA = '-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n'
 INTENT = '1' * 32

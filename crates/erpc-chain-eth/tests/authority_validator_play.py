@@ -8,14 +8,13 @@ sys.dont_write_bytecode=True
 
 
 def render(inventory):
-    import yaml
     from ansible.parsing.dataloader import DataLoader
-    from ansible.template import Templar
+    from ansible.template import Templar, trust_as_template
     root=Path(__file__).parents[1]/'templates/validator'
     hosts=inventory['all']['hosts'];assert len(hosts)==1
     variables=dict(next(iter(hosts.values())));assert variables['ev_network'] in ('mainnet','hoodi')
     assert 'eth_authority_request' not in variables and 'eth_authority_loader' not in variables
-    play=yaml.safe_load((root/'deploy.yml').read_text())[0]
+    play=DataLoader().load_from_file(str(root/'deploy.yml'),trusted_as_template=True)[0]
     variables.update(play['vars']);variables['playbook_dir']=str(root)
     variables['ansible_facts']={'services':{}}
     plan={'role':'validator','users':{name:{'uid':901+i,'gid':901+i} for i,name in enumerate(('ev-reth','ev-beacon','ev-validator','ev-transport'))}}
@@ -23,11 +22,11 @@ def render(inventory):
     def template(value):return Templar(loader=DataLoader(),variables=variables).template(value)
     def walk(tasks):
         for task in tasks:
-            if 'when' in task and not template('{{ '+task['when']+' }}'):continue
+            if 'when' in task and not template(trust_as_template('{{ '+task['when']+' }}')):continue
             if 'block' in task:walk(task['block']);continue
             if 'ansible.builtin.include_tasks' in task:
                 selected=template(task['ansible.builtin.include_tasks']);assert selected=='install_release.yml'
-                walk(yaml.safe_load((root/selected).read_text()));continue
+                walk(DataLoader().load_from_file(str(root/selected),trusted_as_template=True));continue
             if 'ansible.builtin.set_fact' in task:
                 variables.update(template(task['ansible.builtin.set_fact']));continue
             items=template(task['loop']) if 'loop' in task else [None]
