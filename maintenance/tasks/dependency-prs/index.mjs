@@ -123,6 +123,67 @@ export function noticeLines(collected, answer) {
   return lines;
 }
 
+/** At most this many fix attempts per run. */
+export const MAX_FIXES = 2;
+
+/**
+ * Paths a fix candidate's own changes may not touch: workflows and actions
+ * are release and signing paths, which no automated fix should change.
+ */
+const NOT_FIXABLE_PATHS = [".github/"];
+
+/**
+ * Mergeability GitHub reports once it has computed it, without a conflict.
+ * Anything else, including "unknown" while it is still computing, is not
+ * a candidate.
+ */
+const MERGEABLE_STATES = ["clean", "blocked", "unstable", "has_hooks", "behind"];
+
+/**
+ * The dependency PRs a fix stage may try: the model's verdict, filtered by
+ * code against the collected facts. Only the verdict, one of VERDICTS, is
+ * read from the answer; its words play no part.
+ *
+ * A PR is a candidate when all of these hold:
+ * - the model says it needs a code change;
+ * - one of its own Actions jobs failed (collection read a failed log), so a
+ *   green PR is never one, whatever the model says;
+ * - its branch is in this repository (collection checks that);
+ * - its complete list of changed files, with the old name of every renamed
+ *   file, touches nothing under .github/;
+ * - GitHub has computed that it merges without a conflict;
+ * - it is not a draft;
+ * - no fix branch exists for it, and the list of fix branches is complete.
+ *
+ * Lowest numbers first, at most `max`.
+ *
+ * @param {{ prs: Array<{ number: number, changed_files: string[], changed_files_complete?: boolean, mergeable?: boolean | null, mergeable_state?: string, draft?: boolean, failed_logs?: unknown[] }>, fix_branches_for?: number[], fix_branches_complete?: boolean }} collected
+ * @param {Parameters<typeof assess>[1]} answer
+ * @param {{ max?: number }} [opts]
+ * @returns {number[]}
+ */
+export function fixCandidates(collected, answer, { max = MAX_FIXES } = {}) {
+  if (collected.fix_branches_complete !== true) return [];
+  const known = new Map(collected.prs.map((pr) => [pr.number, pr]));
+  const fixing = new Set(collected.fix_branches_for ?? []);
+  return assess(collected, answer)
+    .filter((row) => row.verdict === "needs_code_change")
+    .map((row) => known.get(row.number))
+    .filter(
+      (pr) =>
+        (pr.failed_logs ?? []).length > 0 &&
+        pr.changed_files_complete === true &&
+        !pr.changed_files.some((file) => NOT_FIXABLE_PATHS.some((path) => file.startsWith(path))) &&
+        pr.mergeable === true &&
+        MERGEABLE_STATES.includes(pr.mergeable_state) &&
+        pr.draft === false &&
+        !fixing.has(pr.number),
+    )
+    .map((pr) => pr.number)
+    .sort((a, b) => a - b)
+    .slice(0, max);
+}
+
 /**
  * Builds the issue body from the collected facts and Claude's answer.
  * Every model-written field passes through `plain`.
@@ -151,6 +212,14 @@ export function render(collected, answer, meta = {}) {
       );
     }
     lines.push("");
+    const candidates = fixCandidates(collected, answer);
+    if (candidates.length > 0) {
+      const list = candidates.map((number) => `#${number}`).join(", ");
+      lines.push(
+        `Fix candidates: ${list}. The model's verdict, filtered by code: a job failed, the PR changes no workflow or action, it merges without a conflict, and it has no fix branch. Nothing acts on them yet.`,
+      );
+      lines.push("");
+    }
     lines.push("<details><summary>Causes</summary>");
     lines.push("");
     for (const row of rows) {
