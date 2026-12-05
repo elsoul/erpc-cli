@@ -29,8 +29,50 @@ change, with all of these true:
 - no `maintenance-fix/<number>-<sha>` branch exists for it, read from the
   repository's refs.
 
-There are at most two per run. No stage acts on them yet: a later fix stage
-will open a fix PR for a person to approve.
+There are at most two per run.
+
+### Fix stage
+
+When the stage is on, each candidate gets a **fix job** and then the
+**publish job** opens a fix pull request for a person to approve.
+
+The fix job (`maintenance/src/fixrun.mjs prepare`, then Claude Code):
+
+- stops if the PR closed or its head moved since the report;
+- checks out `main` for the runner code and the PR head into `pr/`;
+- runs the Claude Code pinned in `fixer/` (installed with
+  `--ignore-scripts`, the native binary run directly) with no GitHub
+  token and no secret in its environment. It authenticates through the
+  same federation rule; `src/oidc-refresh.mjs` keeps the OIDC token file
+  fresh while it runs. Its tools are reading, editing, and
+  `cargo check`, `cargo clippy` and `cargo test`; web access and file
+  creation through `Write` are off; 60 turns and 40 minutes at most;
+- keeps `git diff` of `pr/` and Claude Code's summary as an artifact.
+
+Building the PR runs the updated crate's build scripts in a job that can
+mint OIDC tokens for this workflow. Nothing but the federation rule trusts
+that subject, and the rule's workspace spend limit bounds what those
+tokens can cost.
+
+The publish job (`fixrun.mjs publish`) runs no model and no PR code. For
+each patch it:
+
+- reads the PR again and skips it if it moved, closed, is not Dependabot's,
+  or already has a fix branch;
+- applies the patch to a fresh copy of the PR head, with git's global and
+  system configuration and hooks off, and judges git's own view of the
+  result (`checkPatch` in `src/fix.mjs`): only `.rs` files under a crate's
+  `src`, `tests`, `benches` or `examples`, modified or added, regular
+  files, no binaries, at most 20 files and 600 lines, and never
+  `endpoints.rs` or `allowlist.rs`. Manifests and `Cargo.lock` are a
+  person's change;
+- creates the commit through the API, so GitHub signs it, on
+  `maintenance-fix/<number>-<sha>` from the PR head, and opens a pull
+  request to `main`. The title and commit message are code-written; Claude
+  Code's summary goes into the body through `plain()`.
+
+The repository's ruleset requires a maintainer's approval to merge, and no
+token the workflow holds can give one.
 
 ## How a run works
 
@@ -150,6 +192,17 @@ holding the channel's incoming-webhook URL (Channel settings, Integrations,
 Webhooks); without it the report is written and no notice is sent. Then one
 manual run with **dry-run** ticked prints the report and the notice in the
 job log without writing the issue or posting.
+
+For the fix stage: the GitHub App's ID in the repository variable
+`MAINTENANCE_APP_ID` and its private key in the secret
+`MAINTENANCE_APP_PRIVATE_KEY`. The App needs Contents and Pull requests
+(read and write) on the repository, and no Workflows permission. The
+ruleset on `main` must require an approving review, and "Allow GitHub
+Actions to create and approve pull requests" must be off, or a workflow
+token could approve a fix. A manual run with **fix** set to `dry-run` runs
+the fix jobs and prints what it would open; `open` opens the PRs. The
+schedule follows the repository variable `MAINTENANCE_FIX_MODE` (`skip`,
+`dry-run` or `open`; unset is `skip`).
 
 ## Running it on another repository
 
