@@ -103,14 +103,14 @@ jobs:
           use-cache: false
           use-tool-cache: false
       - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+        uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
         with:
           tool: cargo-dist@0.32.0,cargo-auditable,cargo-zigbuild@0.24.0
       # With HOME in $RUNNER_TEMP, install-action writes there and not to the
       # Mac's ~/.cargo/bin.
       - name: install the tools under RUNNER_TEMP (self-hosted Mac)
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+        uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
         env:
           HOME: ${{ runner.temp }}/tools-home
         with:
