@@ -28,9 +28,10 @@ FILE_LIMIT = 64 * 1024
 TAIL_LIMIT = 1024 * 1024
 CMDLINE_LIMIT = 256 * 1024
 MAX_DEPTH = 48
-# JSON nested deeper than this is not read as a keystore. Python 3.13 and
-# older stop near 1000 levels with a RecursionError and 3.14 does not, so the
-# bound is set here, below both, to give one answer on every version.
+# JSON nested deeper than this is not read as a keystore. How deep Python's
+# parser goes depends on the version (3.11 and older stop near 1000 levels
+# with a RecursionError, 3.12 and 3.13 past 8000, 3.14 later still), so the
+# bound is set here, below all of them, to give one answer on every version.
 JSON_DEPTH = 256
 MAX_COUNT = 100000
 # Places shown per group, the longest one shown and all of them together,

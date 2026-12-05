@@ -233,9 +233,13 @@ class DetectorTests(unittest.TestCase):
         nested = lambda levels: '{"privateKey": 1, "a": ' * levels + "1" + "}" * levels
         self.assertEqual(self.kind("x.json", nested(depth)), "unencrypted_keystore")
         self.assertIsNone(self.kind("x.json", nested(depth + 1)))
-        # Brackets and escaped quotes inside strings do not count as nesting.
-        self.assertEqual(self.kind("x.json", '{"privateKey": "%s", "n": "\\"[[[{{{"}' % ("[" * 1000)),
+        # Brackets inside strings do not count as nesting, after an escaped
+        # quote too; an escaped backslash ends no string.
+        self.assertEqual(self.kind("x.json", '{"privateKey": "%s"}' % ("[" * 1000)), "unencrypted_keystore")
+        self.assertEqual(self.kind("x.json", '{"privateKey": "%s", "n": "\\"%s"}' % (key, "[" * 1000)),
                          "unencrypted_keystore")
+        self.assertIsNone(self.kind("x.json", '{"privateKey": 1, "n": "\\\\", "a": ' + "[" * (depth + 1)
+                                    + "]" * (depth + 1) + "}"))
 
     def test_env_files_count_secrets_written_out(self):
         key = hex_key()
