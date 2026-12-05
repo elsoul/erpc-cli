@@ -5,7 +5,9 @@
 # runs as two jobs: `collect` with a read-only GITHUB_TOKEN and no Anthropic
 # access, then `report` with `id-token: write` for Workload Identity
 # Federation and `issues: write` for its one report issue, and optionally a
-# Discord webhook to announce the report. The runner code
+# Discord webhook to announce the report. With fix-plan, the report phase
+# also hands the fix stage its candidates (fix-candidates, and an artifact).
+# The runner code
 # is this repository's maintenance/ directory at the same commit as this
 # file, so a caller that pins this action by SHA pins the runner too.
 
@@ -42,6 +44,14 @@ inputs:
     description: (report) print the report and the notice instead of writing the issue and posting
     required: false
     default: "false"
+  fix-plan:
+    description: (report, dependency-prs) write the fix candidates for the fix stage and keep them as an artifact
+    required: false
+    default: "false"
+outputs:
+  fix-candidates:
+    description: (report, with fix-plan) the PR numbers the fix stage may try, as a JSON list
+    value: ${{ steps.report.outputs.fix-candidates }}
 runs:
   using: composite
   steps:
@@ -80,9 +90,11 @@ runs:
         name: maintenance-${{ inputs.task }}
         path: ${{ runner.temp }}/maintenance
     - name: Report
+      id: report
       if: inputs.phase == 'report'
       shell: bash
       env:
+        FIX_PLAN: ${{ inputs.fix-plan }}
         GITHUB_TOKEN: ${{ github.token }}
         TASK: ${{ inputs.task }}
         DRY_RUN: ${{ inputs.dry-run }}
@@ -92,4 +104,13 @@ runs:
       run: |
         flag=""
         if [ "$DRY_RUN" = "true" ]; then flag="--dry-run"; fi
+        if [ "$FIX_PLAN" = "true" ]; then export MAINTENANCE_FIX_PLAN="$RUNNER_TEMP/maintenance/fix-plan.json"; fi
         node "$GITHUB_ACTION_PATH/../../../maintenance/src/run.mjs" report "$TASK" "$RUNNER_TEMP/maintenance/collected.json" $flag
+    - name: Keep the fix plan for the fix jobs
+      if: inputs.phase == 'report' && inputs.fix-plan == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: maintenance-fix-plan
+        path: ${{ runner.temp }}/maintenance/fix-plan.json
+        retention-days: 7
+        if-no-files-found: error

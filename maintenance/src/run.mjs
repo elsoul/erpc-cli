@@ -13,7 +13,9 @@
  *       DISCORD_WEBHOOK_URL is set and the task has noticeLines, a notice
  *       linking the issue is posted to that Discord webhook. With
  *       --dry-run the body and the notice are printed, and neither GitHub
- *       nor Discord is written to.
+ *       nor Discord is written to. With MAINTENANCE_FIX_PLAN set, the
+ *       fix candidates are written there for the fix stage (fixrun.mjs)
+ *       and named in the step output fix-candidates.
  *
  * A task is a directory under tasks/ exporting name, title, system,
  * schema, configFrom(env), collect(gh, config) and
@@ -24,6 +26,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { askForJson, DEFAULT_MODEL, prepareFederation } from "./claude.mjs";
+import { fixPlan } from "./fix.mjs";
 import { GitHub } from "./github.mjs";
 import { publishReport, webhookFrom } from "./publish.mjs";
 
@@ -79,6 +82,16 @@ async function main(argv) {
     ? `${serverUrl}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`
     : undefined;
   const body = task.render(collected, answer.json, { runUrl, model: answer.model });
+  // The fix stage's input: the candidates the task's code picked, with the
+  // facts the fix jobs need. Written in a dry run too.
+  if (task.fixCandidates && process.env.MAINTENANCE_FIX_PLAN) {
+    const numbers = task.fixCandidates(collected, answer.json);
+    writeFileSync(process.env.MAINTENANCE_FIX_PLAN, JSON.stringify(fixPlan(collected, answer.json, numbers), null, 1));
+    if (process.env.GITHUB_OUTPUT) {
+      writeFileSync(process.env.GITHUB_OUTPUT, `fix-candidates=${JSON.stringify(numbers)}\n`, { flag: "a" });
+    }
+    console.log(`fix candidates: ${numbers.length ? numbers.map((n) => `#${n}`).join(", ") : "none"}`);
+  }
   const { issue } = await publishReport({
     task,
     repository,

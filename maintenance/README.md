@@ -29,8 +29,92 @@ change, with all of these true:
 - no `maintenance-fix/<number>-<sha>` branch exists for it, read from the
   repository's refs.
 
-There are at most two per run. No stage acts on them yet: a later fix stage
-will open a fix PR for a person to approve.
+There are at most two per run.
+
+### Fix stage
+
+When the stage is on, each candidate gets a **fix job** and then the
+**publish job** opens a fix pull request for a person to approve.
+
+The fix job (`maintenance/src/fixrun.mjs prepare`, then Claude Code):
+
+- stops if the PR closed or its head moved since the report;
+- checks out `main` for the runner code and the PR head into `pr/`;
+- copies the PR's files (no `.git`) into a work directory and runs the
+  Claude Code pinned in `fixer/` (installed with `--ignore-scripts`, the
+  native binary run directly) in a container from a digest-pinned Rust
+  image (`fixer/in-container.sh`). The container runs as the runner's
+  user, unprivileged, and sees only the work directory, the read-only
+  binary, the prompt and the Anthropic identity token file: not the PR's
+  `.git`, not the Actions runtime or OIDC request tokens, no GitHub
+  token, no secret. Claude Code authenticates through the same federation
+  rule; `src/oidc-refresh.mjs`, outside the container, renews the token
+  file while it runs. Settings come from the user scope only
+  (`--setting-sources user`, an empty `HOME`), so the PR's
+  `.claude/settings.json` is not read; a local run with a planted
+  settings hook, `.mcp.json` server and `CLAUDE.md` started none of them. Its tools are reading, editing, and
+  `cargo check`, `cargo clippy` and `cargo test`; web tools and `Write`
+  are off; 60 turns and 40 minutes at most;
+- outside the container, takes the diff of the work directory against
+  the PR's `.git`, with git's global and system configuration and hooks
+  off, and keeps it and Claude Code's summary as an artifact.
+
+Running cargo runs the updated crate's build scripts and proc macros, and
+`cargo test` runs code the model can edit, so the model can in effect run
+code in the container. Egress from the container is not restricted. The
+identity token file is renewed for the whole run, so code there can
+exchange it under the federation rule for up to 40 minutes, and send the
+resulting Anthropic token elsewhere; the Anthropic workspace's spend limit
+bounds what that could cost. The patch is untrusted: the publish job
+checks it.
+
+The publish job (`fixrun.mjs publish`) runs no model and no PR code. For
+each patch it:
+
+- reads the PR again and skips it if it moved, closed, is not Dependabot's,
+  or already has a fix branch;
+- applies the patch to a fresh copy of the PR head, with git's global and
+  system configuration and hooks off, and judges git's own view of the
+  result (`checkPatch` in `src/fix.mjs`): only `.rs` files under a crate's
+  `src`, `tests`, `benches` or `examples`, modified or added, regular
+  files, no binaries, at most 20 files and 600 lines, never
+  `endpoints.rs`, and nothing in the money and secret-custody crates
+  (`erpc-wallet`, `erpc-x402`, `erpc-secret`, `erpc-auth`). Manifests and
+  `Cargo.lock` are a person's change;
+- takes only the PR numbers the report job named (`FIX_CANDIDATES`), not
+  whatever artifacts exist;
+- creates the commit through the API, so GitHub signs it, on
+  `maintenance-fix/<number>-<sha>` from the PR head, and opens a pull
+  request to `main`. The title and commit message are code-written; Claude
+  Code's summary goes into the body through `plain()`.
+
+The repository's ruleset requires a maintainer's approval to merge. The
+App authors the fix PR and so cannot approve it, the workflows' own token
+may not approve pull requests (a repository setting), and the publish code
+submits no reviews.
+
+### Review stage
+
+`maintenance-agent-review.yml` runs every hour (`src/review.mjs`). For
+each open pull request the App opened from a fix branch, once `ci result`
+has finished on its head and the App has not reviewed that head yet:
+
+- Claude reads the diff and the CI result, with no tools, and answers
+  `pass` or `concerns`;
+- Claude sees only the App's fix commit, not Dependabot's manifest and
+  lockfile changes; a fix PR with more than that one commit, or a diff cut
+  short, is "needs a person" whatever Claude says;
+- when CI passed and Claude raised no concerns, the App turns on
+  auto-merge (squash) for that head; a maintainer's approval then merges
+  it once it is up to date with `main`;
+- a Discord notice, built by code: "ready: approve to merge" linking the
+  diff when auto-merge is on, "needs a person" otherwise, including when
+  GitHub refused auto-merge;
+- last, the App posts one plain comment, marked with the head SHA, never a
+  review or an approval, so no review thread waits on a resolution. The
+  marker is what stops the next run reviewing the head again.
+
+The review is advice. The approval is the control.
 
 ## How a run works
 
@@ -150,6 +234,22 @@ holding the channel's incoming-webhook URL (Channel settings, Integrations,
 Webhooks); without it the report is written and no notice is sent. Then one
 manual run with **dry-run** ticked prints the report and the notice in the
 job log without writing the issue or posting.
+
+For the fix stage: the GitHub App's ID in the repository variable
+`MAINTENANCE_APP_ID` and its private key in the secret
+`MAINTENANCE_APP_PRIVATE_KEY`. The App needs Contents and Pull requests
+(read and write) on the repository, and no Workflows permission. The
+ruleset on `main` must require an approving review, and "Allow GitHub
+Actions to create and approve pull requests" must be off, or a workflow
+token could approve a fix. "Allow auto-merge" must be on for the review
+stage to turn it on. Before `open`, every self-hosted runner route must
+keep the App's PRs, `maintenance-fix/` branches and merge queue runs off
+the self-hosted machines (in this repository, the conditions in `ci.yml`,
+`release-preflight.yml` and `release-publish.yml`): a fix PR carries a
+dependency update plus model-written code. A manual run with **fix** set to `dry-run` runs
+the fix jobs and prints what it would open; `open` opens the PRs. The
+schedule follows the repository variable `MAINTENANCE_FIX_MODE` (`skip`,
+`dry-run` or `open`; unset is `skip`).
 
 ## Running it on another repository
 

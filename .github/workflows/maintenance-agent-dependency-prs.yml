@@ -14,6 +14,22 @@
 # branch, workflow files named maintenance-agent-*.yml, and the schedule and
 # workflow_dispatch events.
 # The rule and organization IDs are repository variables, not secrets.
+#
+# Fix stage. For the PRs the report's code picks as fix candidates, a fix
+# job runs Claude Code on a copy of the PR's files in a container that holds
+# no GitHub token, no secret and no Actions runtime or OIDC request token:
+# it may read and edit files and run cargo check, clippy and test, and its
+# only output is a patch, which is untrusted. cargo runs the updated
+# crate's build scripts, and egress is open, so code in the container can
+# use the Anthropic identity token it holds, renewed for the whole run; the
+# Anthropic workspace's spend limit bounds that.
+# A publish job with no model and no PR code then applies each patch to a
+# clean copy of the PR head, refuses anything outside Rust source and tests
+# (maintenance/src/fix.mjs), and with the GitHub App's token creates the
+# commit through the API and opens a pull request. Merging it needs a
+# maintainer's approval (the ruleset); the App, its author, cannot give it. The stage runs only when the
+# dispatch input `fix`, or for the schedule the repository variable
+# MAINTENANCE_FIX_MODE, is dry-run or open.
 
 name: Maintenance agent - dependency PRs
 
@@ -27,12 +43,22 @@ on:
         description: Print the report in the job log instead of updating the issue
         type: boolean
         default: false
+      fix:
+        description: "Fix stage: skip, dry-run (patches only, nothing opened) or open (open fix pull requests)"
+        type: choice
+        options: [skip, dry-run, open]
+        default: skip
 
 permissions: {}
 
 concurrency:
   group: maintenance-agent-dependency-prs
   cancel-in-progress: false
+
+env:
+  # skip, dry-run or open; anything else is skip. The jobs' `if:` cannot
+  # read env and spell the same expression out.
+  FIX_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.fix || vars.MAINTENANCE_FIX_MODE || 'skip' }}
 
 jobs:
   collect:
@@ -59,6 +85,8 @@ jobs:
     if: github.repository == 'elsoul/erpc-cli' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      fix-candidates: ${{ steps.report.outputs.fix-candidates }}
     permissions:
       contents: read
       id-token: write
@@ -67,7 +95,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: ./.github/actions/maintenance
+      - id: report
+        uses: ./.github/actions/maintenance
         with:
           phase: report
           task: dependency-prs
@@ -75,3 +104,160 @@ jobs:
           organization-id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           discord-webhook: ${{ secrets.DISCORD_MAINTENANCE_WEBHOOK }}
           dry-run: ${{ inputs.dry-run == true }}
+          fix-plan: ${{ env.FIX_MODE == 'dry-run' || env.FIX_MODE == 'open' }}
+
+  fix:
+    needs: report
+    if: >-
+      github.repository == 'elsoul/erpc-cli' && github.ref == 'refs/heads/main'
+      && contains(fromJSON('["dry-run","open"]'), github.event_name == 'workflow_dispatch' && inputs.fix || vars.MAINTENANCE_FIX_MODE || 'skip')
+      && needs.report.outputs.fix-candidates != '' && needs.report.outputs.fix-candidates != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        pr: ${{ fromJSON(needs.report.outputs.fix-candidates) }}
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    steps:
+      # main, for the runner code; the PR head goes to pr/ below.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: maintenance-fix-plan
+          path: ${{ runner.temp }}/maintenance
+      - name: Stop if the PR moved since the report
+        id: prepare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ matrix.pr }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/fix"
+          node maintenance/src/fixrun.mjs prepare "$RUNNER_TEMP/maintenance/fix-plan.json" "$PR" "$RUNNER_TEMP/fix"
+          echo "head=$(jq -r .head_sha "$RUNNER_TEMP/fix/meta.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ steps.prepare.outputs.head }}
+          path: pr
+          persist-credentials: false
+      - name: Install the pinned Claude Code, without install scripts
+        run: |
+          cd maintenance/fixer && npm ci --ignore-scripts --no-audit --no-fund
+          test -x node_modules/@anthropic-ai/claude-code-linux-x64/claude
+      # Claude Code and everything cargo runs (the updated crate's build
+      # scripts and proc macros) stay in a container that sees a copy of the
+      # PR's files and nothing of the runner: not the PR's .git, not the
+      # Actions runtime or OIDC request tokens, not the runner's sudo. All it
+      # holds is the Anthropic identity token file, which oidc-refresh.mjs
+      # renews from outside for the federation exchange.
+      - name: Let Claude Code try a fix, in a container
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          IMAGE: rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922
+        run: |
+          work="$RUNNER_TEMP/work" oidc="$RUNNER_TEMP/oidc"
+          mkdir -p "$work" "$oidc"
+          git -C pr archive HEAD | tar -x -C "$work"
+          docker pull -q "$IMAGE"
+          MAINTENANCE_IDENTITY_TOKEN_FILE="$oidc/identity.jwt" node maintenance/src/oidc-refresh.mjs &
+          refresher=$!
+          trap 'kill "$refresher" 2>/dev/null' EXIT
+          for _ in $(seq 30); do [ -s "$oidc/identity.jwt" ] && break; sleep 1; done
+          test -s "$oidc/identity.jwt"
+          status=0
+          timeout 2400 docker run --rm --init \
+            --user "$(id -u):$(id -g)" \
+            --volume "$work:/work" \
+            --volume "$GITHUB_WORKSPACE/maintenance/fixer/node_modules/@anthropic-ai/claude-code-linux-x64:/opt/claude:ro" \
+            --volume "$oidc:/oidc:ro" \
+            --volume "$RUNNER_TEMP/fix/prompt.txt:/prompt.txt:ro" \
+            --volume "$GITHUB_WORKSPACE/maintenance/fixer/in-container.sh:/opt/fix.sh:ro" \
+            --workdir /work \
+            --env HOME=/tmp/home \
+            --env ANTHROPIC_FEDERATION_RULE_ID \
+            --env ANTHROPIC_ORGANIZATION_ID \
+            --env ANTHROPIC_IDENTITY_TOKEN_FILE=/oidc/identity.jwt \
+            --env DISABLE_AUTOUPDATER=1 \
+            --env CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+            "$IMAGE" sh /opt/fix.sh \
+            > "$RUNNER_TEMP/fix/claude.json" || status=$?
+          jq '{subtype, is_error, num_turns, total_cost_usd}' "$RUNNER_TEMP/fix/claude.json" || true
+          exit "$status"
+      # The diff is taken outside the container, against the PR's own .git,
+      # which the container never saw, with git's global and system
+      # configuration off. It is untrusted all the same: publish checks it.
+      - name: Keep the patch
+        if: success()
+        env:
+          PR: ${{ matrix.pr }}
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
+        run: |
+          out="$RUNNER_TEMP/out/maintenance-fix-$PR"
+          mkdir -p "$out"
+          rm -rf "$RUNNER_TEMP/work/target"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false --git-dir=pr/.git --work-tree="$RUNNER_TEMP/work" "$@"; }
+          g add -A
+          g diff --cached --binary HEAD > "$out/fix.patch"
+          g diff --cached --stat HEAD
+          jq -r '.result // ""' "$RUNNER_TEMP/fix/claude.json" | head -c 4000 > "$out/summary.txt"
+          cp "$RUNNER_TEMP/fix/meta.json" "$out/meta.json"
+      - if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: maintenance-fix-${{ matrix.pr }}
+          path: ${{ runner.temp }}/out/maintenance-fix-${{ matrix.pr }}
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs: [report, fix]
+    if: >-
+      !cancelled() && needs.fix.result != 'skipped'
+      && github.repository == 'elsoul/erpc-cli' && github.ref == 'refs/heads/main'
+      && contains(fromJSON('["dry-run","open"]'), github.event_name == 'workflow_dispatch' && inputs.fix || vars.MAINTENANCE_FIX_MODE || 'skip')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: maintenance-fix-[0-9]*
+          path: ${{ runner.temp }}/fixes
+      - name: Mint the App's token
+        id: app
+        if: env.FIX_MODE == 'open'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.MAINTENANCE_APP_ID }}
+          private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
+          repositories: erpc-cli
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Check the patches and open the fix pull requests
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          FIX_CANDIDATES: ${{ needs.report.outputs.fix-candidates }}
+        run: |
+          flag=""
+          if [ "$FIX_MODE" != "open" ]; then flag="--dry-run"; fi
+          if [ ! -d "$RUNNER_TEMP/fixes" ]; then echo "no fix job left a patch"; exit 0; fi
+          node maintenance/src/fixrun.mjs publish "$RUNNER_TEMP/fixes" $flag

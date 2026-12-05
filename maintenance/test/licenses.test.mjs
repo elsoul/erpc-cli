@@ -53,3 +53,23 @@ test("an exception names a package that is still locked, with its licence", () =
     assert.equal(entry.license, license);
   }
 });
+
+// The fix job's Claude Code is Anthropic's proprietary CLI, run in CI under
+// Anthropic's terms and never shipped. Its lockfile may hold that package and
+// its platform binaries at one exact version, and nothing else.
+test("the fixer lockfile holds only the pinned Claude Code and its binaries", () => {
+  const manifest = readJson("../fixer/package.json");
+  const version = manifest.dependencies["@anthropic-ai/claude-code"];
+  assert.match(version, /^\d+\.\d+\.\d+$/, "an exact version");
+  assert.deepEqual(Object.keys(manifest.dependencies), ["@anthropic-ai/claude-code"]);
+  const lock = readJson("../fixer/package-lock.json");
+  const names = Object.keys(lock.packages).filter((path) => path !== "");
+  assert.ok(names.includes("node_modules/@anthropic-ai/claude-code-linux-x64"));
+  for (const path of names) {
+    assert.match(path, /^node_modules\/@anthropic-ai\/claude-code(?:-[a-z0-9-]+)?$/, path);
+    const entry = lock.packages[path];
+    assert.equal(entry.version, version, path);
+    assert.match(entry.integrity ?? "", /^sha512-/, `${path} is locked by hash`);
+    assert.ok(String(entry.resolved).startsWith("https://registry.npmjs.org/"), path);
+  }
+});

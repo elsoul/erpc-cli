@@ -19,7 +19,7 @@
  * written back to GitHub.
  */
 
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
@@ -60,9 +60,13 @@ export async function prepareFederation(env = process.env, fetchImpl = fetch) {
   }
   const dir = env.RUNNER_TEMP;
   if (!dir) throw new Error("RUNNER_TEMP is not set");
-  const file = join(dir, "anthropic-identity-token.jwt");
-  writeFileSync(file, value, { mode: 0o600 });
-  chmodSync(file, 0o600);
+  // The fix job names its own file, mounted into a container; elsewhere it goes in RUNNER_TEMP.
+  const file = env.MAINTENANCE_IDENTITY_TOKEN_FILE || join(dir, "anthropic-identity-token.jwt");
+  // Written whole and renamed, so a reader never sees half a token.
+  const partial = `${file}.${process.pid}.partial`;
+  writeFileSync(partial, value, { mode: 0o600 });
+  chmodSync(partial, 0o600);
+  renameSync(partial, file);
   env.ANTHROPIC_IDENTITY_TOKEN_FILE = file;
   return "federation";
 }
