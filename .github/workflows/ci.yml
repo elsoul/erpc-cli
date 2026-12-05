@@ -323,6 +323,66 @@ jobs:
         if: always() && runner.os == 'macOS' && runner.environment == 'self-hosted'
         run: sccache --show-stats
 
+  # The play harnesses under the node's hash-pinned Ansible. The `test` job
+  # installs no Ansible, so every harness that needs it skips there, and an
+  # Ansible upgrade could break them unseen. This job builds the venv the way
+  # crates/erpc-ops/node/node-run.sh does on a node, from
+  # crates/erpc-ops/node/requirements.txt with Ubuntu 24.04's Python 3.12,
+  # puts it first on PATH and sets ERPC_REQUIRE_PINNED_ANSIBLE, so a harness
+  # that cannot find the pinned Ansible fails instead of skipping. Then
+  # scripts/ansible-harnesses.py runs the harnesses cargo does not call.
+  # umask 022 and a TMPDIR under RUNNER_TEMP, because the offline fixtures
+  # refuse group- or world-writable files and parents, and /tmp is
+  # world-writable.
+  ansible:
+    name: play harnesses (pinned Ansible)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.98.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build the pinned Ansible venv
+        run: |
+          set -euo pipefail
+          umask 022
+          /usr/bin/python3 -I -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          venv="$RUNNER_TEMP/ansible-venv"
+          /usr/bin/python3 -I -m venv "$venv"
+          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input \
+            --require-hashes --only-binary=:all: -r crates/erpc-ops/node/requirements.txt
+          "$venv/bin/python" -I -m pip list --disable-pip-version-check
+          mkdir -m 755 "$RUNNER_TEMP/tmp"
+          echo "$venv/bin" >> "$GITHUB_PATH"
+      - name: cargo test with the pinned Ansible
+        env:
+          ERPC_REQUIRE_PINNED_ANSIBLE: "1"
+        run: |
+          set -euo pipefail
+          umask 022
+          export TMPDIR="$RUNNER_TEMP/tmp"
+          export ERPC_TEST_ANSIBLE_PYTHON="$RUNNER_TEMP/ansible-venv/bin/python"
+          export ERPC_TEST_ARC_CAPTURE="$RUNNER_TEMP/arc-capture.json"
+          command -v python3
+          cargo test --workspace --locked
+      - name: Harnesses cargo does not call
+        if: ${{ !cancelled() }}
+        env:
+          ERPC_REQUIRE_PINNED_ANSIBLE: "1"
+        run: |
+          set -euo pipefail
+          umask 022
+          export TMPDIR="$RUNNER_TEMP/tmp"
+          export ERPC_TEST_ANSIBLE_PYTHON="$RUNNER_TEMP/ansible-venv/bin/python"
+          export ERPC_TEST_ARC_CAPTURE="$RUNNER_TEMP/arc-capture.json"
+          python3 scripts/ansible-harnesses.py
+
   # The worker agents erpc embeds are cross-built with zig before every
   # release build (.github/build-setup.yml) on cargo-dist's four runners; both
   # macOS targets build on macos-15. Those steps never ran in CI before the
@@ -773,7 +833,7 @@ jobs:
   result:
     name: ci result
     if: ${{ always() }}
-    needs: [changes, maintenance, fmt, clippy, test, worker-agents, template, template-hello, deny, audit, reuse, secrets, gates-bash32, lockfile-age, zizmor, dist-plan]
+    needs: [changes, maintenance, fmt, clippy, test, ansible, worker-agents, template, template-hello, deny, audit, reuse, secrets, gates-bash32, lockfile-age, zizmor, dist-plan]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

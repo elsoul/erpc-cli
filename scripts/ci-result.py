@@ -22,6 +22,7 @@ RUST_JOBS = {
     "fmt",
     "clippy",
     "test",
+    "ansible",
     "worker-agents",
     "template",
     "template-hello",
