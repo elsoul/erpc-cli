@@ -703,15 +703,17 @@ jobs:
   # checks every Cargo.lock change against the crates.io API
   # (scripts/check-lockfile-age.py, tested by
   # scripts/tests/check-lockfile-age.test.sh). The base is the commit the
-  # change applies to: the test merge commit's first parent for a pull
-  # request, the queue's base for a merge group, the previous tip for a
-  # push. It needs no secret and no write permission, so it runs the same
-  # for Dependabot and the merge queue. On a pull request the script comes
-  # from the pull request itself, like every gate here.
+  # change applies to (--from-event): the test merge commit's first parent
+  # for a pull request, the queue's base for a merge group, the previous tip
+  # for a push. With no base lockfile every package is looked up, one a
+  # second, hence the timeout. It needs no secret and no write permission,
+  # so it runs the same for Dependabot and the merge queue. On a pull
+  # request the script comes from the pull request itself, like every gate
+  # here.
   lockfile-age:
     name: Cargo.lock release age
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -724,27 +726,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          case "$EVENT" in
-            pull_request)
-              # The test merge commit and exactly two parents.
-              parents=$(git rev-list --parents -n 1 HEAD)
-              read -r _ base second extra <<< "$parents"
-              [ -n "${second:-}" ] && [ -z "${extra:-}" ] \
-                || { echo "HEAD is not a two-parent merge commit"; exit 1; }
-              ;;
-            merge_group) base=$MERGE_GROUP_BASE ;;
-            push) base=$PUSH_BEFORE ;;
-            *) echo "unexpected event $EVENT"; exit 1 ;;
-          esac
-          case "$base" in
-            ''|*[!0-9a-f]*|0000000000000000000000000000000000000000)
-              echo "no usable base commit: '$base'"; exit 1 ;;
-          esac
-          git cat-file -e "$base^{commit}" 2>/dev/null \
-            || git fetch --no-tags --depth=1 origin "$base"
-          python3 scripts/check-lockfile-age.py "$base" HEAD
+        run: python3 scripts/check-lockfile-age.py --from-event
 
   zizmor:
     name: zizmor (workflow audit)

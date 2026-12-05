@@ -11,6 +11,12 @@
 #     days fails, and an old one passes; exactly 14 days passes;
 #   - packages already in the base, removed packages, and git or path
 #     packages are not looked up; an unknown registry fails;
+#   - a lockfile outside the layout cargo writes fails, with and without
+#     tomllib (another quoting, a trailing comment, a spaced header, a
+#     quoted key, an escape, a checksum with no source), and so does a
+#     lockfile that is a symlink; a path with non-ASCII bytes is checked;
+#   - --from-event picks the right base for pull_request, merge_group and
+#     push, and refuses a missing, short, zero or non-hex base;
 #   - a missing API answer, a missing created_at, or a bad revision fails;
 #   - names and versions are URL-encoded (versions carry `+spec-...`);
 #   - the `lockfile-age` job in ci.yml runs on every event with read-only
@@ -37,6 +43,9 @@ import os
 import re
 import subprocess
 import sys
+
+# Loading the script as a module must not leave scripts/__pycache__ behind.
+sys.dont_write_bytecode = True
 
 root, work = sys.argv[1], sys.argv[2]
 SCRIPT = os.path.join(root, "scripts/check-lockfile-age.py")
@@ -82,7 +91,8 @@ def pkg(name, version, source=CRATES):
     lines = ["[[package]]", f'name = "{name}"', f'version = "{version}"']
     if source:
         lines.append(f'source = "{source}"')
-    lines.append('checksum = "00"')
+    if source and not source.startswith("git+"):
+        lines.append('checksum = "00"')
     return "\n".join(lines) + "\n"
 
 
@@ -101,7 +111,7 @@ def git(repo, *args):
     ).stdout
 
 
-def repo_with(head, base=BASE, path="Cargo.lock"):
+def repo_with(head, base=BASE, path="Cargo.lock", symlink=False):
     """A repo whose HEAD^1 has `base` at path (None: absent) and HEAD `head`."""
     counter[0] += 1
     repo = os.path.join(work, f"r{counter[0]}")
@@ -118,6 +128,11 @@ def repo_with(head, base=BASE, path="Cargo.lock"):
     git(repo, "commit", "-q", "-m", "base")
     if head is None:
         os.remove(full)
+    elif symlink:
+        os.remove(full)
+        with open(os.path.join(repo, "deps.lock"), "w") as f:
+            f.write(head)
+        os.symlink("deps.lock", full)
     else:
         with open(full, "w") as f:
             f.write(head)
@@ -159,6 +174,19 @@ case("a lockfile new at HEAD checks every crate", lock(pkg("old", "1.0.0"), pkg(
 case("a nested Cargo.lock is checked", BASE + "\n" + pkg("young", "0.1.0+spec-1.1.0"), False, path="templates/x/Cargo.lock")
 case("a deleted lockfile passes", None, True)
 case("a bad base revision fails", BASE, False, rev="no-such-rev")
+case("a non-ASCII directory's lockfile is checked", BASE + "\n" + pkg("young", "0.1.0+spec-1.1.0"), False, path="d\u00e9/Cargo.lock")
+YOUNG = pkg("young", "0.1.0+spec-1.1.0")
+BAD_LAYOUTS = {
+    "single-quoted source": YOUNG.replace('source = "registry+', "source = 'registry+").replace('crates.io-index"', "crates.io-index'"),
+    "trailing comment": YOUNG.replace('crates.io-index"', 'crates.io-index" # x'),
+    "spaced header": YOUNG.replace("[[package]]", "[[ package ]]"),
+    "quoted key": YOUNG.replace('source = ', '"source" = '),
+    "escape in a string": YOUNG.replace('crates.io-index"', 'crates.io-inde\\u0078"'),
+    "checksum with no source": pkg("young", "0.1.0+spec-1.1.0", None) + 'checksum = "00"\n',
+    "dependencies on one line": YOUNG + 'dependencies = []\n',
+}
+for label, block in BAD_LAYOUTS.items():
+    case(f"a lockfile with a {label} fails", BASE + "\n" + block, False, needle="cannot check")
 
 
 def run_cases(script):
@@ -177,6 +205,86 @@ for what, *_ in CASES:
     ok(what not in [w[0] for w in wrong], what)
 for what, code, out in wrong:
     print(f"--- {what} (exit {code}):\n{out}")
+
+# --- a symlinked lockfile ---
+code, out = run(repo_with(BASE + "\n" + YOUNG, symlink=True))
+ok(code != 0 and "not a regular file" in out, "a Cargo.lock that is a symlink fails")
+
+# --- the line reader alone (as on Python without tomllib) ---
+spec0 = importlib.util.spec_from_file_location("lockage0", SCRIPT)
+mod0 = importlib.util.module_from_spec(spec0)
+spec0.loader.exec_module(mod0)
+mod0.tomllib = None
+ok(mod0.parse_lock(BASE) == {("old", "1.0.0"), ("bumped", "1.0.0")}, "without tomllib, the line reader reads a good lockfile")
+with open(os.path.join(root, "Cargo.lock")) as f:
+    real = f.read()
+try:
+    n = len(mod0.parse_lock(real))
+except mod0.CheckError as error:
+    n = str(error)
+ok(isinstance(n, int) and n > 100, f"without tomllib, this repository's Cargo.lock reads ({n})")
+for label, block in BAD_LAYOUTS.items():
+    try:
+        mod0.parse_lock(BASE + "\n" + block)
+        refused = False
+    except mod0.CheckError:
+        refused = True
+    ok(refused, f"without tomllib, a {label} is refused")
+
+# --- --from-event picks the base ---
+def linear_repo(lock_at_head):
+    """main: A (BASE) then H (lock_at_head). Returns (repo, A, H)."""
+    repo = repo_with(lock_at_head)
+    return repo, git(repo, "rev-parse", "HEAD^1").strip(), git(repo, "rev-parse", "HEAD").strip()
+
+
+def from_event(repo, **env):
+    full = dict(os.environ, CRATES_API="file://" + api, LOCKFILE_AGE_NOW=NOW, LOCKFILE_AGE_PAUSE="0")
+    for k in ("EVENT", "MERGE_GROUP_BASE", "PUSH_BEFORE"):
+        full.pop(k, None)
+    full.update(env)
+    r = subprocess.run([sys.executable, SCRIPT, "--from-event"], cwd=repo, env=full, capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+# A pull request's test merge commit: first parent main (M), second the PR (P).
+counter[0] += 1
+pr = os.path.join(work, f"r{counter[0]}")
+os.makedirs(pr)
+git(pr, "init", "-q", "-b", "main")
+with open(os.path.join(pr, "Cargo.lock"), "w") as f:
+    f.write(BASE)
+git(pr, "add", "-A"); git(pr, "commit", "-q", "-m", "A")
+git(pr, "checkout", "-q", "-b", "pr")
+with open(os.path.join(pr, "Cargo.lock"), "w") as f:
+    f.write(BASE + "\n" + YOUNG)
+git(pr, "commit", "-q", "-am", "P")
+git(pr, "checkout", "-q", "main")
+with open(os.path.join(pr, "README"), "w") as f:
+    f.write("m\n")
+git(pr, "add", "-A"); git(pr, "commit", "-q", "-m", "M")
+main_tip = git(pr, "rev-parse", "HEAD").strip()
+git(pr, "merge", "-q", "--no-ff", "-m", "merge", "pr")
+code, out = from_event(pr, EVENT="pull_request")
+ok(code != 0 and "young 0.1.0" in out and f"comparing {main_tip}" in out,
+   "pull_request: the base is the merge commit's first parent")
+git(pr, "checkout", "-q", "pr")
+code, out = from_event(pr, EVENT="pull_request")
+ok(code != 0 and "two-parent" in out, "pull_request: a single-parent HEAD fails")
+
+repo, a, h = linear_repo(BASE + "\n" + YOUNG)
+for event, var in (("merge_group", "MERGE_GROUP_BASE"), ("push", "PUSH_BEFORE")):
+    code, out = from_event(repo, EVENT=event, **{var: a})
+    ok(code != 0 and "young 0.1.0" in out and f"comparing {a}" in out, f"{event}: the base is {var}")
+    code, out = from_event(repo, EVENT=event, **{var: h})
+    ok(code == 0 and f"comparing {h}" in out, f"{event}: {var} at HEAD finds nothing new")
+    for bad in ("", "0" * 40, a[:12], a.upper(), a[:39] + "g"):
+        code, out = from_event(repo, EVENT=event, **{var: bad})
+        ok(code != 0 and "no usable base" in out, f"{event}: {var}={bad!r} fails")
+code, out = from_event(repo, EVENT="workflow_dispatch", MERGE_GROUP_BASE=a, PUSH_BEFORE=a)
+ok(code != 0 and "unexpected event" in out, "another event fails")
+code, out = from_event(repo, EVENT="push", MERGE_GROUP_BASE=a)
+ok(code != 0, "push does not read MERGE_GROUP_BASE")
 
 # --- URL encoding: the version's `+` must reach the API as %2B ---
 spec = importlib.util.spec_from_file_location("lockage", SCRIPT)
@@ -212,13 +320,16 @@ with open(SCRIPT) as f:
     source = f.read()
 MUTANTS = {
     "13-day floor": ("MIN_DAYS = 14", "MIN_DAYS = 13"),
-    "keyed by name only": ("packages.add((fields[\"name\"], fields[\"version\"]))",
-                           "packages.add((fields[\"name\"], \"\"))"),
-    "unknown registries skipped": ("        if source not in CRATES_IO_SOURCES:\n            raise",
-                                   "        if source not in CRATES_IO_SOURCES:\n            continue\n            raise"),
+    "keyed by name only": ('return (fields["name"], fields["version"])', 'return (fields["name"], "")'),
+    "unknown registries skipped": ("    if source not in CRATES_IO_SOURCES:\n        raise",
+                                   "    if source not in CRATES_IO_SOURCES:\n        return None\n        raise"),
     "API errors ignored": ("        raise CheckError(f\"{name} {version}: {url}: {error}\")",
                            "        return datetime.datetime(2000, 1, 1, tzinfo=datetime.timezone.utc)"),
     "only the root lockfile": ('p == "Cargo.lock" or p.endswith("/Cargo.lock")', 'p == "Cargo.lock"'),
+    "unknown lines skipped": ('        raise CheckError(f"line {number}: not in cargo\'s lockfile layout: {line!r}")\n    if in_deps',
+                              '        continue\n    if in_deps'),
+    "a checksum without source allowed": ('        if "checksum" in fields:\n            raise', '        if False:\n            raise'),
+    "quoted paths": ('git("diff", "-z", ', 'git("diff", '),
 }
 for label, (old, new) in MUTANTS.items():
     if old not in source:
@@ -241,7 +352,7 @@ ok(re.search(r"^    permissions:\n      contents: read\n(?!      )", job, flags=
    "lockfile-age has only contents: read")
 ok("persist-credentials: false" in job, "lockfile-age checks out without persisted credentials")
 ok("secrets." not in job, "lockfile-age reads no secrets")
-ok("scripts/check-lockfile-age.py" in job, "lockfile-age runs the script")
+ok("run: python3 scripts/check-lockfile-age.py --from-event" in job, "lockfile-age runs the script with --from-event")
 ok(re.search(r"^    if:", job, flags=re.M) is None, "lockfile-age has no job-level condition")
 
 print(f"\n{passed} passed, {len(failures)} failed")
