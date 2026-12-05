@@ -18,7 +18,7 @@ import {
   planEntry,
   pullRequestText,
 } from "../src/fix.mjs";
-import { applyAndCheck, expectedCandidates, publish, stale, unexpectedArtifacts } from "../src/fixrun.mjs";
+import { applyAndCheck, expectedCandidates, openFix, publish, stale, unexpectedArtifacts } from "../src/fixrun.mjs";
 
 const HEAD = "a".repeat(40);
 // git hooks export GIT_DIR and friends; a test repository must not inherit them.
@@ -280,4 +280,21 @@ test("publish stops before anything when an artifact is not a candidate's", asyn
     else process.env.FIX_CANDIDATES = saved;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a branch whose PR could not be opened is deleted", async () => {
+  const calls = [];
+  const gh = {
+    repo: (p) => `/repos/o/r${p}`,
+    get: async () => ({ tree: { sha: "t" } }),
+    request: async (method, path) => {
+      calls.push(`${method} ${path}`);
+      if (path.endsWith("/pulls")) throw new Error("GitHub answered 422");
+      return { sha: "s" };
+    },
+  };
+  const meta = { number: 34, head_sha: HEAD, title: "bump" };
+  const check = { files: ["crates/c/src/lib.rs"], lines: 2 };
+  await assert.rejects(openFix(gh, { meta, check, contents: { "crates/c/src/lib.rs": "eA==" }, summary: "", dryRun: false }), /422/);
+  assert.equal(calls.at(-1), "DELETE /repos/o/r/git/refs/heads/maintenance-fix/34-aaaaaaaaaaaa");
 });

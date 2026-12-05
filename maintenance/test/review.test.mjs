@@ -144,3 +144,42 @@ test("due: the App's open fix PRs with CI finished and no review for the head", 
   const numbers = (await due(gh)).map((i) => i.number);
   assert.deepEqual(numbers, [1, 6], "a marker from anyone but the App does not count");
 });
+
+test("the comment says what Claude saw: the fix commit, a cut diff, or nothing", () => {
+  assert.match(commentBody(item, { verdict: "pass", summary: "s", whole: true }), /no concerns on the fix commit \(not Dependabot's/);
+  assert.match(commentBody(item, { verdict: "pass", summary: "s", whole: false }), /diff cut short, so it did not see the whole fix/);
+  const notAsked = commentBody(item, { verdict: "concerns", summary: "", whole: false, asked: false });
+  assert.match(notAsked, /Claude was not asked/);
+  assert.doesNotMatch(notAsked, /raised/);
+  const notice = reviewNotice("o/r", item, { verdict: "concerns", summary: "", whole: false, asked: false }, false);
+  assert.match(JSON.stringify(notice), /was not asked/);
+  const ok = reviewNotice("o/r", item, { verdict: "pass", summary: "", whole: true }, true);
+  assert.match(JSON.stringify(ok), /did not read Dependabot's manifest and lockfile changes/);
+});
+
+test("an empty compare diff is not a whole fix", async () => {
+  const D = "d".repeat(40);
+  const gh = {
+    repo: (p) => `/repos/o/r${p}`,
+    get: async (path) => (path.includes("/commits/") ? { parents: [{ sha: D }] } : path.includes("/pulls/") ? { head: { sha: D } } : ""),
+  };
+  assert.deepEqual(await fixDiff(gh, item), { diff: "", whole: false });
+});
+
+test("a failed notice still leaves the marker; a failed comment is an error", async () => {
+  const pr = { state: "open", node_id: "PR_x", head: { sha: HEAD }, user: { login: APP_LOGIN } };
+  const result = { item, review: { verdict: "pass", summary: "s", whole: true } };
+  const failing = async () => {
+    throw new Error("discord down");
+  };
+  const gh = postingGitHub(pr);
+  assert.match(await postOne(gh, result, { webhook: "w", dryRun: false, notify: failing }), /^commented, auto-merge on$/);
+  assert.equal(gh.calls.at(-1), "POST /repos/o/r/issues/160/comments");
+
+  const noComment = postingGitHub(pr);
+  noComment.request = async (method, path) => {
+    if (path.endsWith("/comments")) throw new Error("GitHub answered 502");
+    return {};
+  };
+  await assert.rejects(postOne(noComment, result, { webhook: undefined, dryRun: false }), /502/);
+});

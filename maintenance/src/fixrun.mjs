@@ -91,7 +91,7 @@ export function applyAndCheck({ repository, serverUrl, headSha, patch }) {
   }
 }
 
-async function openFix(gh, { meta, check, contents, summary, dryRun, runUrl }) {
+export async function openFix(gh, { meta, check, contents, summary, dryRun, runUrl }) {
   const branch = fixBranch(meta.number, meta.head_sha);
   const text = pullRequestText({ number: meta.number, title: meta.title, headSha: meta.head_sha, check, summary, runUrl });
   if (dryRun) {

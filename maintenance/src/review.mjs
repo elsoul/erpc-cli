@@ -88,10 +88,15 @@ export async function due(gh) {
 
 /** The comment the App posts: Claude's words only through plain(). */
 export function commentBody(item, review) {
+  const ci = `CI ${item.ci === "success" ? "passed" : "failed"}`;
   const verdict = review.verdict === "pass" ? "no concerns" : "concerns";
+  let said;
+  if (review.asked === false) said = `${ci}. Claude was not asked: the head is not one fix commit on Dependabot's head.`;
+  else if (review.whole !== true) said = `${ci}, Claude raised ${verdict} on a diff cut short, so it did not see the whole fix.`;
+  else said = `${ci}, Claude raised ${verdict} on the fix commit (not Dependabot's manifest and lockfile changes).`;
   return [
     marker(item.head_sha),
-    `Automated review of ${item.head_sha.slice(0, 12)}: CI ${item.ci === "success" ? "passed" : "failed"}, Claude raised ${verdict}.`,
+    `Automated review of ${item.head_sha.slice(0, 12)}: ${said}`,
     "",
     plain(review.summary, { maxChars: 800 }),
     "",
@@ -114,12 +119,17 @@ export function reviewNotice(repository, item, review, autoMerge, serverUrl = "h
     return payload({
       title: `Fix for #${item.fixed} is ready: approve to merge`,
       url: `${url}/files`,
-      lines: [`${repository} #${item.number}`, "CI passed. Claude's review raised no concerns.", "Approving it merges it once it is up to date with main."],
+      lines: [
+        `${repository} #${item.number}`,
+        "CI passed. Claude's review of the fix commit raised no concerns; it did not read Dependabot's manifest and lockfile changes.",
+        "Approving it merges it once it is up to date with main.",
+      ],
       footer: "Read the diff before approving: the review is a model's advice.",
     });
   }
   const why = [`CI ${item.ci === "success" ? "passed" : "failed"}. Claude's review ${review.verdict === "pass" ? "raised no concerns" : "raised concerns"}.`];
-  if (review.whole !== true) why.push("Claude did not see the whole fix on its own.");
+  if (review.asked === false) why.push("Claude was not asked: the head is not one fix commit on Dependabot's head.");
+  else if (review.whole !== true) why.push("Claude did not see the whole fix on its own.");
   else if (ready(item, review)) why.push("GitHub refused to turn on auto-merge.");
   return payload({
     title: `Fix for #${item.fixed} needs a person`,
@@ -146,27 +156,39 @@ async function assess(gh, [out, ...flags]) {
   const items = await due(gh);
   console.log(`${items.length} fix pull request(s) to review`);
   const results = [];
+  let failures = 0;
   if (items.length) {
     await prepareFederation();
     for (const item of items) {
-      const { diff, whole } = await fixDiff(gh, item);
-      if (!diff) {
-        results.push({ item, review: { verdict: "concerns", summary: "The head is not one fix commit on Dependabot's head.", whole } });
-        console.log(`#${item.number}: not one fix commit, needs a person`);
-        continue;
+      try {
+        await assessOne(gh, item, results);
+      } catch (error) {
+        // Left for the next run: no marker is posted for it.
+        failures += 1;
+        console.error(`#${item.number}: ${error.message}`);
       }
-      const answer = await askForJson({
-        system: SYSTEM,
-        data: JSON.stringify({ ci_result: item.ci, diff: boundInput(diff, MAX_DIFF_CHARS) }),
-        schema: SCHEMA,
-        model: process.env.MAINTENANCE_MODEL || DEFAULT_MODEL,
-      });
-      results.push({ item, review: { verdict: answer.json.verdict, summary: String(answer.json.summary), whole } });
-      console.log(`#${item.number}: ${answer.json.verdict}${whole ? "" : " (diff cut short)"}`);
     }
   }
   writeFileSync(out, JSON.stringify(results));
   if (flags.includes("--dry-run")) console.log("dry run: nothing posted");
+  if (failures) throw new Error(`${failures} fix pull request(s) not reviewed`);
+}
+
+async function assessOne(gh, item, results) {
+  const { diff, whole } = await fixDiff(gh, item);
+  if (!diff) {
+    results.push({ item, review: { verdict: "concerns", summary: "", whole, asked: false } });
+    console.log(`#${item.number}: not one fix commit, needs a person`);
+    return;
+  }
+  const answer = await askForJson({
+    system: SYSTEM,
+    data: JSON.stringify({ ci_result: item.ci, diff: boundInput(diff, MAX_DIFF_CHARS) }),
+    schema: SCHEMA,
+    model: process.env.MAINTENANCE_MODEL || DEFAULT_MODEL,
+  });
+  results.push({ item, review: { verdict: answer.json.verdict, summary: String(answer.json.summary), whole } });
+  console.log(`#${item.number}: ${answer.json.verdict}${whole ? "" : " (diff cut short)"}`);
 }
 
 /** Turns on auto-merge for exactly this head; false when GitHub refuses. */
