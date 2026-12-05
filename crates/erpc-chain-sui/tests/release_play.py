@@ -15,6 +15,13 @@ from pathlib import Path
 from unittest.mock import patch
 sys.dont_write_bytecode = True
 documents = json.load(sys.stdin)
+# Under ERPC_REQUIRE_PINNED_ANSIBLE no Ansible skip below may be taken: a
+# missing runtime fails here instead. scripts/ansible-harnesses.py --check
+# requires this block in every Ansible harness.
+if __import__('os').environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'):  # pinned-Ansible gate
+    for _module in ('ansible', 'yaml'):
+        if __import__('importlib.util').util.find_spec(_module) is None:
+            raise SystemExit(f'pinned Ansible test cannot skip: {_module} is not importable')
 try:
     from ansible import release
     from ansible.parsing.dataloader import DataLoader

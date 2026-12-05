@@ -329,11 +329,15 @@ jobs:
   # crates/erpc-ops/node/node-run.sh does on a node, from
   # crates/erpc-ops/node/requirements.txt with Ubuntu 24.04's Python 3.12,
   # puts it first on PATH, so the harnesses cargo starts with `python3` get
-  # the pinned Ansible, and sets ERPC_REQUIRE_PINNED_ANSIBLE, which the
-  # harnesses that check the pinned version read to fail instead of skip.
-  # Then scripts/ansible-harnesses.py runs the harnesses cargo does not call,
-  # failing on any unittest skip, after --check confirms its list is every
-  # such harness (scripts/tests/ansible-harnesses.test.sh tests both).
+  # the pinned Ansible, and sets ERPC_REQUIRE_PINNED_ANSIBLE. Under that
+  # variable no Ansible harness can skip: each crates/*/tests/*.py that uses
+  # Ansible carries a gate block that ends it when ansible, yaml or (where it
+  # looks one up) ansible-playbook is missing, and the two that skip on
+  # another Ansible version refuse to. scripts/ansible-harnesses.py --check
+  # fails if any Ansible harness lacks the block, and if its list is not
+  # exactly the Ansible harnesses no .rs file calls; the script then runs
+  # those, failing on any unittest skip. scripts/tests/ansible-harnesses.test.sh
+  # tests all of this, with known-bad cases.
   # umask 022 and a TMPDIR under RUNNER_TEMP, because the offline fixtures
   # refuse group- or world-writable files and parents, and /tmp is
   # world-writable.

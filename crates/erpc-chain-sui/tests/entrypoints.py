@@ -7,6 +7,15 @@ import shlex
 import subprocess
 import sys
 sys.dont_write_bytecode=True
+# Under ERPC_REQUIRE_PINNED_ANSIBLE no Ansible skip below may be taken: a
+# missing runtime fails here instead. scripts/ansible-harnesses.py --check
+# requires this block in every Ansible harness.
+if __import__('os').environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'):  # pinned-Ansible gate
+    for _module in ('ansible', 'yaml'):
+        if __import__('importlib.util').util.find_spec(_module) is None:
+            raise SystemExit(f'pinned Ansible test cannot skip: {_module} is not importable')
+    if __import__('shutil').which('ansible-playbook') is None:
+        raise SystemExit('pinned Ansible test cannot skip: ansible-playbook is not on PATH')
 root=Path(__file__).resolve().parents[1]
 canonical=(root.parent/'erpc-ssh/src/python-trust.py').read_text()
 controller=(root/'templates/jinja/erpc-sui-control.py.j2').read_text()

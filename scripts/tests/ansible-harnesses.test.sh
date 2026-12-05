@@ -9,7 +9,15 @@
 #   - --check fails when a harness uses Ansible and no .rs file calls it,
 #     and when a listed harness is called from a .rs file, through each of
 #     the three ways a .rs file calls one (path, `fixtures!`, eth's
-#     format!("prefix_{name}.py") list);
+#     format!("prefix_{name}.py") list), including under crates/erpc/tests;
+#   - --check does not count a path in a comment or a bare "x.py" literal
+#     as a call;
+#   - --check fails when an Ansible harness lacks the pinned-Ansible gate
+#     block, or the ansible-playbook part of it where it needs one;
+#   - every Ansible harness in this repository fails, instead of skipping,
+#     under ERPC_REQUIRE_PINNED_ANSIBLE on a Python without Ansible, and
+#     nitro validator_publication.py and solana-native migration_play.py
+#     fail on a different Ansible version under it (and skip without it);
 #   - a run passes when every harness passes, even when Ansible's own
 #     recap reports skipped tasks;
 #   - a run fails when a harness fails, when unittest reports a skipped
@@ -17,7 +25,9 @@
 #     missing, and when ERPC_TEST_ANSIBLE_PYTHON is not set.
 #
 # The run and fixture cases use stub harnesses in a temporary tree named by
-# ERPC_ANSIBLE_HARNESS_ROOT, run with this machine's python3. Needs python3.
+# ERPC_ANSIBLE_HARNESS_ROOT, run with this machine's python3. The gate cases
+# run the real harnesses with a venv made here without pip, so no Ansible
+# installed on the machine is visible. Needs python3 with venv.
 set -uo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
@@ -66,7 +76,8 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 LISTED = list(module.HARNESSES)
 
-PASSING = "if False:\n    import ansible\nprint('Ran 1 test')\nprint('OK')\n"
+GATE = module.GATE_LINE + module.GATE_IMPORTS
+PASSING = GATE + "if False:\n    import ansible\nprint('Ran 1 test')\nprint('OK')\n"
 
 
 def tree(name, body=PASSING):
@@ -97,11 +108,11 @@ ok(run(["--check"], base).returncode == 0, "--check: a tree of exactly the liste
 
 new = base / "crates/erpc-chain-zeta/tests/fresh_play.py"
 new.parent.mkdir(parents=True)
-new.write_text("from ansible.template import Templar\n")
+new.write_text(GATE + "from ansible.template import Templar\n")
 result = run(["--check"], base)
 ok(result.returncode != 0 and "not listed: crates/erpc-chain-zeta/tests/fresh_play.py" in result.stdout,
    "--check: an uncalled harness that imports ansible fails")
-new.write_text("subprocess.run(['ansible-playbook', 'x.yml'])\n")
+new.write_text(GATE + "subprocess.run(['ansible-playbook', 'x.yml'])\n")
 ok(run(["--check"], base).returncode != 0, "--check: an uncalled harness that runs ansible-playbook fails")
 
 rs = new.parent / "offline.rs"
@@ -119,6 +130,46 @@ elsewhere = base / "crates/erpc/src/zeta.rs"
 elsewhere.parent.mkdir(parents=True)
 elsewhere.write_text('.join("../erpc-chain-zeta/tests/fresh_play.py")\n')
 ok(run(["--check"], base).returncode == 0, "--check: a path from another crate counts as called")
+elsewhere.write_text('// .join("../erpc-chain-zeta/tests/fresh_play.py") is not run yet\n')
+rs.write_text("")
+ok(run(["--check"], base).returncode != 0, "--check: a path in a // comment of another crate is not a call")
+elsewhere.write_text('/* not yet: /* nested */ "../erpc-chain-zeta/tests/fresh_play.py" */\n')
+ok(run(["--check"], base).returncode != 0, "--check: a path in a nested /* */ comment is not a call")
+elsewhere.write_text('let s = "left//right"; // "../erpc-chain-zeta/tests/fresh_play.py"\n')
+ok(run(["--check"], base).returncode != 0, "--check: // inside a string does not hide a later comment")
+elsewhere.write_text('.join("../erpc-chain-other/tests/fresh_play.py")\n')
+ok(run(["--check"], base).returncode != 0, "--check: the same file name under another crate is not a call")
+elsewhere.write_text('let c = \'"\'; .join(r#"../erpc-chain-zeta/tests/fresh_play.py"#)\n')
+ok(run(["--check"], base).returncode == 0, "--check: a raw-string path after a quote char literal is a call")
+elsewhere.write_text("")
+rs.write_text('let name = "fresh_play.py";\n')
+ok(run(["--check"], base).returncode != 0, "--check: a bare \"x.py\" literal is not a call")
+rs.write_text('let name = "fresh_play";\nfor n in [name] { root.join(format!("other_{n}.py")); }\n')
+ok(run(["--check"], base).returncode != 0, "--check: a quoted stem without its format! prefix is not a call")
+rs.write_text('fixtures! { fresh_play }\n')
+ok(run(["--check"], base).returncode == 0, "--check: back to called")
+
+erpc_harness = base / "crates/erpc/tests/zeta_play.py"
+erpc_harness.parent.mkdir(parents=True)
+erpc_harness.write_text(GATE + "import ansible\n")
+result = run(["--check"], base)
+ok(result.returncode != 0 and "not listed: crates/erpc/tests/zeta_play.py" in result.stdout,
+   "--check: an uncalled harness under crates/erpc/tests fails")
+(base / "crates/erpc/src/zeta_test.rs").write_text('let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/zeta_play.py");\n')
+ok(run(["--check"], base).returncode == 0, "--check: a crates/erpc/tests harness its crate calls passes")
+
+new.write_text("import ansible\n")
+result = run(["--check"], base)
+ok(result.returncode != 0 and "ungated: crates/erpc-chain-zeta/tests/fresh_play.py" in result.stdout,
+   "--check: an Ansible harness without the gate block fails")
+new.write_text(module.GATE_LINE + "    pass\nimport ansible\n")
+ok(run(["--check"], base).returncode != 0, "--check: a gate block that does not require ansible fails")
+new.write_text(GATE + "ANSIBLE = shutil.which('ansible-playbook')\n")
+result = run(["--check"], base)
+ok(result.returncode != 0 and "does not require it" in result.stdout,
+   "--check: a harness that looks up ansible-playbook needs the gate's ansible-playbook part")
+new.write_text(GATE + module.GATE_PLAYBOOK + "ANSIBLE = shutil.which('ansible-playbook')\n")
+ok(run(["--check"], base).returncode == 0, "--check: with the ansible-playbook part it passes")
 
 base = tree("listed-called")
 listed = Path(LISTED[-1])
@@ -167,6 +218,44 @@ base = tree("run-python")
 environment = env(base)
 del environment["ERPC_TEST_ANSIBLE_PYTHON"]
 ok(run([], base, **environment).returncode != 0, "run: ERPC_TEST_ANSIBLE_PYTHON unset fails the run")
+
+# The gate on the real harnesses.
+bare = work / "bare-venv"
+subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(bare)], check=True)
+bare_python = bare / "bin/python3"
+found = subprocess.run([str(bare_python), "-c", "import importlib.util as u; print(u.find_spec('ansible') is None and u.find_spec('yaml') is None)"],
+                       stdout=subprocess.PIPE, text=True).stdout.strip()
+ok(found == "True", "gate: the bare venv has no ansible and no yaml")
+gate_env = {k: v for k, v in os.environ.items() if not k.startswith(("ERPC_", "PYTHON"))}
+gate_env["ERPC_REQUIRE_PINNED_ANSIBLE"] = "1"
+for path in module.ansible_harnesses():
+    name = str(path.relative_to(root))
+    result = subprocess.run([str(bare_python), "-B", name], cwd=root, env=gate_env, input="{}",
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+    # The gate's message, or a top-level import that cannot fail softly.
+    ok(result.returncode != 0 and "skipped=" not in result.stdout
+       and ("pinned Ansible test cannot skip" in result.stdout or "ModuleNotFoundError" in result.stdout),
+       f"gate: {name} fails without Ansible under ERPC_REQUIRE_PINNED_ANSIBLE")
+
+stub = work / "stub-ansible"
+(stub / "ansible").mkdir(parents=True)
+(stub / "ansible/__init__.py").write_text("__version__ = '0.0.0'\n")
+(stub / "ansible/release.py").write_text("__version__ = '0.0.0'\n")
+(stub / "yaml.py").write_text("")
+for name in ("crates/erpc-chain-nitro/tests/validator_publication.py",
+             "crates/erpc-chain-solana-native/tests/migration_play.py"):
+    for gated in (True, False):
+        environment = dict(gate_env, PYTHONPATH=str(stub))
+        if not gated:
+            del environment["ERPC_REQUIRE_PINNED_ANSIBLE"]
+        result = subprocess.run([str(bare_python), "-B", name], cwd=root, env=environment, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+        if gated:
+            ok(result.returncode != 0 and "pinned Ansible test cannot skip" in result.stdout,
+               f"gate: {name} fails on another Ansible version under ERPC_REQUIRE_PINNED_ANSIBLE")
+        else:
+            ok(result.returncode == 0 and "skipped=" in result.stdout,
+               f"gate: {name} still skips on another Ansible version without it")
 
 print()
 print(f"{passed} passed, {len(failures)} failed")

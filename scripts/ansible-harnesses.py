@@ -4,32 +4,45 @@
 
 The `ansible` job in .github/workflows/ci.yml runs this after
 `cargo test --workspace`, with the venv built from
-crates/erpc-ops/node/requirements.txt first on PATH. cargo already runs
-every harness a .rs file calls; with the venv first on PATH their `python3`
-is the venv's. HARNESSES is the rest: the tests/*.py under crates/erpc-ops
-and crates/erpc-chain-* that use Ansible and that no .rs file calls.
+crates/erpc-ops/node/requirements.txt first on PATH and
+ERPC_REQUIRE_PINNED_ANSIBLE set. cargo already runs every harness a .rs
+file calls; with the venv first on PATH their `python3` is the venv's.
+HARNESSES is the rest: the crates/*/tests/*.py that use Ansible and that no
+.rs file calls.
 
-    python3 scripts/ansible-harnesses.py --check   # HARNESSES is that set
+    python3 scripts/ansible-harnesses.py --check
     python3 scripts/ansible-harnesses.py --list
     python3 scripts/ansible-harnesses.py           # run them
 
---check finds the set itself and fails when HARNESSES differs from it, so
-a new harness nobody calls fails CI until it is listed here or called from
-a .rs test. A .rs file calls a harness in one of three ways, all of which
---check reads: by path ("tests/x.py", "<crate>/tests/x.py" or "x.py"), as
-an identifier in a crate's `fixtures!` list, or as a quoted suffix in a
-file that joins format!("prefix_{name}.py") (eth's authority list).
+--check reads every crates/*/tests/*.py that uses Ansible (imports it,
+runs ansible-playbook or ansible.cli, or reads ERPC_TEST_ANSIBLE_PYTHON)
+and fails unless:
+
+- HARNESSES is exactly the ones no .rs file calls. Comments are dropped
+  from the .rs files first, and only these count as a call: a string
+  literal ending in tests/<file> (in the harness's own crate, or naming
+  <crate>/tests/<file> from anywhere), an identifier in a `fixtures!`
+  list, or a quoted suffix in a file that joins format!("prefix_{name}.py")
+  (eth's authority list). A bare "<file>" literal or a path in a comment
+  does not count.
+- Each one carries the pinned-Ansible gate block (GATE_LINE and the lines
+  under it), which ends the run when ERPC_REQUIRE_PINNED_ANSIBLE is set and
+  ansible or yaml cannot be imported, or, in a harness that looks
+  ansible-playbook up on PATH, when it is not there. So with the variable
+  set, no harness can skip for want of the runtime, whoever calls it. The
+  two harnesses that skip on a different Ansible version (nitro
+  validator_publication.py, solana-native migration_play.py) refuse that
+  skip under the variable themselves.
 
 A run uses ERPC_TEST_ANSIBLE_PYTHON from the repository root and fails
-when a harness fails or unittest reports a skipped test: under the pinned runtime
-none may skip, so a skip means a harness did not test what it is listed
-for. arc's validator_play.py reads the compiled capture that cargo's
+when a harness fails or unittest reports a skipped test. arc's
+validator_play.py reads the compiled capture that cargo's
 `actual_compiled_profile_bundle_and_external_entrypoints_are_executed_inertly`
 test writes to ERPC_TEST_ARC_CAPTURE, so that variable must name the file
 the cargo run wrote.
 
 ERPC_ANSIBLE_HARNESS_ROOT replaces the repository root, for
-scripts/tests/ansible-harnesses.test.sh.
+scripts/tests/ansible-harnesses.test.sh, which tests all of the above.
 """
 
 import os
@@ -58,8 +71,20 @@ USES_ANSIBLE = re.compile(
     r"^\s*(?:import|from)\s+ansible\b|ansible-playbook|ansible\.cli|ERPC_TEST_ANSIBLE_PYTHON",
     re.M,
 )
+WHICH_PLAYBOOK = re.compile(r"""which\(\s*['"]ansible-playbook['"]\s*\)""")
+GATE_LINE = "if __import__('os').environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'):  # pinned-Ansible gate\n"
+GATE_IMPORTS = (
+    "    for _module in ('ansible', 'yaml'):\n"
+    "        if __import__('importlib.util').util.find_spec(_module) is None:\n"
+    "            raise SystemExit(f'pinned Ansible test cannot skip: {_module} is not importable')\n"
+)
+GATE_PLAYBOOK = (
+    "    if __import__('shutil').which('ansible-playbook') is None:\n"
+    "        raise SystemExit('pinned Ansible test cannot skip: ansible-playbook is not on PATH')\n"
+)
 FIXTURES = re.compile(r"\bfixtures!\s*[\{\(\[]([^\}\)\]]*)[\}\)\]]")
 JOINED = re.compile(r'format!\("([A-Za-z0-9_]*)\{[A-Za-z_][A-Za-z0-9_]*\}\.py"\)')
+IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # unittest's summary line, e.g. "OK (skipped=2)". Not Ansible's PLAY RECAP,
 # whose skipped= counts tasks a `when` left out.
 SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*\bskipped=\d", re.M)
@@ -69,53 +94,131 @@ def read(path):
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+def rust_code(text):
+    """The text with comments blanked out, and its string literals' contents.
+
+    A small lexer: line and nested block comments, plain, byte and raw
+    (r#"..."#) strings, and char literals, so that a quote or // inside one
+    is not misread."""
+    code, strings = [], []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif text.startswith("/*", i):
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+            code.append(" ")
+        elif (raw := re.match(r'b?r(#*)"', text[i:])) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            close = '"' + raw.group(1)
+            start = i + raw.end()
+            end = text.find(close, start)
+            end = n if end < 0 else end
+            strings.append(text[start:end])
+            code.append(text[i:end + len(close)])
+            i = end + len(close)
+        elif c == '"':
+            j, value = i + 1, []
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    value.append(text[j:j + 2])
+                    j += 2
+                else:
+                    value.append(text[j])
+                    j += 1
+            strings.append("".join(value))
+            code.append(text[i:j + 1])
+            i = j + 1
+        elif c == "'" and (char := re.match(r"'(?:\\.|[^\\'])'", text[i:])):
+            code.append(char.group(0))
+            i += char.end()
+        else:
+            code.append(c)
+            i += 1
+    return "".join(code), strings
+
+
 def rust_sources():
     for path in sorted((ROOT / "crates").rglob("*.rs")):
         if "target" not in path.relative_to(ROOT).parts:
-            yield path, read(path)
+            yield (path, *rust_code(read(path)))
 
 
 def called(harness, sources):
     """Whether a .rs file calls this harness (see the module docstring)."""
     crate = harness.parents[1]
     name, stem = harness.name, harness.stem
-    for path, text in sources:
-        if f"{crate.name}/tests/{name}" in text:
-            return True
-        if crate not in path.parents:
-            continue
-        if f'"tests/{name}"' in text or f'"{name}"' in text or f'/tests/{name}"' in text:
-            return True
-        for block in FIXTURES.findall(text):
-            if stem in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", block):
+    for path, code, strings in sources:
+        own = crate in path.parents
+        for value in strings:
+            if value.endswith(f"/{crate.name}/tests/{name}") or value == f"{crate.name}/tests/{name}":
                 return True
-        for prefix in JOINED.findall(text):
-            if stem.startswith(prefix) and f'"{stem[len(prefix):]}"' in text:
+            if own and (value == f"tests/{name}" or value.endswith(f"/tests/{name}")):
+                return True
+        if not own:
+            continue
+        for block in FIXTURES.findall(code):
+            if stem in IDENT.findall(block):
+                return True
+        for prefix in JOINED.findall(code):
+            if stem.startswith(prefix) and stem[len(prefix):] in strings:
                 return True
     return False
 
 
-def uncalled():
+def ansible_harnesses():
+    return [path for path in sorted(ROOT.glob("crates/*/tests/*.py")) if USES_ANSIBLE.search(read(path))]
+
+
+def ungated(path):
+    """Why this harness's pinned-Ansible gate block is missing, or None."""
+    text = read(path)
+    if GATE_LINE not in text:
+        return "it has no pinned-Ansible gate block"
+    after = text.split(GATE_LINE, 1)[1]
+    if not after.startswith(GATE_IMPORTS):
+        return "its gate block does not require ansible and yaml"
+    if WHICH_PLAYBOOK.search(text) and not after[len(GATE_IMPORTS):].startswith(GATE_PLAYBOOK):
+        return "it looks ansible-playbook up on PATH but its gate block does not require it"
+    return None
+
+
+def uncalled(harnesses=None):
     """The harnesses that use Ansible and that no .rs file calls."""
     sources = list(rust_sources())
-    candidates = sorted(ROOT.glob("crates/erpc-ops/tests/*.py"))
-    candidates += sorted(ROOT.glob("crates/erpc-chain-*/tests/*.py"))
     return {
         str(path.relative_to(ROOT))
-        for path in candidates
-        if USES_ANSIBLE.search(read(path)) and not called(path, sources)
+        for path in (ansible_harnesses() if harnesses is None else harnesses)
+        if not called(path, sources)
     }
 
 
 def check():
-    found, listed = uncalled(), set(HARNESSES)
+    harnesses = ansible_harnesses()
+    found, listed = uncalled(harnesses), set(HARNESSES)
+    problems = []
     for name in sorted(found - listed):
-        print(f"not listed: {name} uses Ansible and no .rs file calls it; add it to HARNESSES", file=sys.stderr)
+        problems.append(f"not listed: {name} uses Ansible and no .rs file calls it; add it to HARNESSES")
     for name in sorted(listed - found):
-        print(f"listed but not a standalone Ansible harness: {name}", file=sys.stderr)
-    if found != listed:
-        sys.exit("HARNESSES in scripts/ansible-harnesses.py is out of date")
-    print(f"HARNESSES lists all {len(listed)} Ansible harnesses that cargo does not call")
+        problems.append(f"listed but not a standalone Ansible harness: {name}")
+    for path in harnesses:
+        reason = ungated(path)
+        if reason:
+            problems.append(f"ungated: {path.relative_to(ROOT)}: {reason}")
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if problems:
+        sys.exit("scripts/ansible-harnesses.py --check failed")
+    print(f"{len(harnesses)} Ansible harnesses carry the pinned-Ansible gate; "
+          f"HARNESSES lists the {len(listed)} that cargo does not call")
 
 
 def run():
