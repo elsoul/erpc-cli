@@ -103,7 +103,7 @@ pub fn host_binding(address: &str, user: &str, port: u16, host_key: &str) -> Str
         hash.update(value.as_bytes());
         hash.update([0]);
     }
-    format!("{:x}", hash.finalize())
+    base16ct::lower::encode_string(&hash.finalize())
 }
 
 /// Execute a carried controller only after authenticating its sealed directory.

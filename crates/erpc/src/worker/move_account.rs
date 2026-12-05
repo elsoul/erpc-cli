@@ -2857,7 +2857,7 @@ mod tests {
                     (
                         "worker_move.loses_commands",
                         &[
-                            "rollback, backup, api, trades and bench do not work on it yet",
+                            "rollback, backup and bench do not work on it yet",
                             "firewall does, on the account's lists",
                             "at most 16 addresses each, erpc's own counted in the SSH list",
                             "status gives each server's price by the hour when the account says one, but no longer the environment's total by the hour or how long the credit lasts",
@@ -2932,7 +2932,7 @@ mod tests {
                     (
                         "worker_move.loses_commands",
                         &[
-                            "rollback・backup・api・trades・bench はまだ使えません",
+                            "rollback・backup・bench はまだ使えません",
                             "firewall は、アカウントの一覧に対して使えます",
                             "一覧はそれぞれ 16 件までで、SSH の一覧には erpc 自身のアドレスも数えます",
                             "status は、アカウントが示すときはサーバーごとの 1 時間あたりの値段を示しますが、環境全体の時間あたりの料金やクレジットがいつまでもつかは示さなくなります",
@@ -3007,7 +3007,7 @@ mod tests {
                     (
                         "worker_move.loses_commands",
                         &[
-                            "rollback、backup、api、trades 和 bench 暂时还不能用于它",
+                            "rollback、backup 和 bench 暂时还不能用于它",
                             "firewall 可以，作用于账户中的列表",
                             "每个列表最多 16 个地址，SSH 列表中 erpc 自身的地址也计入",
                             "status 会在账户给出时显示每台服务器的每小时价格，但不再显示环境每小时的总费用以及积分还能用多久",
@@ -3080,7 +3080,7 @@ mod tests {
                     (
                         "worker_move.loses_commands",
                         &[
-                            "rollback, backup, api, trades и bench с ним пока не работают",
+                            "rollback, backup и bench с ним пока не работают",
                             "firewall работает — со списками аккаунта",
                             "в каждом не больше 16 адресов, в списке SSH считается и адрес самого erpc",
                             "status показывает почасовую цену каждого сервера, когда аккаунт её называет, но больше не показывает общую почасовую стоимость окружения и на сколько хватит кредитов",
@@ -3159,7 +3159,7 @@ mod tests {
                 assert!(loses.contains(said), "{lang:?}: {said} not said: {loses}");
             }
             // The commands that do not work on it yet, by name.
-            for command in ["rollback", "backup", "api", "trades", "bench", "firewall"] {
+            for command in ["rollback", "backup", "bench", "firewall"] {
                 let words: Vec<&str> = loses
                     .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
                     .collect();

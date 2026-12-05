@@ -1,9 +1,12 @@
 # SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Dependency updates. The 14-day cooldown enforces the project rule that a new
+# Dependency updates. The 14-day cooldown follows the project rule that a new
 # release must be public for at least 14 days before it enters the lockfile
-# (CONTRIBUTING.md), which also blunts fresh supply-chain compromises.
+# (CONTRIBUTING.md), which also blunts fresh supply-chain compromises. It does
+# not enforce that rule: the cooldown covers only the version Dependabot
+# targets, not the transitive releases its lockfile update resolves. For
+# Cargo.lock the `lockfile-age` job in ci.yml checks every new version.
 
 version: 2
 updates:
@@ -27,6 +30,31 @@ updates:
       default-days: 14
   - package-ecosystem: npm
     directory: /installer
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+  # The maintenance agent (maintenance/README.md): its locked SDK and the
+  # actions its composite action pins. Separate entries, so the PRs for the
+  # entries above keep their identity.
+  - package-ecosystem: npm
+    directory: /maintenance
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+  # The Claude Code the fix job runs, pinned to one exact version.
+  - package-ecosystem: npm
+    directory: /maintenance/fixer
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+  - package-ecosystem: github-actions
+    directory: /.github/actions/maintenance
     schedule:
       interval: weekly
       day: monday

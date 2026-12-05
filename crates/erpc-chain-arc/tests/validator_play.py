@@ -27,9 +27,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import validator_loaded_model as loaded_model
 from ansible import release
 from ansible.parsing.dataloader import DataLoader
-from ansible.template import Templar
-from ansible.playbook.conditional import Conditional
-assert release.__version__ == '2.18.19', 'use the hash-qualified repository Ansible runtime'
+from ansible.template import Templar, trust_as_template
+assert release.__version__ == '2.19.15', 'use the hash-qualified repository Ansible runtime'
 DOCUMENT = json.load(sys.stdin)
 CA = '-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n'
 INTENT = '1' * 32
@@ -143,7 +142,7 @@ class Fixture:
 
     def play(self, name, stop_after=None):
         play = self.bundle / 'ansible/arc-validator' / (name + '.yml')
-        data = DataLoader().load_from_file(str(play))
+        data = DataLoader().load_from_file(str(play), trusted_as_template=True)
         self.variables['playbook_dir'] = str(play.parent)
         for task in data[0]['tasks']:
             if 'when' in task and not self.condition(task['when']):
@@ -179,9 +178,8 @@ class Fixture:
                 self.dispatch('stop')
 
     def condition(self, expression):
-        check = Conditional(loader=DataLoader())
-        check.when = [expression]
-        return check.evaluate_conditional(Templar(loader=DataLoader(), variables=self.variables), self.variables)
+        # As a play evaluates it: a non-boolean result is an error, not a truthy value.
+        return Templar(loader=DataLoader(), variables=self.variables).evaluate_conditional(trust_as_template(expression))
 
     def authorize(self):
         self.dispatch('authorize', intent=self.variables['arc_validator_intent'], target=DOCUMENT['source'], policy=DOCUMENT['policy'])

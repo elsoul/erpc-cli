@@ -190,28 +190,57 @@ else
       "scripts/build-worker-agents.sh must run in rebuild-compare and in the generated release.yml"
 fi
 
-# The worker-agent preflight must exercise every runner in the release plan,
-# including the supported Apple Silicon image.
-release_runners=$(printf '%s' "$plan" | jq -r '.ci.github.artifacts_matrix.include[].runner' | sort -u)
+# The worker-agent preflight must exercise every runner in the release plan.
+# Both macOS targets build on the elsoul self-hosted Mac (dist's runner
+# `macmini`); CI's worker-agents job reaches that machine through its
+# macos-15 leg, routed to the Mac's labels, with macos-15 as the fallback for
+# a fork's pull request. So `macmini` in the plan stands for that leg here.
+release_runners=$(printf '%s' "$plan" | jq -r '.ci.github.artifacts_matrix.include[].runner' | sed 's/^macmini$/macos-15/' | sort -u)
 ci_runners=$(sed -n 's/.*runner: \[\(.*\)\].*/\1/p' "$repo_root/.github/workflows/ci.yml" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sort -u)
 if [ -n "$release_runners" ] && [ "$release_runners" = "$ci_runners" ]; then
   ok "worker-agent CI covers the exact release runner set"
 else
   bad "worker-agent CI covers the exact release runner set" "CI and cargo-dist runner sets differ"
 fi
-apple_runner=$(printf '%s' "$plan" | jq -r '.ci.github.artifacts_matrix.include[] | select(.targets[] == "aarch64-apple-darwin") | .runner')
-if [ "$apple_runner" = macos-15 ]; then
-  ok "Apple Silicon releases use the supported macos-15 image"
+worker_agents=$(awk '
+  /^  worker-agents:/ { inside = 1; next }
+  inside && /^  [a-z]/ { exit }
+  inside && !/^[[:space:]]*#/ { print }
+' "$repo_root/.github/workflows/ci.yml")
+# shellcheck disable=SC2016   # literal workflow text
+if printf '%s\n' "$worker_agents" | grep -Fxq "        matrix.runner == 'macos-15'" \
+   && printf '%s\n' "$worker_agents" | grep -Fxq "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')" \
+   && printf '%s\n' "$worker_agents" | grep -Fxq '        || matrix.runner'; then
+  ok "worker-agent CI routes its macos-15 leg to the self-hosted Mac"
 else
-  bad "Apple Silicon releases use the supported macos-15 image" "$apple_runner"
+  bad "worker-agent CI routes its macos-15 leg to the self-hosted Mac" "the release builds there; CI must too"
 fi
-# The Intel macOS binary is cross-compiled on the same Apple Silicon image:
+apple_runner=$(printf '%s' "$plan" | jq -r '.ci.github.artifacts_matrix.include[] | select(.targets[] == "aarch64-apple-darwin") | .runner')
+if [ "$apple_runner" = macmini ]; then
+  ok "Apple Silicon releases build on the self-hosted Mac"
+else
+  bad "Apple Silicon releases build on the self-hosted Mac" "$apple_runner"
+fi
+# The Intel macOS binary is cross-compiled on the same Apple Silicon machine:
 # the macos-15-intel image was the slowest release build (15 to 43 minutes).
 intel_runner=$(printf '%s' "$plan" | jq -r '.ci.github.artifacts_matrix.include[] | select(.targets[] == "x86_64-apple-darwin") | .runner')
-if [ "$intel_runner" = macos-15 ]; then
-  ok "Intel macOS releases are cross-compiled on macos-15"
+if [ "$intel_runner" = macmini ]; then
+  ok "Intel macOS releases are cross-compiled on the self-hosted Mac"
 else
-  bad "Intel macOS releases are cross-compiled on macos-15" "$intel_runner"
+  bad "Intel macOS releases are cross-compiled on the self-hosted Mac" "$intel_runner"
+fi
+# On that machine the release build must not read what CI writes there
+# (.github/build-setup.yml): no sccache, its own CARGO_HOME, no tool cache.
+setup="$repo_root/.github/build-setup.yml"
+if grep -Fxq '      echo "RUSTC_WRAPPER="' "$setup" \
+   && grep -Fxq '      echo "CARGO_HOME=$cargo_home"' "$setup" \
+   && [ "$(grep -c '^    use-tool-cache: false$' "$setup")" = 1 ] \
+   && grep -q '^- name: Isolate the build' "$setup" \
+   && grep -Fq 'Isolate the build from the machine' "$repo_root/.github/workflows/release.yml"; then
+  ok "the release build on the self-hosted Mac uses no sccache and none of the machine's caches"
+else
+  bad "the release build on the self-hosted Mac uses no sccache and none of the machine's caches" \
+      ".github/build-setup.yml must isolate the build, and release.yml must be regenerated from it"
 fi
 
 smoke_targets=$(awk '

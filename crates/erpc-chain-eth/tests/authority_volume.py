@@ -128,14 +128,14 @@ class Volume(unittest.TestCase):
 
     def test_carried_upgrade_play_renders_exact_request_and_runs_only_the_actual_upgrade(self):
         try:
-            import yaml
             from ansible.parsing.dataloader import DataLoader
             from ansible.template import Templar
         except ImportError:self.skipTest('pinned Ansible runtime required for actual template execution')
         self.f.state.remove('volume.json');self.renumber()
         root=Path(__file__).parents[1]/'templates'
         path=root/'ansible/eth-rpc/upgrade-volume.yml'
-        tasks=yaml.safe_load(path.read_text())[0]['tasks']
+        # Loaded as ansible-playbook loads a play: trusted, so its templates render.
+        tasks=DataLoader().load_from_file(str(path),trusted_as_template=True)[0]['tasks']
         self.assertEqual(len(tasks),2)
         self.assertIn("eth_authority_request.action == 'upgrade-volume'",tasks[0]['ansible.builtin.assert']['that'])
         request={'action':'upgrade-volume','contract':self.f.c,'filesystem':VOLUME}

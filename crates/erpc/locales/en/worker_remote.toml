@@ -46,6 +46,7 @@ other = "current {current}, previous {previous}, {n} releases kept"
 start_prompt = "Start {id} on its server"
 restart_prompt = "Restart {id} on its server"
 refused = "nothing was started"
+restart_refused = "nothing was restarted"
 
 [stop]
 refused = "nothing was stopped"
@@ -65,6 +66,8 @@ none = "No releases on the server yet."
 
 [delete]
 refused = "nothing was removed"
+pin_left = "the ended server's host key may still be pinned in vps_hosts.json beside erpc's config: {error}; remove its entry before a new server at its address is logged in to"
+pin_left_at = "the ended server's host key may still be pinned in vps_hosts.json beside erpc's config: {error}; remove the entry of {host} before a new server there is logged in to"
 server_shared = "by this machine's list of apps, this server is not this app's alone: {others}. `--yes` does not end a server another app or environment is, or may be, on; nothing was removed"
 server_shared_hint = "run `{delete}` yourself at a terminal without `--yes`, which asks before each end"
 server_unknown = "{name} (its server could not be read)"
@@ -96,6 +99,7 @@ then_lines_and_server = ", then end its data lines and the hourly server"
 then_lines = ", then end its data lines (no hourly server is on record)"
 no_server_to_end = " (no hourly server is on record to end)"
 keeps_charging = "; its hourly {items} are not ended by this: any that still runs stays charged (add `--release-server` to end them)"
+forget_missing = ", taking {kind} {id} off the record without ending it: it is not on the account you are signed in to ({account}), so it has ended, or it is another account's"
 
 [unreached]
 message = "could not reach the server {host}{vps}; it may have been ended or be down"
@@ -108,6 +112,11 @@ backup = "; `{command}` revokes its backup keys now, whether or not the server a
 plain = "{kind} {id} is on record and was never reached; nothing was removed"
 hourly = "{kind} {id} is on record and was never reached, and it is charged by the hour; nothing was removed"
 hint = "`{deploy}` reaches it, or `{delete}` ends it and its lines"
+forget_hint = "; if it was ended outside erpc, `{forget}` takes it off the record once the account you are signed in to no longer has it"
+forget_there = "{kind} {id} is on record and was never reached, and the account you are signed in to still has it, charged by the hour; nothing was removed"
+forget_there_hint = "`{delete}` ends it and its lines; if it was ended a moment ago, run the same command again once the dashboard shows it ended"
+forget_unknown = "{kind} {id} is on record and was never reached, and it is charged by the hour as far as the record says: the account you are signed in to could not be asked whether it still has it; nothing was removed"
+forget_unknown_hint = "sign in with `erpc login` and run it again: `--forget` takes it off the record once the account shows it no longer has it; `{delete}` ends it and its lines, and takes it off the record unended when the account no longer has it"
 
 [still_charged]
 server = "{kind} {id} still runs and is charged by the hour, and erpc no longer has it on record; end it in the dashboard"
@@ -169,6 +178,8 @@ bad_path = "{path} is not a path: it starts with / and has no spaces, quotes or 
 no_port = "run.port is not set in erpc.toml, so the app's API has no port to reach"
 no_token = "the app refused the request and [secrets] has no API_TOKEN to send: `erpc worker secret put API_TOKEN{dir_scope}`"
 failed = "the request did not go through: {why}\n{body}"
+no_trades = "the app has no trades API: it has no {path} (HTTP 404)"
+no_trades_hint = "an app made from the pump.fun bot's template has one (`erpc worker init --template pumpfun-bot`, or `hft`); HelloWorld does not. `erpc worker api{scope} <PATH>` asks the app's own API"
 
 [positions]
 warning = "the app trades with a key: while it is down nothing it holds is sold, and its positions wait. Wind it down first as its README says; for the pumpfun bot: `erpc worker api{scope} /api/trade/start?mode=sell_only -X POST`, then `erpc worker api{scope} /api/trade/status` until active_positions is 0"

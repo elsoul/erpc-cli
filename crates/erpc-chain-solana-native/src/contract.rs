@@ -100,7 +100,7 @@ pub fn host_binding(address: &str, user: &str, port: u16, host_key: &str) -> Str
         hash.update((value.len() as u64).to_be_bytes());
         hash.update(value.as_bytes());
     }
-    format!("{:x}", hash.finalize())
+    base16ct::lower::encode_string(&hash.finalize())
 }
 
 /// The rule for a native node's name, which the host's controller holds it

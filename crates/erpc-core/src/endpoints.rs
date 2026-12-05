@@ -65,6 +65,20 @@ pub const TOOLING_HOSTS: &[&str] = &[
     // Jito's region table, read by the scheduled job that checks the
     // region data erpc carries against it.
     "docs.jito.wtf",
+    // Claude, called by the scheduled maintenance workflow (maintenance/)
+    // with a federated token; also the audience of its GitHub OIDC token.
+    "api.anthropic.com",
+];
+
+/// Hosts the scheduled maintenance workflows (`maintenance/`, `.github/`)
+/// contact from CI, and erpc never does. [`all_hosts`] leaves them out, so
+/// [`ensure_service_url`] and [`is_allowed_host`] refuse them, and the
+/// endpoint gate accepts them only in `maintenance/` files that are not
+/// prose. Workflows pass such URLs as secrets, never as literals.
+pub const CI_HOSTS: &[&str] = &[
+    // The Discord incoming webhook the maintenance workflow posts its
+    // report notice to.
+    "discord.com",
 ];
 
 /// Solana public observations. The legacy native transaction helper uses only
@@ -129,6 +143,7 @@ pub const DOCUMENTATION_HOSTS: &[&str] = &[
     "keepachangelog.com",
     "semver.org",
     "elsoul.nl",
+    "labo.elsoul.nl",
     // The chains' own documentation, linked from the assistant's skills.
     "docs.arc.io",
     "docs.anza.xyz",
@@ -169,6 +184,9 @@ pub const DOCUMENTATION_HOSTS: &[&str] = &[
     "nileex.io",
     "packages.ubuntu.com",
     "www.freedesktop.org",
+    // GitHub Actions' OIDC issuer, named in the maintenance agent's setup
+    // (maintenance/README.md) as the federation issuer; never contacted.
+    "token.actions.githubusercontent.com",
 ];
 
 /// Destinations used by carried chain templates, network catalogs and the
@@ -740,6 +758,7 @@ mod tests {
             .chain(super::NODE_HOSTS.iter().copied())
             .chain(super::ETH_VALIDATOR_LOCAL_HOSTS.iter().copied())
             .chain(super::ADDRESS_ECHO_HOSTS.iter().copied())
+            .chain(super::CI_HOSTS.iter().copied())
             .filter(|h| !doc.contains(&format!("`{h}`")))
             .collect();
         for (prefix, suffix) in super::HOST_PATTERNS
@@ -781,6 +800,22 @@ mod tests {
         for h in super::ADDRESS_ECHO_HOSTS {
             assert!(
                 super::ensure_service_url(&format!("https://{h}/")).is_err(),
+                "{h} passes as an erpc destination"
+            );
+        }
+    }
+
+    /// The maintenance workflows' hosts are reached from CI, never by erpc.
+    #[test]
+    fn ci_hosts_are_not_erpc_destinations() {
+        for h in super::CI_HOSTS {
+            assert!(
+                !all_hosts().contains(h),
+                "{h} is both a CI host and an erpc destination"
+            );
+            assert!(!is_allowed_host(h), "{h} is allowed for erpc");
+            assert!(
+                super::ensure_service_url(&format!("https://{h}/api/webhooks/1/x")).is_err(),
                 "{h} passes as an erpc destination"
             );
         }

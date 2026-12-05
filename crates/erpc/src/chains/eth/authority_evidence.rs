@@ -122,9 +122,9 @@ fn parse(passwd: &[u8], group: &[u8], machine: &[u8]) -> Result<Value, String> {
         return Err("original Ethereum primary group was shared with another account".into());
     }
     Ok(
-        json!({"schema":1,"machine":format!("{:x}",Sha256::digest(host.as_bytes())),
+        json!({"schema":1,"machine":base16ct::lower::encode_string(&Sha256::digest(host.as_bytes())),
         "accounts":{"schema":1,"role":"rpc","groups":{"ethereum":gid},"users":result},
-        "records":{"passwd":format!("{:x}",Sha256::digest(passwd)),"group":format!("{:x}",Sha256::digest(group)),"machine":format!("{:x}",Sha256::digest(machine))}}),
+        "records":{"passwd":base16ct::lower::encode_string(&Sha256::digest(passwd)),"group":base16ct::lower::encode_string(&Sha256::digest(group)),"machine":base16ct::lower::encode_string(&Sha256::digest(machine))}}),
     )
 }
 
@@ -181,7 +181,8 @@ pub(crate) fn read(
     let mut value = parse(&input(passwd)?, &input(group)?, &input(machine)?)?;
     let raw = input(clients)?;
     value["opened_sources"] = opened_sources(&raw)?;
-    value["records"]["opened_sources"] = json!(format!("{:x}", Sha256::digest(&raw)));
+    value["records"]["opened_sources"] =
+        json!(base16ct::lower::encode_string(&Sha256::digest(&raw)));
     value["contract"] = json!(crate::chains::eth::authority::contract(node, network)?);
     Ok(value)
 }
@@ -388,10 +389,10 @@ pub(crate) fn validator(
         return Err("original machine identity must be retained lowercase hexadecimal".into());
     }
     Ok(
-        json!({"schema":1,"contract":expected,"machine":format!("{:x}",Sha256::digest(host.as_bytes())),
+        json!({"schema":1,"contract":expected,"machine":base16ct::lower::encode_string(&Sha256::digest(host.as_bytes())),
         "legacy_accounts":original,"signer_pubkey":signer_pubkey,"opened_sources":opened_sources(&clients)?,
-        "records":{"passwd":format!("{:x}",Sha256::digest(&passwd)),"group":format!("{:x}",Sha256::digest(&group)),
-        "machine":format!("{:x}",Sha256::digest(&machine)),"opened_sources":format!("{:x}",Sha256::digest(&clients))}}),
+        "records":{"passwd":base16ct::lower::encode_string(&Sha256::digest(&passwd)),"group":base16ct::lower::encode_string(&Sha256::digest(&group)),
+        "machine":base16ct::lower::encode_string(&Sha256::digest(&machine)),"opened_sources":base16ct::lower::encode_string(&Sha256::digest(&clients))}}),
     )
 }
 

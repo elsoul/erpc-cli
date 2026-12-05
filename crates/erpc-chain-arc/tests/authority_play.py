@@ -17,9 +17,8 @@ sys.dont_write_bytecode=True
 # child that exits first leaves its caller's write to a closed pipe.
 VALUES=json.load(sys.stdin)
 try:
-    import yaml
     from ansible.parsing.dataloader import DataLoader
-    from ansible.template import Templar
+    from ansible.template import Templar, trust_as_template
 except ImportError:
     print('Ansible template composition requires the pinned environment')
     raise SystemExit(0)
@@ -34,7 +33,7 @@ class Plays(unittest.TestCase):
     def setUp(self):
         self.f=lifecycle.Lifecycle('runTest');self.f.setUp()
         self.path=ROOT/'templates/ansible/arc-rpc'
-        self.vars=yaml.safe_load((self.path/'vars.yml').read_text())
+        self.vars=DataLoader().load_from_file(str(self.path/'vars.yml'),trusted_as_template=True)
         self.vars.update(VALUES)
         self.vars.update(playbook_dir=str(self.path),arc_authority_intent=self.f.intent,
                          erpc_fw_confirmed_run='r-inert',erpc_fw_confirmed_bundle='f'*64,
@@ -44,10 +43,14 @@ class Plays(unittest.TestCase):
         state['contract']=self.f.contract;state['credential']['public_key']=self.f.public;self.f.c.save(state)
         self.templar=Templar(loader=DataLoader(),variables=self.vars)
     def tearDown(self):self.f.tearDown()
-    def tasks(self,play):return yaml.safe_load((self.path/play).read_text())[0]['tasks']
+    def tasks(self,play):return DataLoader().load_from_file(str(self.path/play),trusted_as_template=True)[0]['tasks']
     def render(self,value):
         self.templar.available_variables=self.vars
         return self.templar.template(value,fail_on_undefined=True)
+    def condition(self,expression):
+        # As a play evaluates it: a non-boolean result is an error, not a truthy value.
+        self.templar.available_variables=self.vars
+        return self.templar.evaluate_conditional(trust_as_template(expression))
     def request(self,task):
         command=self.render(task['ansible.builtin.command'])
         self.assertEqual(command['argv'][:3],['/usr/bin/python3','-I','-c'])
@@ -71,15 +74,15 @@ class Plays(unittest.TestCase):
         installed=self.request(tasks[2]);self.assertEqual(installed['phase'],'bootstrap')
         poll=tasks[3]
         self.assertEqual(self.request(poll)['phase'],'bootstrap')
-        self.assertFalse(self.render('{{ '+poll['until']+' }}'))
+        self.assertFalse(self.condition(poll['until']))
         # A queued/not-yet-running service cannot cause premature activation.
         self.assertEqual(self.f.c.jobs,['arc-snapshots.service'])
         self.f.native_snapshot()
         self.assertEqual(self.request(poll)['phase'],'bootstrap-complete')
-        self.assertTrue(self.render('{{ '+poll['until']+' }}'))
+        self.assertTrue(self.condition(poll['until']))
         self.assertTrue(self.request(tasks[4])['startup_requested'])
         self.request(tasks[5])
-        self.assertFalse(self.render('{{ '+tasks[5]['until']+' }}'))
+        self.assertFalse(self.condition(tasks[5]['until']))
 
     def test_rendered_long_deploy_refuses_different_confirmation_before_download(self):
         self.f.call('reserve',intent=self.f.intent,target=self.f.target,policy=self.f.policy)
@@ -97,11 +100,11 @@ class Plays(unittest.TestCase):
                                  arc_follow=[row['http']+',wss='+row['ws'] for row in network['follow']],
                                  arc_relays=[row['http'] for row in network['follow']])
                 for path in (ROOT/'templates/legacy').glob('*.j2'):
-                    text=self.render(path.read_text())
+                    text=self.render(trust_as_template(path.read_text()))
                     self.assertIn('ExecStart=/opt/arc/current/',text)
                     self.assertNotIn('--validator',text)
                     count+=1
-                text=self.render((ROOT/'templates/jinja/erpc-arc.nft.j2').read_text())
+                text=self.render(trust_as_template((ROOT/'templates/jinja/erpc-arc.nft.j2').read_text()))
                 self.assertIn('tcp dport 22',text);count+=1
         self.assertEqual(count,24)
 

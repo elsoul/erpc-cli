@@ -9,7 +9,7 @@ import tarfile
 
 import yaml
 from ansible.parsing.dataloader import DataLoader
-from ansible.template import Templar
+from ansible.template import Templar, trust_as_template
 
 with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()), mode='r:gz') as archive:
     files = {entry.name: archive.extractfile(entry).read().decode()
@@ -18,10 +18,21 @@ inventory = json.loads(files['inventory.yml'])
 hosts = inventory['all']['hosts']
 assert len(hosts) == 1
 values = next(iter(hosts.values()))
-values.update(yaml.safe_load(files['ansible/op/vars.yml']))
+def trusted(value):
+    # ansible-playbook trusts vars files and templates; mark them as it does.
+    if isinstance(value, str):
+        return trust_as_template(value)
+    if isinstance(value, dict):
+        return {key: trusted(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [trusted(item) for item in value]
+    return value
+
+
+values.update(trusted(yaml.safe_load(files['ansible/op/vars.yml'])))
 values.update(op_uid=1234, op_gid=1234, playbook_dir='/inert/ansible/op')
 templar = Templar(loader=DataLoader(), variables=values)
-rendered = {role: templar.template(files['jinja/'+role+'.service.j2'], fail_on_undefined=True)
+rendered = {role: templar.template(trust_as_template(files['jinja/'+role+'.service.j2']), fail_on_undefined=True)
             for role in ('execution', 'consensus')}
 commands = {}
 for role, unit in rendered.items():

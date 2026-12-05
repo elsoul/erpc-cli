@@ -150,8 +150,8 @@ irm https://install.erpc.global/ps1 | iex
 
 These URLs select the latest stable release. While the project has only
 prereleases, they select the most recently published prerelease. To pin a
-version, use `https://install.erpc.global/v0.1.0-rc.9` or
-`https://install.erpc.global/v0.1.0-rc.9/ps1`. The release workflow updates the selected version after publication,
+version, use `https://install.erpc.global/v0.1.0-rc.10` or
+`https://install.erpc.global/v0.1.0-rc.10/ps1`. The release workflow updates the selected version after publication,
 when it deploys the installer. Edge and client caches may delay what
 clients see.
 
@@ -562,7 +562,7 @@ The rules for these, and for writing a message, are in
 | `~/.erpc/state/` | The session and locks (`erpc doctor` says how the session is stored) |
 | `~/.erpc/conversations/` | Saved conversations |
 | `~/.erpc/memory.json` | What the assistant remembers |
-| `~/.erpc/vps_hosts.json` | Host keys of VPSs the assistant logged in to, and of servers kept in the ERPC account that `erpc worker deploy` logged in to first |
+| `~/.erpc/vps_hosts.json` | Host keys of VPSs the assistant logged in to, and of servers kept in the ERPC account that `erpc worker deploy` logged in to first; `erpc worker delete --release-server` and `erpc worker server end` remove the host key pinned for a server they ended: a server kept in `erpc.toml` by its VPS id or by its host key at its address; a server kept in the ERPC account by the account's id of it, or by its host key at its address when this machine's record of what it trusts for the environment names that server. A server moved into the account from `erpc.toml` has only its VPS id there, and is found only that last way: where no such record names it (a machine that did not deploy it, say), its pin stays and nothing warns of it. They warn of a pin that may stay when `vps_hosts.json` cannot be read or written, and when that record cannot be read while a pin with no account id is left |
 | `~/.erpc/skills/` | Skills written by `erpc skills install` |
 | `~/.erpc/storage-key` | The storage encryption key, when `erpc login` keeps the session in a file |
 | `~/.erpc/backup-password`, `~/.erpc/backup-admin-key` | The backup master password and `read_write` key, when `erpc login` keeps the session in a file |
@@ -593,7 +593,7 @@ The rules for these, and for writing a message, are in
 
 ## Status
 
-Pre-release (`v0.1.0-rc.9`). The commands above exist and pass their offline
+Pre-release (`v0.1.0-rc.10`). The commands above exist and pass their offline
 checks; acceptance on real hosts is still under way for most chains, and each
 chain's guide says where it stands. erpc is the Rust successor of
 [SLV](https://github.com/ValidatorsDAO/slv).

@@ -95,6 +95,9 @@ class PostureTests(unittest.TestCase):
             "sshd_jail": ["/usr/bin/fail2ban-client", "status", "sshd"],
             "jail_list": ["/usr/bin/fail2ban-client", "status"],
         }
+        connection = "user=ubuntu,addr=192.0.2.4,host=192.0.2.4,laddr=192.0.2.8,lport=22"
+        commands["ssh_settings"] = ["/usr/sbin/sshd", "-T", "-G", "-C", connection]
+        self.assertEqual(set(commands), set(globals_["CONTROL_READS"]))
         for operation, command in commands.items():
             calls = []
 
@@ -103,8 +106,14 @@ class PostureTests(unittest.TestCase):
                 return (denied, False) if kwargs.get("denial_markers") else (b"bounded", False)
 
             with patch.dict(globals_, capture=capture):
-                self.assertEqual(fallback(operation), (b"bounded", False))
+                given = connection if operation == "ssh_settings" else None
+                self.assertEqual(fallback(operation, given), (b"bounded", False))
             self.assertEqual(calls, [command, sudo + command])
+
+        # Only ssh_settings takes its connection, and it always does.
+        for operation, given in (("ssh_settings", None), ("ruleset", connection)):
+            with self.assertRaises(ValueError):
+                fallback(operation, given)
 
         for outcome in [(b"data", False), (b"partial", True), (None, False)]:
             calls = []
@@ -122,6 +131,73 @@ class PostureTests(unittest.TestCase):
         )):
             self.assertEqual(POSTURE["sshd_jail"](), "unknown")
             self.assertEqual(POSTURE["filter_evidence"](*fallback("ruleset"))[1]["ipv4"], "unknown")
+
+    def test_sshd_settings_denied_for_this_login_are_read_with_sudo(self):
+        settings = b"usedns no\npasswordauthentication no\nkbdinteractiveauthentication no\n"
+        sudo = ["/usr/bin/sudo", "-n", "--"]
+        globals_ = POSTURE["ssh_default_config"].__globals__
+        environment = {"USER": "ubuntu", "SSH_CONNECTION": "192.0.2.4 54321 192.0.2.8 22"}
+        for elevated, expected in (
+            ((settings, False), "disabled"),
+            ((None, False), "unknown"),
+            ((settings, True), "unknown"),
+        ):
+            calls = []
+
+            def capture(argv, **kwargs):
+                calls.append(argv)
+                if argv[0] == "/usr/sbin/sshd":
+                    self.assertEqual(kwargs.get("denial_markers"), (b": Permission denied",))
+                    return globals_["DENIED"], False
+                return elevated
+
+            with patch.dict("os.environ", environment), patch.dict(globals_, capture=capture):
+                self.assertEqual(POSTURE["ssh_default_config"]()["password"], expected)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[1][:3], sudo)
+            # Never sshd -T alone: -G and the connection go with it under sudo too.
+            self.assertEqual(calls[1][3:], calls[0])
+            self.assertEqual(calls[0][:4], ["/usr/sbin/sshd", "-T", "-G", "-C"])
+
+    def test_sockets_are_read_again_with_sudo_only_when_left_unattributed(self):
+        socket_read = POSTURE["socket_read"]
+        globals_ = socket_read.__globals__
+        ss = ["/usr/bin/ss", "-H", "-O", "-a", "-t", "-u", "-n", "-p"]
+        sudo = ["/usr/bin/sudo", "-n", "--"]
+        bare = b"tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*\n"
+        named = b'tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=7,fd=3))\n'
+        for first, elevated, expected, sudo_used in (
+            ((bare, False), (named, False), (named, False), True),
+            ((bare, False), (None, False), (bare, False), True),
+            ((bare, False), (named, True), (named, True), True),
+            ((named, False), None, (named, False), False),
+            ((b"", False), None, (b"", False), False),
+            ((bare, True), None, (bare, True), False),
+            ((None, False), None, (None, False), False),
+        ):
+            with self.subTest(first=first, elevated=elevated):
+                calls = []
+
+                def capture(argv, **kwargs):
+                    calls.append(argv)
+                    self.assertEqual(kwargs, {"limit": 1 << 20})
+                    return first if argv == ss else elevated
+
+                with patch.dict(globals_, capture=capture):
+                    self.assertEqual(socket_read(), expected)
+                self.assertEqual(calls, [ss, sudo + ss] if sudo_used else [ss])
+
+    def test_padded_process_lists_are_attributed(self):
+        # ss pads every row to its widest: a shorter row's process list ends in spaces.
+        source = (
+            b'tcp LISTEN 0 511 127.0.0.1:6379 0.0.0.0:* users:(("redis-server",pid=11,fd=6))      \n'
+            b'udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=12,fd=14))  \n'
+        )
+        report, pids, incomplete = POSTURE["socket_report"](source, False)
+        self.assertEqual(report["tcp"]["loopback"], [{"port": 6379, "services": ["redis"]}])
+        self.assertEqual(report["udp"]["loopback"], [{"port": 53, "services": ["dns"]}])
+        self.assertEqual(pids, {11, 12})
+        self.assertFalse(incomplete)
 
     def test_permission_detection_keeps_command_diagnostics_private(self):
         output = POSTURE["capture"](
@@ -244,6 +320,8 @@ class PostureTests(unittest.TestCase):
         ):
             with self.subTest(cgroup=cgroup, lookup=lookup, properties=properties):
                 def capture(args, **_):
+                    if args[0] == "/usr/bin/sudo":
+                        return None, False
                     if args[0] == "/usr/bin/ss":
                         return b'tcp LISTEN 0 0 *:6379 *:* users:(("redis",pid=27,fd=4))\n', False
                     if "GetUnit" in args:
@@ -294,6 +372,8 @@ class PostureTests(unittest.TestCase):
             (socket, False, b"invalid\n", "partial", False),
         ):
             def capture(args, **_):
+                if args[0] == "/usr/bin/sudo":
+                    return None, False
                 if args[0] == "/usr/bin/ss":
                     return data, capped
                 if "GetUnit" in args and args[-1] == "ssh.service":
@@ -356,6 +436,8 @@ class PostureTests(unittest.TestCase):
                 examined = set()
 
                 def capture(args, **_):
+                    if args[0] == "/usr/bin/sudo":
+                        return None, False
                     if args[0] == "/usr/bin/ss":
                         return b'tcp LISTEN 0 0 *:80 *:* users:(("nginx",pid=27,fd=4))\n', False
                     if "GetUnit" in args:

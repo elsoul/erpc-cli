@@ -39,7 +39,7 @@ fn parse(raw: &[u8]) -> Result<Value, String> {
     }
     Ok(
         json!({"uuid":value.uuid.expose_secret(),"fstype":value.fstype.expose_secret(),
-              "inode":value.inode,"record_sha256":format!("{:x}",Sha256::digest(raw))}),
+              "inode":value.inode,"record_sha256":base16ct::lower::encode_string(&Sha256::digest(raw))}),
     )
 }
 pub(crate) fn read(path: Option<&Path>) -> Result<Value, String> {
@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(parsed["inode"], 12345);
         assert_eq!(
             parsed["record_sha256"],
-            format!("{:x}", Sha256::digest(&raw))
+            base16ct::lower::encode_string(&Sha256::digest(&raw))
         );
         assert!(read(None).unwrap().is_null());
         for change in [

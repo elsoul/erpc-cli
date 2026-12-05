@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Review stage of the maintenance agent (maintenance/README.md). Every hour,
+# for each open fix pull request the GitHub App opened whose `ci result` has
+# finished on its head and that has no review for that head yet: Claude
+# reads the App's fix commit with no tools and answers pass or concerns.
+# When CI passed, Claude raised no concerns and saw the whole fix, the App
+# turns on auto-merge for that head, so a maintainer's approval in GitHub
+# is the one step left; a notice goes to Discord; last, the App posts one
+# plain comment (never a review, never an approval). The ruleset requires
+# the approval; the App, the PR's author, cannot give it, and the workflow
+# token may not approve pull requests.
+#
+# Claude runs through the same federation rule as the weekly report
+# (scheduled or dispatched maintenance-agent-*.yml runs on main).
+
+name: Maintenance agent - review fixes
+
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Print the comments and notices instead of posting them
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: maintenance-agent-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.repository == 'elsoul/erpc-cli' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+      - name: Install the runner's locked dependencies
+        run: cd maintenance && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Review the fix pull requests that are due
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          DRY_RUN: ${{ inputs.dry-run == true }}
+        run: |
+          flag=""
+          if [ "$DRY_RUN" = "true" ]; then flag="--dry-run"; fi
+          node maintenance/src/review.mjs assess "$RUNNER_TEMP/reviews.json" $flag
+          echo "count=$(jq length "$RUNNER_TEMP/reviews.json")" >> "$GITHUB_OUTPUT"
+        id: assess
+      - name: Mint the App's token
+        id: app
+        if: steps.assess.outputs.count != '0' && inputs.dry-run != true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.MAINTENANCE_APP_ID }}
+          private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
+          repositories: erpc-cli
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Comment, notify, and turn on auto-merge for ready fixes
+        if: steps.assess.outputs.count != '0'
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_MAINTENANCE_WEBHOOK }}
+          DRY_RUN: ${{ inputs.dry-run == true }}
+        run: |
+          flag=""
+          if [ "$DRY_RUN" = "true" ]; then flag="--dry-run"; fi
+          node maintenance/src/review.mjs post "$RUNNER_TEMP/reviews.json" $flag
+      # assess exits 0 when one PR failed, so that the others are posted;
+      # the job fails here instead. The failed PR gets no marker and is
+      # tried again next hour.
+      - name: Fail if a fix pull request could not be reviewed
+        if: steps.assess.outputs.failed != '0'
+        env:
+          FAILED: ${{ steps.assess.outputs.failed }}
+        run: |
+          echo "::error::$FAILED fix pull request(s) could not be reviewed; see the review step's log"
+          exit 1

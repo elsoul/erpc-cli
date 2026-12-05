@@ -218,6 +218,21 @@ check_msg "Sentry pattern label cannot hold a dot" "installer/$sample_dir/probe.
 check_msg "Sentry lookalike refused in installer/" "installer/$sample_dir/probe.ts" \
   'const DSN = "https://o1.ingest.sentry.io.evil.example/1";' "endpoint not in the allowlist"
 
+# CI_HOSTS: reached by the maintenance workflows from CI, never by erpc.
+# Accepted in maintenance/ and .github/ code only.
+check "CI host in the maintenance agent" allow "maintenance/$sample_dir/probe.mjs" \
+  'const HOOK = "https://discord.com/api/webhooks/1/x";'
+check_msg "CI host refused in a workflow" ".github/$sample_dir/probe.yml" \
+  'url: https://discord.com/api/webhooks/1/x' "endpoint not in the allowlist"
+check_msg "CI host refused in an erpc crate" "crates/erpc-core/src/$sample_dir.rs" \
+  'const URL: &str = "https://discord.com/api/webhooks/1/x";' "endpoint not in the allowlist"
+check_msg "CI host refused outside maintenance/ and .github/" "$sample_dir/probe.mjs" \
+  'const HOOK = "https://discord.com/api/webhooks/1/x";' "endpoint not in the allowlist"
+check_msg "CI host refused in maintenance prose" "maintenance/$sample_dir/README.md" \
+  'Post to https://discord.com/api/webhooks/1/x' "endpoint not in the allowlist"
+check_msg "CI host lookalike refused in maintenance/" "maintenance/$sample_dir/probe.mjs" \
+  'const HOOK = "https://discord.com.evil.example/x";' "endpoint not in the allowlist"
+
 # Native source-build compiler artifacts remain node-only destinations.
 check "Agave compiler artifact in native templates" allow "crates/erpc-chain-solana-native/templates/probe.json" \
   '{"url":"https://static.rust-lang.org/dist/2026-07-16/rustc-1.97.1-x86_64-unknown-linux-gnu.tar.xz"}'

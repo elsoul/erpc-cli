@@ -62,11 +62,14 @@ Linux, so the machine needs `rustup target add x86_64-unknown-linux-gnu`,
 which is missing, and a deploy refuses before it buys anything. The bot
 needs Rust 1.98.1 or newer (`rustup update`), as its `Cargo.toml` says
 (`rust-version`); `erpc worker deploy` names an older one before it buys
-anything. `erpc worker stop` stops the bot and ends no hourly product;
-`erpc worker status` names what the environment is charged for. Before
-leaving the bot alone on a server, set `WEBHOOK_URL` (a Discord webhook, as a
-secret): it is the only channel an unattended bot has, and `AUTO_LOOP` to
-`"true"`, or it stops after one cycle.
+anything. Build it with a stable toolchain, not nightly: on nightly,
+curve25519-dalek 4.1.3, which the Solana crates bring in, compiles an AVX-512
+backend with a known arithmetic bug (RUSTSEC-2026-0620) and uses it on CPUs
+with AVX-512 IFMA. `erpc worker stop` stops the bot and ends no hourly
+product; `erpc worker status` names what the environment is charged for.
+Before leaving the bot alone on a server, set `WEBHOOK_URL` (a Discord
+webhook, as a secret): it is the only channel an unattended bot has, and
+`AUTO_LOOP` to `"true"`, or it stops after one cycle.
 
 `deploy --grpc` starts an hourly ERPC gRPC line that lets in the server's
 address (its price is shown first), and the app gets its endpoint as

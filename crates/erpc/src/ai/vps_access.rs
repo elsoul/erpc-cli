@@ -59,7 +59,8 @@ struct Pin {
     key_only: bool,
 }
 
-fn pins_path() -> Result<PathBuf, String> {
+/// Where the pins are kept: `vps_hosts.json` beside the config.
+pub(crate) fn pins_path() -> Result<PathBuf, String> {
     crate::account::session::beside_config("vps_hosts.json")
 }
 
@@ -91,6 +92,88 @@ fn save_pin(path: &Path, ip: &str, pin: Pin) -> Result<(), String> {
     })
 }
 
+/// A server that was ended, as its pins are known: by any of its ids, or
+/// by its host key at its address. A machine may have been pinned one way
+/// and ended another (an ERPC VPS kept in `erpc.toml`, moved into the ERPC
+/// account, carries only its VPS id on its pin), so each id it is known by
+/// is given.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Ended<'a> {
+    /// Its VPS id, for an ERPC VPS (none for a bare-metal server, whose id
+    /// is another product's).
+    pub(crate) vps_id: Option<i64>,
+    /// The ERPC account's ids of it, for a server kept there.
+    pub(crate) account_servers: &'a [String],
+    /// Its address and host key, as on record for it.
+    pub(crate) at: Option<(&'a str, &'a str)>,
+}
+
+impl Ended<'_> {
+    /// Whether `pin`, at `ip`, is the ended server's: by one of its ids, or
+    /// by its host key at its address. Never by the address alone: the
+    /// next server there is another machine.
+    fn holds(&self, ip: &str, pin: &Pin) -> bool {
+        self.vps_id.is_some_and(|id| id != 0 && pin.vps_id == id)
+            || pin
+                .account_server
+                .as_deref()
+                .is_some_and(|server| self.account_servers.iter().any(|id| id == server))
+            || self
+                .at
+                .is_some_and(|(host, key)| host == ip && same_key(&pin.host_key, key))
+    }
+}
+
+/// Whether two host keys, each one OpenSSH public key line, are the same
+/// key, whatever comment either carries.
+fn same_key(a: &str, b: &str) -> bool {
+    match (HostKey::parse(a), HostKey::parse(b)) {
+        (Ok(a), Ok(b)) => a.to_openssh() == b.to_openssh(),
+        _ => a.trim() == b.trim(),
+    }
+}
+
+/// Forgets the pins at `path` of a server that was ended: its address
+/// goes to the next server, which offers another host key, and a pin left
+/// there would stop that server's first login. Only the ended server's
+/// pins go ([`Ended::holds`]). The addresses whose pins went; none when
+/// there is no pin file. A file that cannot be read is an error, and is
+/// left as it is.
+pub(crate) fn forget_ended_at(path: &Path, ended: &Ended<'_>) -> Result<Vec<String>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    erpc_core::private_file::locked(path, || {
+        let mut pins = load_pins(path)?;
+        let gone: Vec<String> = pins
+            .iter()
+            .filter(|(ip, pin)| ended.holds(ip, pin))
+            .map(|(ip, _)| ip.clone())
+            .collect();
+        if gone.is_empty() {
+            return Ok(gone);
+        }
+        for ip in &gone {
+            pins.remove(ip);
+        }
+        let text = serde_json::to_vec_pretty(&pins).map_err(|e| e.to_string())?;
+        erpc_core::private_file::write(path, &text)?;
+        Ok(gone)
+    })
+}
+
+/// The addresses at `path` whose pins carry no ERPC account id: the only
+/// ones a server kept in the account can be known by through its host key
+/// alone (an ERPC VPS moved into the account, pinned by its VPS id). None
+/// when there is no pin file.
+pub(crate) fn unaccounted(path: &Path) -> Result<Vec<String>, String> {
+    Ok(load_pins(path)?
+        .into_iter()
+        .filter(|(_, pin)| pin.account_server.is_none())
+        .map(|(ip, _)| ip)
+        .collect())
+}
+
 /// The `.pub` of the key erpc logs in with: the `ssh_key` setting in the
 /// config at `config`, else `~/.ssh/id_ed25519.pub` under `home`; none when
 /// that file is not there. A key set but not there is never passed over for
@@ -111,6 +194,44 @@ fn key_places() -> (Option<PathBuf>, Option<PathBuf>) {
     )
 }
 
+/// The `SSH_AUTH_SOCK` agent's socket, when one is set.
+fn auth_sock() -> Option<PathBuf> {
+    std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from)
+}
+
+/// The SSH agents the user's key may be held in, in the order they are
+/// asked: 1Password's under `home` (its macOS socket, then its Linux one),
+/// then `auth_sock` (`SSH_AUTH_SOCK`'s); only those whose socket is there.
+/// `erpc worker`, `erpc ai` and the Security Check all ask these.
+fn agent_sockets(home: Option<&Path>, auth_sock: Option<PathBuf>) -> Vec<PathBuf> {
+    home.iter()
+        .flat_map(|h| {
+            [
+                h.join("Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"),
+                h.join(".1password/agent.sock"),
+            ]
+        })
+        .chain(auth_sock)
+        .filter(|p| p.exists())
+        .collect()
+}
+
+/// The first of `sockets` whose agent holds the key `line`, one OpenSSH
+/// public key line. An agent counts only when it holds this key:
+/// 1Password's runs for many people whose key is a plain file.
+fn agent_holding(sockets: Vec<PathBuf>, line: &str) -> Option<PathBuf> {
+    first_holding(sockets, line, erpc_ssh::agent_holds)
+}
+
+/// [`agent_holding`], asking each agent with `holds`.
+fn first_holding(
+    sockets: Vec<PathBuf>,
+    line: &str,
+    holds: impl Fn(&Path, &str) -> bool,
+) -> Option<PathBuf> {
+    sockets.into_iter().find(|s| holds(s, line))
+}
+
 /// The user's key: its `.pub` and how its private half is reached.
 pub(crate) fn login_key() -> Result<(PathBuf, Identity), String> {
     let (config, home) = key_places();
@@ -119,21 +240,9 @@ pub(crate) fn login_key() -> Result<(PathBuf, Identity), String> {
          with `erpc config set ssh_key /path/to/key.pub`",
     )?;
     let line = crate::node::common::public_key_line(&public)?;
-    // An agent counts only when it holds this key: 1Password's runs for
-    // many people whose key is a plain file.
-    let agents = home
-        .iter()
-        .flat_map(|h| {
-            [
-                h.join("Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"),
-                h.join(".1password/agent.sock"),
-            ]
-        })
-        .chain(std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from))
-        .filter(|p| p.exists());
     let private = public.with_extension("");
     let identity =
-        if let Some(socket) = agents.into_iter().find(|s| erpc_ssh::agent_holds(s, &line)) {
+        if let Some(socket) = agent_holding(agent_sockets(home.as_deref(), auth_sock()), &line) {
             Identity::Agent {
                 socket,
                 public_key: public.clone(),
@@ -203,8 +312,17 @@ impl HostLogin {
     }
 }
 
-/// The login erpc pinned for VPS `id` at `ip` once it made it key-only, read
-/// from this machine's pins: never a pin of the address alone.
+/// The login erpc pinned for VPS `id` at `ip`, the address the account
+/// lists for it, once it made it key-only, read from this machine's pins.
+///
+/// The pin at `ip` is taken when it is VPS `id`'s, or when it is a server
+/// kept in the ERPC account (`erpc worker deploy --new-server` pins VPS id
+/// 0 and the account's own id of the server, which the rental listing the
+/// check reads does not carry): then the address is what ties it to the
+/// rental. Never another VPS's pin, one erpc did not finish, or one with
+/// neither id (from before VPS ids were kept). A pin left at an address
+/// handed on to another machine holds the old machine's host key, so the
+/// login stops at the host-key check: it never gets in elsewhere.
 #[cfg(feature = "security-check-pilot")]
 pub(crate) fn security_pin(ip: &str, id: u64) -> Option<HostLogin> {
     security_pin_at(&pins_path().ok()?, ip, id)
@@ -213,10 +331,11 @@ pub(crate) fn security_pin(ip: &str, id: u64) -> Option<HostLogin> {
 /// [`security_pin`], from the pins at `path`.
 #[cfg(feature = "security-check-pilot")]
 pub(crate) fn security_pin_at(path: &Path, ip: &str, id: u64) -> Option<HostLogin> {
-    let pin = load_pins(path)
-        .ok()?
-        .remove(ip)
-        .filter(|pin| pin.key_only && u64::try_from(pin.vps_id).ok() == Some(id))?;
+    let pin = load_pins(path).ok()?.remove(ip).filter(|pin| {
+        pin.key_only
+            && (u64::try_from(pin.vps_id).ok() == Some(id)
+                || (pin.vps_id == 0 && pin.account_server.is_some()))
+    })?;
     Some(HostLogin {
         host_key: HostKey::parse(&pin.host_key).ok()?,
         user: pin.user,
@@ -226,35 +345,46 @@ pub(crate) fn security_pin_at(path: &Path, ip: &str, id: u64) -> Option<HostLogi
 
 /// The key the Security Check logs in with: [`login_key`]'s `.pub` (the
 /// `ssh_key` setting, else `~/.ssh/id_ed25519.pub`), with its private half
-/// in the `SSH_AUTH_SOCK` agent or beside it.
+/// from the first agent that holds it, asked as [`login_key`] asks them
+/// (1Password's, then `SSH_AUTH_SOCK`'s, [`agent_sockets`]), else from the
+/// file beside it.
 #[cfg(feature = "security-check-pilot")]
 pub(crate) fn security_identity() -> Option<Identity> {
     let (config, home) = key_places();
-    security_identity_from(
-        config.as_deref(),
-        home.as_deref(),
-        std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
-    )
+    security_identity_from(config.as_deref(), home.as_deref(), auth_sock())
 }
 
-/// [`security_identity`], from the config at `config`, the home `home` and
-/// the agent at `agent`. The `.pub` must be an absolute path to one public
-/// key line.
+/// [`security_identity`], from the config at `config`, the home `home` (and
+/// 1Password's agents under it) and the agent at `auth_sock`. The `.pub`
+/// must be an absolute path to one public key line, and an agent's socket
+/// an absolute path.
 #[cfg(feature = "security-check-pilot")]
 pub(crate) fn security_identity_from(
     config: Option<&Path>,
     home: Option<&Path>,
-    agent: Option<PathBuf>,
+    auth_sock: Option<PathBuf>,
+) -> Option<Identity> {
+    security_identity_with(config, home, auth_sock, erpc_ssh::agent_holds)
+}
+
+/// [`security_identity_from`], asking each agent with `holds`.
+#[cfg(feature = "security-check-pilot")]
+fn security_identity_with(
+    config: Option<&Path>,
+    home: Option<&Path>,
+    auth_sock: Option<PathBuf>,
+    holds: impl Fn(&Path, &str) -> bool,
 ) -> Option<Identity> {
     let public = public_key(config, home)?;
     if !public.is_absolute() || public.extension()?.to_str()? != "pub" {
         return None;
     }
     let line = crate::node::common::public_key_line(&public).ok()?;
-    if let Some(socket) = agent
-        && socket.is_absolute()
-        && erpc_ssh::agent_holds(&socket, &line)
-    {
+    let sockets = agent_sockets(home, auth_sock)
+        .into_iter()
+        .filter(|s| s.is_absolute())
+        .collect();
+    if let Some(socket) = first_holding(sockets, &line, holds) {
         return Some(Identity::Agent {
             socket,
             public_key: public,
@@ -803,8 +933,8 @@ mod tests {
     use erpc_ai::servers::Prepared;
 
     use super::{
-        NotReady, Pin, account_decide, account_pin, key_only_at, load_pins, merged, pin_for,
-        pinned_otherwise, resumable, save_pin, value, vps_pin,
+        Ended, NotReady, Pin, account_decide, account_pin, forget_ended_at, key_only_at, load_pins,
+        merged, pin_for, pinned_otherwise, resumable, save_pin, value, vps_pin,
     };
 
     #[test]
@@ -1170,12 +1300,97 @@ mod tests {
         assert_eq!(identity(Some(&config), Some(&home), None), None);
     }
 
-    /// The Security Check takes only that VPS's pin, once erpc made it
-    /// key-only: never an unfinished one, another VPS's, one with no VPS
-    /// id, or one whose host key does not parse.
+    /// The agents the key may be held in are asked in one order wherever
+    /// erpc logs in: 1Password's macOS socket, its Linux one, then
+    /// `SSH_AUTH_SOCK`'s; only those whose socket is there.
+    #[test]
+    fn the_agents_are_1passwords_then_ssh_auth_socks_and_only_those_there() {
+        use super::agent_sockets;
+
+        let dir = tempfile::tempdir().expect("dir");
+        let home = dir.path().join("home");
+        let mac = home.join("Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock");
+        let linux = home.join(".1password/agent.sock");
+        let env = dir.path().join("env-agent.sock");
+        assert!(agent_sockets(Some(&home), Some(env.clone())).is_empty());
+        assert!(agent_sockets(None, None).is_empty());
+        for socket in [&mac, &linux, &env] {
+            std::fs::create_dir_all(socket.parent().expect("parent")).expect("dir");
+            std::fs::write(socket, b"").expect("socket stand-in");
+        }
+        assert_eq!(
+            agent_sockets(Some(&home), Some(env.clone())),
+            vec![mac.clone(), linux.clone(), env.clone()]
+        );
+        assert_eq!(agent_sockets(None, Some(env.clone())), vec![env.clone()]);
+        assert_eq!(agent_sockets(Some(&home), None), vec![mac, linux]);
+    }
+
+    /// The Security Check takes the private half of its key from the first
+    /// agent that holds it, 1Password's included, as `erpc worker` does;
+    /// else from the file beside the `.pub`. An agent that does not hold
+    /// the key, or whose socket is not an absolute path, is passed over.
     #[cfg(feature = "security-check-pilot")]
     #[test]
-    fn the_security_check_takes_only_this_vps_key_only_pin() {
+    fn the_security_check_takes_the_key_from_1passwords_agent_as_deploy_does() {
+        use erpc_ssh::Identity;
+
+        use super::security_identity_with as identity;
+
+        let dir = tempfile::tempdir().expect("dir");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(home.join(".ssh")).expect("ssh dir");
+        let public = home.join(".ssh/id_ed25519.pub");
+        std::fs::write(&public, format!("{KEY} fixture\n")).expect("default key");
+        let config = dir.path().join("config.toml");
+        let one_password = home.join(".1password/agent.sock");
+        std::fs::create_dir_all(one_password.parent().expect("parent")).expect("dir");
+        std::fs::write(&one_password, b"").expect("socket stand-in");
+        let env = dir.path().join("env-agent.sock");
+        std::fs::write(&env, b"").expect("socket stand-in");
+        let agent = |socket: &std::path::Path| {
+            Some(Identity::Agent {
+                socket: socket.to_owned(),
+                public_key: public.clone(),
+            })
+        };
+        let file = Some(Identity::File(home.join(".ssh/id_ed25519")));
+        let holder = |held_by: Vec<std::path::PathBuf>| {
+            move |socket: &std::path::Path, line: &str| {
+                assert!(line.starts_with(KEY), "{line}");
+                held_by.iter().any(|s| s == socket)
+            }
+        };
+        let at = |auth_sock: Option<std::path::PathBuf>, held_by| {
+            identity(Some(&config), Some(&home), auth_sock, holder(held_by))
+        };
+        // The key only in 1Password: its agent, with no SSH_AUTH_SOCK.
+        assert_eq!(at(None, vec![one_password.clone()]), agent(&one_password));
+        // In both: 1Password's is asked first.
+        assert_eq!(
+            at(Some(env.clone()), vec![one_password.clone(), env.clone()]),
+            agent(&one_password)
+        );
+        // Only in SSH_AUTH_SOCK's: that one.
+        assert_eq!(at(Some(env.clone()), vec![env.clone()]), agent(&env));
+        // In no agent: the file beside the .pub.
+        assert_eq!(at(Some(env.clone()), vec![]), file);
+        // A relative SSH_AUTH_SOCK is never asked, even one that is there
+        // (tests run in the package's directory, beside its Cargo.toml).
+        let relative = std::path::PathBuf::from("Cargo.toml");
+        assert!(relative.exists());
+        assert_eq!(at(Some(relative.clone()), vec![relative]), file);
+    }
+
+    /// The Security Check takes the key-only pin at the rental's address
+    /// when it is that VPS's, or a server kept in the ERPC account's (VPS id
+    /// 0 and the account's id, as `erpc worker deploy --new-server` writes
+    /// it), or one machine's pin reached both ways: never an unfinished one,
+    /// another VPS's (with or without an account id), one with neither id,
+    /// one at another address, or one whose host key does not parse.
+    #[cfg(feature = "security-check-pilot")]
+    #[test]
+    fn the_security_check_takes_this_vps_or_the_account_servers_key_only_pin() {
         use super::security_pin_at;
 
         let dir = tempfile::tempdir().expect("dir");
@@ -1183,25 +1398,212 @@ mod tests {
         for (ip, held) in [
             ("203.0.113.1", pin(KEY, 9, None, true)),
             ("203.0.113.2", pin(KEY, 9, None, false)),
-            ("203.0.113.3", pin(KEY, 0, Some(SERVER), true)),
+            ("203.0.113.3", pin(OTHER_KEY, 0, Some(SERVER), true)),
             ("203.0.113.4", pin("ssh-ed25519 AAAA", 9, None, true)),
+            ("203.0.113.5", pin(KEY, 0, Some(SERVER), false)),
+            ("203.0.113.6", pin(KEY, 0, None, true)),
+            ("203.0.113.7", pin(KEY, 11, Some(SERVER), true)),
+            ("203.0.113.8", pin(OTHER_KEY, 9, Some(SERVER), true)),
+            (
+                "203.0.113.10",
+                pin("ssh-ed25519 AAAA", 0, Some(SERVER), true),
+            ),
         ] {
             save_pin(&path, ip, held).expect("saved");
         }
-        let login = security_pin_at(&path, "203.0.113.1", 9).expect("pinned");
-        assert_eq!(
-            (login.host_key.to_openssh(), login.user.as_str(), login.port),
-            (KEY.to_owned(), "ubuntu", 22)
-        );
+        for (ip, id, key) in [
+            ("203.0.113.1", 9, KEY),
+            // The account's server, as the account lists it at this address
+            // under whatever VPS id it has.
+            ("203.0.113.3", 9, OTHER_KEY),
+            ("203.0.113.3", 10, OTHER_KEY),
+            // One machine reached both ways: its VPS id and the account's.
+            ("203.0.113.8", 9, OTHER_KEY),
+        ] {
+            let login = security_pin_at(&path, ip, id).expect("pinned");
+            assert_eq!(
+                (login.host_key.to_openssh(), login.user.as_str(), login.port),
+                (key.to_owned(), "ubuntu", 22),
+                "{ip} {id}"
+            );
+        }
         for (ip, id) in [
             ("203.0.113.1", 10),
             ("203.0.113.2", 9),
-            ("203.0.113.3", 9),
             ("203.0.113.4", 9),
+            ("203.0.113.5", 9),
+            ("203.0.113.6", 9),
+            ("203.0.113.7", 9),
+            ("203.0.113.8", 10),
             ("203.0.113.9", 9),
+            ("203.0.113.10", 9),
         ] {
             assert!(security_pin_at(&path, ip, id).is_none(), "{ip} {id}");
         }
+    }
+
+    /// The account's servers `servers`, ended.
+    fn account(servers: &[String]) -> Ended<'_> {
+        Ended {
+            account_servers: servers,
+            ..Ended::default()
+        }
+    }
+
+    /// Pins of four machines: the account's server `SERVER`, VPS 570059,
+    /// another VPS, and the account's other server, each at an address of
+    /// its own.
+    fn four_pins(path: &std::path::Path) {
+        save_pin(path, IP, pin(KEY, 0, Some(SERVER), true)).expect("saved");
+        save_pin(path, "203.0.113.2", pin(OTHER_KEY, 570_059, None, true)).expect("saved");
+        save_pin(path, "203.0.113.3", pin(KEY, 570_060, None, true)).expect("saved");
+        save_pin(
+            path,
+            "203.0.113.4",
+            pin(
+                OTHER_KEY,
+                0,
+                Some("1a2b3c4d-0000-4000-8000-000000000000"),
+                true,
+            ),
+        )
+        .expect("saved");
+    }
+
+    #[test]
+    fn a_server_a_delete_ended_takes_its_own_pin_with_it_and_no_other() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vps_hosts.json");
+        // No pin file: nothing to forget, and none is made.
+        assert_eq!(
+            forget_ended_at(&path, &account(&[SERVER.to_owned()])),
+            Ok(Vec::new())
+        );
+        assert!(!path.exists());
+        four_pins(&path);
+        // The account's server, by the account's id of it: only its pin.
+        let gone = forget_ended_at(&path, &account(&[SERVER.to_owned()])).expect("forgot");
+        assert_eq!(gone, [IP]);
+        let pins = load_pins(&path).expect("read");
+        assert_eq!(pins.len(), 3);
+        assert!(!pins.contains_key(IP));
+        // Ended again: nothing more goes.
+        assert_eq!(
+            forget_ended_at(&path, &account(&[SERVER.to_owned()])),
+            Ok(Vec::new())
+        );
+        // A VPS, by its id: only its pin, not another VPS's with the same
+        // host key elsewhere.
+        let gone = forget_ended_at(
+            &path,
+            &Ended {
+                vps_id: Some(570_059),
+                at: None,
+                ..Ended::default()
+            },
+        )
+        .expect("forgot");
+        assert_eq!(gone, ["203.0.113.2"]);
+        assert_eq!(load_pins(&path).expect("read").len(), 2);
+    }
+
+    #[test]
+    fn an_ended_servers_pin_is_known_by_its_host_key_at_its_address_never_by_the_address_alone() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vps_hosts.json");
+        four_pins(&path);
+        // Another machine at the address (another host key): kept.
+        let gone = forget_ended_at(
+            &path,
+            &Ended {
+                vps_id: None,
+                at: Some(("203.0.113.3", OTHER_KEY)),
+                ..Ended::default()
+            },
+        )
+        .expect("read");
+        assert!(gone.is_empty());
+        // The same key at another address: kept.
+        let gone = forget_ended_at(
+            &path,
+            &Ended {
+                vps_id: None,
+                at: Some(("203.0.113.9", KEY)),
+                ..Ended::default()
+            },
+        )
+        .expect("read");
+        assert!(gone.is_empty());
+        // Its own host key at its address, a comment aside: it goes, even
+        // with an id the pin does not carry (a bare-metal server has none
+        // here).
+        let gone = forget_ended_at(
+            &path,
+            &Ended {
+                vps_id: None,
+                at: Some(("203.0.113.3", &format!("{KEY} root@bot"))),
+                ..Ended::default()
+            },
+        )
+        .expect("forgot");
+        assert_eq!(gone, ["203.0.113.3"]);
+        // A pin with no VPS id is no VPS's by its id: an id of 0 matches
+        // none, and the account's pins stay.
+        let gone = forget_ended_at(
+            &path,
+            &Ended {
+                vps_id: Some(0),
+                at: None,
+                ..Ended::default()
+            },
+        )
+        .expect("read");
+        assert!(gone.is_empty());
+        assert_eq!(load_pins(&path).expect("read").len(), 3);
+    }
+
+    #[test]
+    fn a_vps_moved_into_the_account_and_ended_there_lets_the_next_server_at_its_address_log_in() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vps_hosts.json");
+        // Pinned as an ERPC VPS: its VPS id, no account id.
+        save_pin(&path, IP, pin(KEY, 570_059, None, true)).expect("saved");
+        let next = HostKey::parse(OTHER_KEY).expect("a key");
+        let next_server = "1a2b3c4d-0000-4000-8000-000000000000";
+        // Left there, it stops the first login of the next server handed
+        // the address.
+        let pins = load_pins(&path).expect("read");
+        assert!(matches!(
+            account_decide(&pins, IP, next_server, &next, &path),
+            Err(NotReady::Stop(_))
+        ));
+        // Ended as the account's server, known by its host key at its
+        // address too: its pin goes, and the next server's login goes on.
+        let servers = [SERVER.to_owned()];
+        let gone = forget_ended_at(
+            &path,
+            &Ended {
+                account_servers: &servers,
+                at: Some((IP, KEY)),
+                ..Ended::default()
+            },
+        )
+        .expect("forgot");
+        assert_eq!(gone, [IP]);
+        let pins = load_pins(&path).expect("read");
+        assert!(matches!(
+            account_decide(&pins, IP, next_server, &next, &path),
+            Ok(false)
+        ));
+    }
+
+    #[test]
+    fn an_unreadable_pin_file_is_not_written_over_by_a_delete() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vps_hosts.json");
+        std::fs::write(&path, "{ not json").expect("written");
+        assert!(forget_ended_at(&path, &account(&[SERVER.to_owned()])).is_err());
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "{ not json");
     }
 
     #[test]

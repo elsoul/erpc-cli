@@ -164,7 +164,7 @@ pub(crate) fn inspect(observation: &Value, rpc: bool, network: &str) -> Result<A
     settings.validate(rpc, network)?;
     let public = serde_json::to_value(settings).map_err(|_| invalid())?;
     let bytes = serde_json::to_vec(&public).map_err(|_| invalid())?;
-    let digest = format!("{:x}", Sha256::digest(bytes));
+    let digest = base16ct::lower::encode_string(&Sha256::digest(bytes));
     if value["settings_sha256"].as_str() != Some(digest.as_str()) {
         return Err("original migration settings digest differs from the inspected plan".into());
     }
@@ -175,10 +175,8 @@ mod tests {
     use super::*;
     use serde_json::json;
     fn observed(settings: &Value) -> Value {
-        let sha = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(settings).unwrap())
-        );
+        let sha =
+            base16ct::lower::encode_string(&Sha256::digest(serde_json::to_vec(settings).unwrap()));
         json!({"inspection":{"settings":settings,"settings_sha256":sha}})
     }
     #[test]

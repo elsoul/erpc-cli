@@ -102,7 +102,7 @@
     # at /var/lib/ethereum. It is checked again here, right before anything is
     # wiped: if it changed since, the run stops with nothing wiped.
     - name: Take the agreed disk
-      when: eth_disk is defined and eth_disk
+      when: eth_disk is defined and eth_disk is not none
       block:
         - name: Read whether the data directory is a mount already
           ansible.builtin.command: findmnt -n -o SOURCE --target {{ eth_home }} --mountpoint {{ eth_home }}

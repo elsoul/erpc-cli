@@ -111,10 +111,9 @@ pub(crate) fn finish(
     signer.backup_ref = reference.to_string();
     owned::save(store, node).map_err(|e| e.to_string())?;
     let mut request = rpc::request(node, network, "confirm-backup")?;
-    request["backup_digest"] = json!(format!(
-        "{:x}",
-        Sha256::digest(backup.expose_secret().as_bytes())
-    ));
+    request["backup_digest"] = json!(base16ct::lower::encode_string(&Sha256::digest(
+        backup.expose_secret().as_bytes()
+    )));
     rpc::control_request(session, &request)?;
     rpc::control(session, node, network, "status")
 }

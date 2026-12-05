@@ -83,13 +83,13 @@ def exercise(raw,scenario):
         assert argv==['/usr/bin/python3','-I',str(entry),'observe']
         assert '{{ admission_request | to_json }}' in text
         try:
-            import ansible,yaml
+            import ansible
             from ansible.parsing.dataloader import DataLoader
-            from ansible.template import Templar
+            from ansible.template import Templar, trust_as_template
         except ImportError:pass
         else:
-            assert ansible.__version__=='2.18.19'
-            task=yaml.safe_load(text)[0]['tasks'][0]['ansible.builtin.command']
+            assert ansible.__version__=='2.19.15'
+            task=DataLoader().load_from_file(str(play),trusted_as_template=True)[0]['tasks'][0]['ansible.builtin.command']
             rendered=Templar(loader=DataLoader(),variables={'playbook_dir':str(play.parent),'admission_request':request}).template(task)
             assert rendered['argv']==argv and json.loads(rendered['stdin'])==request
         host=root/'original';conf=root/'configuration';host.mkdir(mode=0o700);conf.mkdir(mode=0o700)

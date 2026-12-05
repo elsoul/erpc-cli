@@ -128,7 +128,7 @@ pub fn source_binding(
     let history = serde_json::to_value(&original.source_history).map_err(|_| invalid())?;
     let raw = serde_json::to_vec(&(source, identifiers, &original.historical, Some(history)))
         .map_err(|_| invalid())?;
-    Ok(format!("{:x}", Sha256::digest(raw)))
+    Ok(base16ct::lower::encode_string(&Sha256::digest(raw)))
 }
 fn original_networks(raw: &str) -> Result<Vec<String>, InventoryError> {
     let mut networks = std::collections::BTreeSet::new();
@@ -402,10 +402,9 @@ fn backup_digest(key: &SecretString) -> Result<String, InventoryError> {
     if key.expose_secret().is_empty() || key.expose_secret().len() > 4096 {
         return Err(invalid());
     }
-    Ok(format!(
-        "{:x}",
-        Sha256::digest(key.expose_secret().as_bytes())
-    ))
+    Ok(base16ct::lower::encode_string(&Sha256::digest(
+        key.expose_secret().as_bytes(),
+    )))
 }
 
 impl<R: OpRunner> Store<R> {

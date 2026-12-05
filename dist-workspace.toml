@@ -10,10 +10,16 @@ members = ["cargo:."]
 [dist]
 cargo-dist-version = "0.32.0"
 ci = "github"
-# Both macOS targets build on the supported Apple Silicon image, aligned
-# with CI: the Intel binary is cross-compiled there. The macos-15-intel image
-# took 15 to 43 minutes for that build, the longest of any target.
-github-custom-runners = { "aarch64-apple-darwin" = "macos-15", "x86_64-apple-darwin" = "macos-15" }
+# Both macOS targets build on the elsoul self-hosted Mac (Apple Silicon),
+# aligned with CI's worker-agents job: the Intel binary is cross-compiled
+# there. dist takes one runner label as a string, so it is `macmini`, the
+# label only that machine has; `host` tells dist what the runner is. The
+# build there uses no sccache and no state of the machine's own
+# (.github/build-setup.yml). release.yml is generated and cannot read the
+# CI_MACOS_GITHUB_HOSTED switch: to build on GitHub-hosted runners again, set
+# both runners back to "macos-15" (a plain string) and run `dist generate`.
+# The macos-15-intel image took 15 to 43 minutes for the Intel build.
+github-custom-runners = { "aarch64-apple-darwin" = { runner = "macmini", host = "aarch64-apple-darwin" }, "x86_64-apple-darwin" = { runner = "macmini", host = "aarch64-apple-darwin" } }
 # Five release targets: static musl on Linux (rustls, no OpenSSL).
 targets = [
   "x86_64-unknown-linux-musl",

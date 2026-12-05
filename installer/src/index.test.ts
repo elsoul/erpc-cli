@@ -97,6 +97,7 @@ test("the installer is served with the skills step after it", async () => {
 // Exercise the request handler, GitHub selection and executable-script fetch.
 import worker from "./index.ts";
 import { resolveLatest } from "./releases.ts";
+import { SECURITY_TXT } from "./security-txt.ts";
 import type { TestContext } from "node:test";
 
 const REPO = "elsoul/erpc-cli";
@@ -153,6 +154,34 @@ function installer(tag: string, flavor = "sh"): [string, Response] {
   return [`https://github.com/${REPO}/releases/download/${tag}/erpc-installer.${flavor}`,
     new Response(flavor === "sh" ? REAL_SH : REAL_PS1)];
 }
+
+test("security.txt is the bundled contact file and fetches nothing", async t => {
+  const h = harness(t, new Map());
+  const result = await h.get("/.well-known/security.txt");
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("content-type"), "text/plain; charset=utf-8");
+  const body = await result.text();
+  assert.equal(body, SECURITY_TXT);
+  assert.equal(result.headers.get("content-length"), String(new TextEncoder().encode(body).byteLength));
+  for (const field of ["Contact: mailto:", "Expires: ", "Policy: https://",
+    "Canonical: https://install.erpc.global/.well-known/security.txt"]) {
+    assert.ok(body.split("\n").some(l => l.startsWith(field)), `missing ${field}`);
+  }
+  assert.equal(h.requests.length, 0);
+  // Other spellings stay with the installer routes and are not found.
+  assert.equal((await h.get("/.well-known/security.txt/")).status, 404);
+  assert.equal((await h.get("/security.txt")).status, 404);
+});
+
+test("security.txt does not expire within 30 days", () => {
+  // RFC 9116 asks for a future Expires. It matches ELSOUL's own
+  // security.txt; renew both together when this fails.
+  const body = SECURITY_TXT;
+  const line = body.split("\n").find(l => l.startsWith("Expires: "));
+  assert.ok(line, "an Expires line");
+  const expires = Date.parse(line.slice("Expires: ".length));
+  assert.ok(expires - Date.now() > 30 * 24 * 60 * 60 * 1000, `security.txt expires soon: ${line}`);
+});
 
 test("root selects a stable release and caches the GitHub installer", async t => {
   const h = harness(t, new Map([

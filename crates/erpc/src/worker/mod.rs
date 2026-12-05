@@ -626,7 +626,9 @@ pub(crate) enum Action {
         #[arg(long)]
         release_server: bool,
         /// Do not reach the server: the worker no longer runs there (the
-        /// server is gone, say), and the record goes without it.
+        /// server is gone, say), and the record goes without it. An hourly
+        /// server never reached goes only once the account you are signed
+        /// in to no longer has it, on your yes at a terminal.
         #[arg(long)]
         forget: bool,
         /// Take a data line off the record without ending it, by its id:
@@ -1551,17 +1553,23 @@ pub(crate) async fn run(json: bool, mut action: Action, asking: Asking) -> Outco
             app,
             method,
             data,
-        } => remote::api(&app.into(), &method, &path, data.as_deref()),
-        Action::Trades { app, profit } => remote::api(
-            &app,
-            "GET",
-            if profit {
-                "/api/trades/profit"
-            } else {
-                "/api/trades/history"
-            },
-            None,
-        ),
+        } => {
+            let app = app.into();
+            match crate::worker::account::held(json, &app).await {
+                Ok(held) => remote::api(
+                    &app,
+                    held.as_ref().map(|(_, k)| k),
+                    &method,
+                    &path,
+                    data.as_deref(),
+                ),
+                Err(e) => e.into(),
+            }
+        }
+        Action::Trades { app, profit } => match crate::worker::account::held(json, &app).await {
+            Ok(held) => remote::trades(&app, held.as_ref().map(|(_, k)| k), profit),
+            Err(e) => e.into(),
+        },
         Action::Start { app, yes } => match crate::worker::account::held(json, &app).await {
             Ok(held) => {
                 let held = held.as_ref().map(|(signed, kept)| (signed, kept));
@@ -3299,6 +3307,62 @@ mod tests {
             !was_asked(&super::run(false, check(), asking(true)).await),
             "TERM=dumb"
         );
+    }
+
+    /// `api` and `trades` reach an environment kept in the ERPC account
+    /// with what the account says of it, as `logs` does: they go to the
+    /// sign-in (which a test never opens) rather than refuse it by name.
+    /// `rollback` still refuses it.
+    #[tokio::test]
+    async fn api_and_trades_go_to_the_account_for_an_environment_kept_there() {
+        fn never(_: &mut Option<std::path::PathBuf>) -> Result<(), super::CliError> {
+            panic!("nobody is asked for the app")
+        }
+        let app = tempfile::tempdir().expect("a directory");
+        std::fs::write(
+            app.path().join("erpc.toml"),
+            "name = \"hello-world\"\nchain = \"solana\"\n[run]\nport = 3000\n\
+             [env.default]\naccount = true\n",
+        )
+        .expect("erpc.toml");
+        let dir = app.path().display().to_string();
+        let error = |outcome: Outcome| match outcome {
+            Outcome::Error(e) => e,
+            _ => panic!("not refused"),
+        };
+        for line in [
+            "api /",
+            "api /api/trade/status -X POST",
+            "trades",
+            "trades --profit",
+            "logs",
+        ] {
+            let action = worker_action(&format!("erpc worker {line} --dir {dir}"));
+            let asking = super::Asking {
+                tty: false,
+                pick: never,
+            };
+            let e = error(super::run(true, action, asking).await);
+            assert_eq!(e.code, super::Code::NotSignedIn, "{line}: {}", e.message);
+            assert!(
+                !e.message.contains("does not work"),
+                "{line}: {}",
+                e.message
+            );
+        }
+        let action = worker_action(&format!("erpc worker rollback --yes --dir {dir}"));
+        let asking = super::Asking {
+            tty: false,
+            pick: never,
+        };
+        let e = error(super::run(true, action, asking).await);
+        assert!(
+            e.message.contains("does not work on such an environment"),
+            "{}",
+            e.message
+        );
+        let hint = e.hint.unwrap_or_default();
+        assert!(hint.contains("`api`, `trades`"), "{hint}");
     }
 
     /// Apps for the picker's tests: two with a name, one whose directory

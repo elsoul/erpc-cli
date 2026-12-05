@@ -146,8 +146,13 @@ erpc worker delete hello-world --release-server   # removes it and ends the hour
   price it accepted, and keeps the environment in erpc.toml. It takes about two minutes.
   Without `--inline` the new server is started in the ERPC account, which makes the app an
   ERPC Worker there and asks its first login at a terminal: the user runs `erpc worker
-  deploy <app>` for that.
+  deploy <app>` for that. On an environment kept in the account `status`, `logs`, `api`,
+  `trades`, `start`, `stop`, `restart`, `releases`, `deploy`, `firewall` and `delete
+  --release-server` work; `rollback`, `backup` and `bench` do not yet, and `--inline` keeps
+  every command.
 - `erpc worker api <PATH>` sends no token for an app with no `API_TOKEN` in `[secrets]`.
+  HelloWorld has no trades API: `erpc worker trades` on it says so (a 404); only an app made
+  from the pump.fun bot's template has one.
 - Suggest it as the first step to a beginner who asks for a bot: the bot is deployed with the
   same commands, plus its key, its settings and its lines.
 
@@ -422,7 +427,7 @@ postgres = true    # the app gets DATABASE_URL over the local socket, no passwor
 | Their apps on this machine | `erpc worker list` |
 | What erpc.toml describes and lacks | `erpc worker check` |
 | The wallet's SOL | `erpc worker key balance`; `erpc worker key send --to <PUBKEY> --sol <N>` moves it out |
-| Forget a server that is gone | `erpc worker delete --forget`; a line ended elsewhere: `--forget-line <ID>` on deploy or delete |
+| Forget a server that is gone | `erpc worker delete --forget` (an hourly VPS never reached goes once the account no longer has it, on a yes at a terminal); a line ended elsewhere: `--forget-line <ID>` on deploy or delete |
 
 - The firewall drops every inbound connection but SSH from the allow list, the app's
   `run.port` from `firewall.app_allow`, and a UDP Forwarding line's port (`--udp`) from the

@@ -40,13 +40,13 @@ with tempfile.TemporaryDirectory() as temporary:
         else:raise AssertionError('foreign network reached the sealed native profile')
     try:
         from jinja2 import Environment,StrictUndefined
-        import ansible,yaml
+        import ansible
         from ansible.parsing.dataloader import DataLoader
-        from ansible.template import Templar
+        from ansible.template import Templar, trust_as_template
     except ImportError:
         assert not os.environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'),'pinned render cannot skip'
     else:
-        assert ansible.__version__=='2.18.19'
+        assert ansible.__version__=='2.19.15'
         env=Environment(undefined=StrictUndefined,keep_trailing_newline=True)
         env.filters['to_json']=json.dumps
         for phase in ('observing','active'):
@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as temporary:
             assert 'BindsTo='+scope.SERVICES['transport'] in units['nitro']
             firewall=env.from_string(files['validator/ansible/firewall.nft.j2'].decode()).render(**variables)
             assert 'table inet erpc_robinhood' in firewall and 'tcp dport 22' in firewall and 'dport 18545' not in firewall
-        task=yaml.safe_load(files['validator/ansible/prepare.yml'])[0]['tasks'][0]['ansible.builtin.command']
+        task=DataLoader().load_from_file(str(bundle/'validator/ansible/prepare.yml'),trusted_as_template=True)[0]['tasks'][0]['ansible.builtin.command']
         actual=Templar(loader=DataLoader(),variables=dict(variables,playbook_dir=str(bundle/'validator/ansible'))).template(task)
         assert actual['argv']==['/usr/bin/python3','-I',str(bundle/'validator/ansible/../node/entry.py'),'play-init']
         assert json.loads(actual['stdin'])=={'action':'init','contract':expected}

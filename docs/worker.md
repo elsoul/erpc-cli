@@ -196,6 +196,14 @@ What it does and does not protect:
   erpc worker api / --dir hello-world      # {"message":"Hello, World!",…} from the server
   ```
 
+  A new hourly server picked there is started in your ERPC account, which
+  keeps the environment from then on. On such an environment `status`,
+  `logs`, `api`, `trades`, `start`, `stop`, `restart`, `releases`,
+  `deploy`, `firewall` and `delete --release-server` work; `rollback`,
+  `backup` and `bench` do not yet. `erpc worker deploy hello-world
+  --new-server --inline` keeps the environment in `erpc.toml` instead,
+  where every command works.
+
 - **HFT** and **pumpfun-bot** are both made from the pumpfun template for
   now; each will have its own.
 - **Stablecoin** is coming soon.
@@ -701,7 +709,10 @@ What is bought goes on record at once:
   names the line and how to point it or end it. `delete --release-server`
   takes an ERPC Worker ended outside erpc off the record without ending it;
   it asks the account only about one never reached, or one you say is not to be
-  reached (`--forget`). A server that was reached is
+  reached (`--forget`). A plain `delete --forget` asks it too about an hourly
+  ERPC VPS never reached, and takes one the account no longer has off the
+  record the same way, instead of refusing it from the record alone. A
+  server that was reached is
   removed from and ended as before: erpc never takes a failure to reach
   it (its firewall, your network) for its end.
 - **The server's facts:** host, pinned key and allow list are written right
@@ -1009,6 +1020,9 @@ loopback: `erpc worker api <PATH>` (`-X POST`, `-d '{...}'` for a change) and
 and reaches `curl` on the server on its standard input, as part of its
 configuration: it is on no command line and in no journal. An app with no
 `API_TOKEN` in `[secrets]`, such as the HelloWorld one, is asked without.
+`trades` reads the trades API of an app made from the pump.fun bot's
+template (`pumpfun-bot` or `hft`); an app with none, such as HelloWorld,
+answers 404, which `trades` says as an app with no trades API.
 
 | Command | What it does |
 |---|---|
@@ -1018,14 +1032,14 @@ configuration: it is on no command line and in no journal. An app with no
 | `erpc worker logs --waf` | The WAF's log: each request it refused, and when it started, stopped and banned an address |
 | `erpc worker start` | Runs the app, sending the key when the worker is locked |
 | `erpc worker stop`, `stop --lock` | Stops it; `--lock` also drops the key from memory |
-| `erpc worker restart` | Stops and starts it again |
+| `erpc worker restart` | Stops and starts it again; with nobody at a terminal and no `--yes`, it says nothing was restarted |
 | `erpc worker releases` | The releases kept on the server (`deploy.keep_releases`) |
 | `erpc worker rollback`, `rollback --to <release>` | Goes back to the previous release, or the one named. Refused, with the release in use left as it was, when that release's health-check port is now another running worker's |
 | `erpc worker firewall list` | Who may reach the server: erpc.toml beside the server's table; for an app behind a WAF, the WAF, what it blocked by rule, and whether the rules it runs are `erpc.toml`'s |
 | `erpc worker firewall allow --to ssh\|app <addresses>` | Lets addresses in, and applies it. `--to app` is the WAF's port for an app behind one, and only then takes everyone (`0.0.0.0/0`, `::/0`). A WAF's port is not opened wider while the WAF on the server does not run `erpc.toml`'s rules: the change is kept in `erpc.toml`, held on the server, and the command fails saying so ([The WAF](#the-waf-a-public-api-behind-waf)). Addresses that are all let in already change nothing: the command says so, names `firewall sync` for applying `erpc.toml` again, and exits 0 without asking the server |
 | `erpc worker firewall deny --to ssh\|app <addresses>` | Stops letting them in. For a WAF's port it is applied at once whatever rules the WAF runs, unless `app_allow` still names someone the port is not open to yet: then it is held with that, as for `allow`. Addresses of which none is on the list change nothing, as for `allow` |
 | `erpc worker firewall sync` | Makes the server's firewall what erpc.toml says again; a WAF's port is held as for `allow` |
-| `erpc worker delete`, `delete --release-server` | Removes the worker; `--release-server` also ends its hourly lines and its hourly server (in an environment kept in the ERPC account, a line bought as part of a Bundle is taken off it without being ended). A plain delete refuses a server bought and never reached (it would forget it while charged), and one of a reached hourly server takes it off the record while it is still charged, which it warns of. What could not be removed or ended stays on record; an hourly server never reached (or not to be reached, with `--forget`) that is missing from the account you are signed in to is not among it (`--release-server` takes it off the record without ending it, on your yes at a terminal, naming the account; `--yes` does not answer that). `--forget` leaves a server that can no longer be reached unreached; `--forget-line <id>` takes off the record a line ended outside erpc |
+| `erpc worker delete`, `delete --release-server` | Removes the worker; `--release-server` also ends its hourly lines and its hourly server (in an environment kept in the ERPC account, a line bought as part of a Bundle is taken off it without being ended). A plain delete refuses a server bought and never reached (it would forget it while charged), unless `--forget` is given and the account you are signed in to no longer has it, which is then taken off the record without being ended, on your yes at a terminal naming the account (refused as before while the account has it or cannot be asked); and one of a reached hourly server takes it off the record while it is still charged, which it warns of. What could not be removed or ended stays on record; an hourly server never reached (or not to be reached, with `--forget`) that is missing from the account you are signed in to is not among it (`--release-server` takes it off the record without ending it, on your yes at a terminal, naming the account; `--yes` does not answer that). `--forget` leaves a server that can no longer be reached unreached; `--forget-line <id>` takes off the record a line ended outside erpc. A server `--release-server` ended takes its host key's pin in `vps_hosts.json` with it (found by its VPS id, by the account's id of it, or by its host key at its address, the one this machine trusts for a server kept in the account, never by the address alone), since its address goes to the next server; a pin that cannot be removed is warned of (`hosts_error` under `--json`, in an error's details too), naming its address when it is known, and so is a record of what this machine trusts that cannot be read, when a pin known only by that host key may then stay. For an environment kept in the ERPC account the pins go before the app's record is deleted with its last environment, so a delete that stops there has removed them already |
 | `erpc worker import [DIR]` | Takes an app you already have: writes its `erpc.toml` (above) |
 | `erpc worker list` | The apps on this machine and where each is deployed; `--prune` takes those whose erpc.toml is gone off the list |
 | `erpc worker backup on [--at 03:00]`, `off`, `status`, `now` | Backs the app's state up every day to ERPC Global Storage (below) |
@@ -1540,8 +1554,9 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
   - **So far:** `erpc worker status` reads such an environment from the
     account, each server with the price by the hour the account says it
     charges for it, when it says one (`hourlyCents` under `--json`).
-    `logs`, `start`, `stop`, `restart`, `releases` and `deploy` reach its
-    server with what the account says of it, trusted as below, and
+    `logs`, `api`, `trades`, `start`, `stop`, `restart`, `releases` and
+    `deploy` reach its server with what the account says of it, trusted as
+    below, and
     write nothing to `erpc.toml`; the server must have an address and a host
     key in the account first (for a server `server start` or the first
     deploy started, `deploy` logs in to it once and writes them: **The
@@ -1953,7 +1968,13 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       yet, removed a day after it was, or none), only an earlier attempt on
       the same machine that got as far as the key goes on, from the key.
       One erpc made key-only before, either way, is not logged in to again:
-      it is asked about as such, and only recorded.
+      it is asked about as such, and only recorded. `delete
+      --release-server` and `server end` remove the pin of a server they
+      ended, known by the account's id of it or by the host key this
+      machine trusts for it at its address (a pin written before the
+      server was the account's, as for one moved there from `erpc.toml`,
+      has no account id), so that the next server handed its address is
+      not stopped at its first login.
     - Then it writes the address, the host key and the login name to the
       account's record, at the revision read; a busy account is waited for,
       and a record changed under the write is read again and written again
@@ -1969,11 +1990,11 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
     differences, group by group, as the note before the move's yes names
     them:
     - **Sign-in, trust and reach.**
-      - Every command that still works on it (`status`, `logs`, `start`,
-        `stop`, `restart`, `releases`, `deploy`, `firewall`, `delete
-        --release-server`) needs an ERPC sign-in and the account
-        reachable: signed out, or with the account down, even `stop` does
-        not run.
+      - Every command that still works on it (`status`, `logs`, `api`,
+        `trades`, `start`, `stop`, `restart`, `releases`, `deploy`,
+        `firewall`, `delete --release-server`) needs an ERPC sign-in and
+        the account reachable: signed out, or with the account down, even
+        `stop` does not run.
       - The server's facts (address, host key, SSH user and port, the list
         of who may reach SSH, the app's id in the account and the server
         in use) are trusted by the machine that moves it, as moved (unless
@@ -2015,10 +2036,11 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       - Another ERPC account does not see it: signed in to that account,
         erpc finds no such app or environment.
     - **Commands.**
-      - `rollback`, `backup` (`on`, `off`, `status`, `now`), `api`,
-        `trades` and `bench` are refused: they do not work on it
-        yet. A deploy's last line still names `rollback`, and the warning
-        on open positions still names `api`; neither works there yet.
+      - `rollback`, `backup` (`on`, `off`, `status`, `now`) and `bench`
+        are refused: they do not work on it yet, and a deploy there does
+        not name `rollback` as the way back. `api` and `trades` reach the
+        server as `logs` does, so the warning on open positions, which
+        names `api`, holds there too.
       - `status` says what the account's record holds (each server by
         slot, size, region and state, each line by kind), then the
         worker's own state; it gives each server's price by the hour when
@@ -2500,6 +2522,18 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       record is no record of trust, and goes, with this machine's record
       of what it trusts for the environment, once the address is cleared
       or no longer on the record.
+    - The host key pinned at the server's first login (`vps_hosts.json`)
+      goes once it is ended, or once a run again finds it ended, known by
+      the account's id of it, or by the host key this machine trusts for
+      it at its address, and no other server's: the account hands its
+      address on, and the pin would stop the next server's first login
+      there. A pin file that cannot be read is said in a warning
+      (`hosts_error` under `--json`, in the error's details when the clear
+      of the address then stops), and left as it is; the warning names the
+      address whose entry to remove when it is known. So is a record of
+      what this machine trusts that cannot be read, when a pin with no
+      account id is left, the only kind its host key alone could find: the
+      pin known by the account's id goes, and that one may stay.
     - The end is said as ended only from its own 200. After any other
       answer (the end under way, a refusal, or no answer), the record is
       read again, and what is said comes from it: the server still on it,

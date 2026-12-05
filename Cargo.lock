@@ -833,10 +833,11 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "erpc"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base16ct",
+ "base64 0.23.1",
  "clap",
  "clap_complete",
  "cliclack",
@@ -882,7 +883,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "signal-hook",
  "tempfile",
  "tokio",
@@ -894,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-ai"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "erpc-api",
  "erpc-auth",
@@ -915,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-api"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "erpc-auth",
  "erpc-core",
@@ -929,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-auth"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "aws-lc-rs",
  "dbus-secret-service",
@@ -942,7 +943,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -952,8 +953,9 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-auth",
  "erpc-chain-hyperliquid",
  "erpc-chain-monad",
@@ -964,7 +966,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",
@@ -972,9 +974,10 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-arc"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
- "base64 0.22.1",
+ "base16ct",
+ "base64 0.23.1",
  "ed25519-dalek",
  "erpc-auth",
  "erpc-core",
@@ -985,7 +988,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sha3",
  "thiserror 2.0.21",
  "tokio",
@@ -994,21 +997,21 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-avax"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "erpc-core",
  "include_dir",
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
 ]
 
 [[package]]
 name = "erpc-chain-bitcoin"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "erpc-core",
  "include_dir",
@@ -1021,48 +1024,50 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-bsc"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "blst",
  "erpc-core",
  "include_dir",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sha3",
 ]
 
 [[package]]
 name = "erpc-chain-eth"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "blst",
  "erpc-core",
  "include_dir",
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
 ]
 
 [[package]]
 name = "erpc-chain-hyperliquid"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "include_dir",
  "k256",
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sha3",
  "zeroize",
 ]
 
 [[package]]
 name = "erpc-chain-kaia"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "blst",
  "erpc-core",
@@ -1071,14 +1076,14 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sha3",
  "zeroize",
 ]
 
 [[package]]
 name = "erpc-chain-monad"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "erpc-core",
  "erpc-secret",
@@ -1091,7 +1096,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-near"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "ed25519-dalek",
  "erpc-core",
@@ -1104,44 +1109,47 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-nitro"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-core",
  "include_dir",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]
 name = "erpc-chain-op"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-chain-rollup",
  "erpc-core",
  "include_dir",
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "erpc-chain-polygon"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-core",
  "include_dir",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "toml",
 ]
 
 [[package]]
 name = "erpc-chain-rollup"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "include_dir",
  "reqwest",
@@ -1153,7 +1161,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-solana"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "ed25519-dalek",
  "erpc-auth",
@@ -1166,7 +1174,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1175,19 +1183,20 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-solana-native"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "include_dir",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]
 name = "erpc-chain-sui"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "erpc-auth",
  "erpc-core",
  "include_dir",
@@ -1199,7 +1208,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-tron"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "erpc-core",
  "erpc-secret",
@@ -1207,12 +1216,12 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]
 name = "erpc-core"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -1221,45 +1230,47 @@ dependencies = [
 
 [[package]]
 name = "erpc-mcp-server"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 
 [[package]]
 name = "erpc-ops"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-ssh",
  "flate2",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tar",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "erpc-release"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 
 [[package]]
 name = "erpc-secret"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 
 [[package]]
 name = "erpc-skills"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
 ]
 
 [[package]]
 name = "erpc-ssh"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
- "base64 0.22.1",
+ "base16ct",
+ "base64 0.23.1",
  "flate2",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",
@@ -1267,7 +1278,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-wallet"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "getrandom 0.4.3",
  "k256",
@@ -1279,14 +1290,14 @@ dependencies = [
 
 [[package]]
 name = "erpc-worker"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "erpc-core",
  "erpc-secret",
  "include_dir",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "toml",
  "toml_edit",
  "zeroize",
@@ -1294,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-worker-agent"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
  "clap",
  "erpc-worker",
@@ -1305,7 +1316,7 @@ dependencies = [
  "reqwest",
  "rustix",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "signal-hook",
  "tempfile",
  "tokio",
@@ -1314,9 +1325,9 @@ dependencies = [
 
 [[package]]
 name = "erpc-x402"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.10"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "erpc-wallet",
  "getrandom 0.4.3",
  "serde_json",
@@ -2411,9 +2422,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkcs8"
@@ -3010,11 +3021,11 @@ dependencies = [
 
 [[package]]
 name = "serde_spanned"
-version = "0.6.9"
+version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
- "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -3471,44 +3482,55 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "0.8.23"
+version = "1.2.1+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362"
-dependencies = [
- "serde",
- "serde_spanned",
- "toml_datetime",
- "toml_edit",
-]
-
-[[package]]
-name = "toml_datetime"
-version = "0.6.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22cddaf88f4fbc13c51aebbf5f8eceb5c7c5a9da2ac40a13519eb5b0a0e8f11c"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "toml_edit"
-version = "0.22.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a"
+checksum = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7"
 dependencies = [
  "indexmap",
- "serde",
+ "serde_core",
  "serde_spanned",
  "toml_datetime",
- "toml_write",
+ "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
 [[package]]
-name = "toml_write"
-version = "0.1.2"
+name = "toml_datetime"
+version = "1.1.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
+name = "toml_edit"
+version = "0.25.19+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd43688c4858d7264ae1cf9a9f874a67c3feb74a883b1cd7bebd6a4ea8307218"
+dependencies = [
+ "indexmap",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow",
+]
+
+[[package]]
+name = "toml_parser"
+version = "1.1.5+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
+dependencies = [
+ "winnow",
+]
+
+[[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tower"
@@ -4067,9 +4089,9 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 
 [[package]]
 name = "winnow"
-version = "0.7.15"
+version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]

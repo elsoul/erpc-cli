@@ -170,11 +170,37 @@ jobs:
             runner: macos-15
           - target: x86_64-pc-windows-msvc
             runner: windows-2022
-    runs-on: ${{ matrix.runner }}
+    # Both macOS archives are smoked on the elsoul self-hosted Mac, where they
+    # were built; the Intel one under Rosetta 2. CI_MACOS_GITHUB_HOSTED=true
+    # keeps the runner named for each target.
+    runs-on: >-
+      ${{
+        startsWith(matrix.runner, 'macos-')
+        && vars.CI_MACOS_GITHUB_HOSTED != 'true'
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && github.event_name != 'merge_group'
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.pull_request.user.login)
+        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.head_ref, 'maintenance-fix/')
+        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && !contains(github.ref, 'maintenance-fix/')
+        && fromJSON('["self-hosted","macOS","ARM64"]')
+        || matrix.runner
+      }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: Rosetta 2 for the Intel smoke (self-hosted Mac)
+        if: runner.environment == 'self-hosted' && matrix.target == 'x86_64-apple-darwin'
+        run: |
+          arch -x86_64 /usr/bin/true 2>/dev/null || {
+            echo "::error::Rosetta 2 is not installed on the self-hosted Mac (softwareupdate --install-rosetta)"
+            exit 1
+          }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: artifacts-build-local-${{ matrix.target }}

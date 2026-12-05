@@ -30,7 +30,7 @@ pub fn helper_revision() -> Result<String, String> {
             file(path).ok_or("native helper resource missing")?,
         ));
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(base16ct::lower::encode_string(&hash.finalize()))
 }
 
 /// Compiled native deployment inputs; no operational key material.

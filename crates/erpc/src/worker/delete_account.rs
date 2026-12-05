@@ -57,7 +57,7 @@ use crate::cli::error::{CliError, Code};
 use crate::node::common::Say;
 use crate::worker::App;
 use crate::worker::account::{self as kept, Account};
-use crate::worker::remote::DeleteAsk;
+use crate::worker::remote::{self, DeleteAsk, PinLeft};
 
 fn failed(message: String) -> CliError {
     CliError::new(Code::Failed, message)
@@ -541,6 +541,9 @@ pub(crate) struct Local<'a> {
     pub(crate) pin_key: String,
     /// What was agreed to ([`Agreed`]).
     pub(crate) agreed: PathBuf,
+    /// The host keys pinned at a first login (`vps_hosts.json`), of which
+    /// those of the servers it ends go.
+    pub(crate) hosts: PathBuf,
     /// `erpc.toml`.
     pub(crate) path: &'a Path,
     /// The other environments on this machine's list that are, or may be,
@@ -887,6 +890,8 @@ pub(crate) async fn run_with(
     // The Bundle's parts the delete takes off, read before it.
     let mut taken_off: Vec<String> = Vec::new();
     let mut taken_off_said = None;
+    // The record it ends, as read before.
+    let mut on_record: Option<EnvDetail> = None;
     // With the app whose record goes with its last environment, by its id.
     let (ended, app_to_go) = match api.env(name, env).await {
         Ok(record) => {
@@ -895,6 +900,7 @@ pub(crate) async fn run_with(
             let parts = parts(&record);
             taken_off = parts.iter().map(|l| l.kind.as_str().to_owned()).collect();
             taken_off_said = parts_said(&parts);
+            on_record = Some(record);
             (Some(ended), app_too)
         }
         Err(e) if not_found(&e) => {
@@ -925,12 +931,17 @@ pub(crate) async fn run_with(
         }
         Err(e) => return Err(kept::worker_error(name, app, &e)),
     };
+    // Read before what was agreed to is forgotten below, and before the
+    // app's record, whose delete may stop the run.
+    let left = forget_hosts(local, on_record.as_ref());
+    let stopped = |e| remote::with_pin_left(e, left.as_ref(), &Say { quiet: json });
     // Before anything here is put away, so that the same command finishes
     // it when it stops.
     let app_record = match &app_to_go {
-        Some(app_id) => Some(delete_app_record(api, app, name, app_id).await?),
+        Some(id) => Some(delete_app_record(api, app, name, id).await),
         None => None,
     };
+    let app_record = app_record.transpose().map_err(stopped)?;
     let mut text = vec![match (ended, taken_off_said) {
         (None, _) => t!("worker_delete_account.already_gone", env),
         (Some(true), None) => t!("worker_delete_account.deleted", env),
@@ -966,6 +977,7 @@ pub(crate) async fn run_with(
             )
         )),
     }
+    text.extend(left.as_ref().map(PinLeft::said));
     let answer = json!({
         "deleted": true,
         "env": env,
@@ -976,8 +988,64 @@ pub(crate) async fn run_with(
         "app_deleted": app_record == Some(AppRecord::Gone),
         "erpc_toml": forgotten.is_ok(),
         "erpc_toml_error": forgotten.err(),
+        "hosts_error": PinLeft::error(left.as_ref()),
     });
     Ok((answer, text.join("\n")))
+}
+
+/// Forgets the host keys pinned at a first login (`vps_hosts.json`) of
+/// the account's servers the delete ended: the account hands their
+/// addresses on, and a pin left there would stop the next server's first
+/// login. They are the servers on `record`, the one it ended now, and the
+/// rest of what was agreed to, by the account's id of each (an earlier run
+/// ended them, and the account has taken them off the record since). A
+/// line is no server: those `record` holds, and the Bundle's parts agreed
+/// to, are left out. What was agreed to does not say which of its ids are
+/// lines, so a line an earlier run ended that `record` no longer holds, or
+/// with no `record`, is passed on as one that may be a server: it matches
+/// no pin, though a pin that may stay can then be said. An environment
+/// deleted elsewhere, with nothing agreed to here, was ended by no run of
+/// this delete: its pins stay. Each is known by the account's id of it,
+/// and the one this machine trusted by its host key at its address too
+/// ([`kept::forget_ended_hosts`]). A step of its own: why a pin could not
+/// be forgotten, which keeps nothing else from being put away. The
+/// record's address is named only when the account gives it as the
+/// address of a server in use there ([`in_use_at`]): with none, it may be
+/// a server of the person's own.
+fn forget_hosts(local: &Local<'_>, record: Option<&EnvDetail>) -> Option<PinLeft> {
+    let mut ended: Vec<String> = record
+        .map(|r| r.servers.iter().map(|s| s.id.clone()).collect())
+        .unwrap_or_default();
+    let lines: Vec<&str> = record
+        .map(|r| r.lines.iter().map(|l| l.id.as_str()).collect())
+        .unwrap_or_default();
+    if let Ok(Some(agreement)) = agreed(&local.agreed, &local.pin_key) {
+        for id in agreement.ids {
+            if !lines.contains(&id.as_str())
+                && !agreement.parts.contains(&id)
+                && !ended.contains(&id)
+            {
+                ended.push(id);
+            }
+        }
+    }
+    let host = record.and_then(in_use_at);
+    kept::forget_ended_hosts(&local.hosts, (&local.pins, &local.pin_key), (&ended, host)).err()
+}
+
+/// The address `record` names, when the account gives it as the address of
+/// a server in use there, as `server end` checks it before it clears one;
+/// none when it gives another, or none.
+fn in_use_at(record: &EnvDetail) -> Option<&str> {
+    let host = record.facts.host.as_deref()?;
+    let at = host.parse::<std::net::Ipv4Addr>().ok()?;
+    record
+        .servers
+        .iter()
+        .filter(|s| s.slot == account::Slot::Active)
+        .filter_map(|s| s.address.as_deref()?.parse::<std::net::Ipv4Addr>().ok())
+        .any(|address| address == at)
+        .then_some(host)
 }
 
 /// The refusals of flags, before anything is reached.
@@ -1012,6 +1080,7 @@ async fn run(json: bool, app: &App, ask: &DeleteAsk) -> Result<(Value, String), 
         pins: kept::pins_path().map_err(failed)?,
         pin_key: kept::pin_key(&uid, &m.name, &app.env),
         agreed: crate::account::session::beside_config("worker_delete.json").map_err(failed)?,
+        hosts: crate::ai::vps_access::pins_path().map_err(failed)?,
         path: &path,
         sharing: &sharing,
     };
@@ -1043,6 +1112,8 @@ mod tests {
 
     const QUIET: Say = Say { quiet: true };
     const APP_ID: &str = "6f1c2b9e-4d3a-4e8b-9a71-2c5d8e0f4b13";
+    const HOST_KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
 
     fn record() -> EnvDetail {
         serde_json::from_value(json!({
@@ -1101,9 +1172,36 @@ mod tests {
                 pins: self.dir.path().join("worker_account.json"),
                 pin_key: "k".to_owned(),
                 agreed: self.dir.path().join("worker_delete.json"),
+                hosts: self.dir.path().join("vps_hosts.json"),
                 path: &self.path,
                 sharing: &alone,
             }
+        }
+
+        /// Host keys pinned at a first login: the server `record()` has in
+        /// use, at its address, and another server of the account's.
+        fn pin_hosts(&self) {
+            let pin = |server: &str| {
+                json!({ "hostKey": HOST_KEY, "user": "root", "port": 22, "vpsId": 0,
+                    "accountServer": server, "keyOnly": true })
+            };
+            self.write_hosts(&json!({
+                "203.0.113.10": pin("0b8e7c52-91d4-4f6a-8e23-7d1a5c9b3e60"),
+                "203.0.113.20": pin("1a2b3c4d-0000-4000-8000-000000000000"),
+            }));
+        }
+
+        /// Host keys pinned at a first login, as `vps_hosts.json` holds
+        /// them.
+        fn write_hosts(&self, pins: &Value) {
+            std::fs::write(&self.local().hosts, pins.to_string()).expect("pinned");
+        }
+
+        /// The addresses pinned at a first login.
+        fn hosts_pinned(&self) -> Vec<String> {
+            let text = std::fs::read_to_string(self.local().hosts).expect("read");
+            let pins: serde_json::Map<String, Value> = serde_json::from_str(&text).expect("pins");
+            pins.keys().cloned().collect()
         }
 
         fn pin(&self) {
@@ -1741,6 +1839,127 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_host_key_pinned_for_the_server_it_ended_goes_and_no_other() {
+        let c = Checkout::new();
+        c.pin();
+        c.pin_hosts();
+        let local = c.local();
+        let fake = Fake::new(record());
+        // Refused: nothing ended, and nothing forgotten.
+        run_with(&fake, &app(), "bot", &local, (false, true, false), never)
+            .await
+            .expect_err("refused");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.10", "203.0.113.20"]);
+        // Ended: the pin of its server goes, by the account's id of it;
+        // the account's other server keeps its own.
+        let (answer, text) = run_with(&fake, &app(), "bot", &local, (true, true, false), never)
+            .await
+            .expect("deleted");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
+        assert!(!text.contains("warning"), "{text}");
+        assert_eq!(answer["hosts_error"], Value::Null);
+    }
+
+    /// `record()` as an environment moved into the account from erpc.toml
+    /// has it: its server's host key on the record, and its address as the
+    /// account gives it.
+    fn moved() -> EnvDetail {
+        let mut r = record();
+        r.facts.host_key = Some(HOST_KEY.to_owned());
+        r.servers[0].address = Some("203.0.113.10".to_owned());
+        r
+    }
+
+    #[tokio::test]
+    async fn a_server_moved_into_the_account_loses_the_pin_it_has_by_its_vps_id_alone() {
+        // An ERPC VPS deployed with --inline is pinned by its VPS id, and no
+        // account id; moved into the account, no first login runs again,
+        // and this machine trusts its host key at its address.
+        let vps_pin = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22,
+            "vpsId": 570_059, "keyOnly": true });
+        let other = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22,
+            "vpsId": 570_060, "keyOnly": true });
+        let c = Checkout::new();
+        kept::pin(&c.local().pins, "k", &kept::Anchor::of(APP_ID, &moved())).expect("pinned");
+        c.write_hosts(&json!({ "203.0.113.10": vps_pin, "203.0.113.20": other }));
+        let fake = Fake::new(moved());
+        run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect("deleted");
+        // Its pin goes by its host key at its address; another machine's,
+        // with the same key elsewhere, stays.
+        assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
+        // Trusted for another server than the one ended: the host key is not
+        // taken for the ended one's, and the pin stays.
+        let c = Checkout::new();
+        let elsewhere = kept::Anchor {
+            server: Some("1a2b3c4d-0000-4000-8000-000000000000".to_owned()),
+            ..kept::Anchor::of(APP_ID, &moved())
+        };
+        kept::pin(&c.local().pins, "k", &elsewhere).expect("pinned");
+        c.write_hosts(&json!({ "203.0.113.10": vps_pin }));
+        let fake = Fake::new(moved());
+        run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect("deleted");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.10"]);
+    }
+
+    #[tokio::test]
+    async fn run_again_after_the_account_took_its_server_off_the_host_key_still_goes() {
+        let c = Checkout::new();
+        c.pin();
+        c.pin_hosts();
+        let local = c.local();
+        // The account ends the line and the server, then the delete of the
+        // record fails: nothing is put away here yet.
+        let fake = Fake::new(record());
+        fake.answers
+            .borrow_mut()
+            .push(refused(500, "internal", Value::Null));
+        run_with(&fake, &app(), "bot", &local, (true, true, false), never)
+            .await
+            .expect_err("stopped");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.10", "203.0.113.20"]);
+        // The record no longer names the server; what this machine trusted
+        // of it still does.
+        *fake.env.borrow_mut() = emptied();
+        run_with(&fake, &app(), "bot", &local, (true, true, false), never)
+            .await
+            .expect("deleted");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
+    }
+
+    #[tokio::test]
+    async fn a_host_key_file_that_cannot_be_read_is_said_and_the_rest_is_put_away() {
+        let c = Checkout::new();
+        c.pin();
+        let local = c.local();
+        std::fs::write(&local.hosts, "{ not json").expect("written");
+        let fake = Fake::new(record());
+        let (answer, text) = run_with(&fake, &app(), "bot", &local, (true, true, false), never)
+            .await
+            .expect("deleted");
+        assert_eq!(answer["erpc_toml"], true);
+        assert!(!c.names_prod());
+        assert!(
+            text.contains("warning:") && text.contains("vps_hosts.json"),
+            "{text}"
+        );
+        // Under --json, where the text is not printed, the answer says it.
+        assert!(
+            answer["hosts_error"]
+                .as_str()
+                .is_some_and(|e| e.contains("vps_hosts.json")),
+            "{answer}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&local.hosts).expect("read"),
+            "{ not json"
+        );
+    }
+
+    #[tokio::test]
     async fn the_last_environment_takes_the_apps_record_with_it_and_the_question_says_so() {
         let c = Checkout::new();
         c.pin();
@@ -2011,6 +2230,219 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_pins_go_before_the_apps_record_and_a_stop_there_says_one_left() {
+        // The environment is ended and deleted, then the app's record
+        // fails: the ended server's pin has gone all the same.
+        let c = Checkout::new();
+        c.pin();
+        c.pin_hosts();
+        let fake = Fake::new(record());
+        *fake.app_envs.borrow_mut() = vec!["prod"];
+        fake.app_answers.borrow_mut().push(no_code(503));
+        let e = run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect_err("stopped");
+        assert!(e.message.contains("record is not yet"), "{}", e.message);
+        assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
+        assert!(e.details.is_none_or(|d| d.get("hosts_error").is_none()));
+        // A pin file that cannot be read: the stop says so, for --json in
+        // its details.
+        let c = Checkout::new();
+        c.pin();
+        std::fs::write(&c.local().hosts, "{ not json").expect("written");
+        let fake = Fake::new(record());
+        *fake.app_envs.borrow_mut() = vec!["prod"];
+        fake.app_answers.borrow_mut().push(no_code(503));
+        let e = run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect_err("stopped");
+        let details = e.details.expect("details");
+        assert!(
+            details["hosts_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("vps_hosts.json")),
+            "{details}"
+        );
+    }
+
+    /// Whether `text` says a host key of a server ended may still be
+    /// pinned.
+    fn says_pin_left(text: &str) -> bool {
+        text.contains("may still be pinned")
+    }
+
+    #[tokio::test]
+    async fn a_trust_file_that_cannot_be_read_is_said_and_the_ids_pins_still_go() {
+        // What this machine trusts cannot be read. The pins known by the
+        // account's ids go, and with no pin left that has no account id,
+        // none could be known by the host key alone: nothing is said.
+        let vps_pin = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22,
+            "vpsId": 570_059, "keyOnly": true });
+        let c = Checkout::new();
+        c.pin_hosts();
+        std::fs::write(&c.local().pins, "{ not json").expect("written");
+        let fake = Fake::new(moved());
+        let (answer, text) = run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect("deleted");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
+        assert_eq!(answer["hosts_error"], Value::Null, "{answer}");
+        assert!(!says_pin_left(&text), "{text}");
+        // A pin known only by its host key (a VPS moved into the account)
+        // at the address of the server in use stays, and is said, with
+        // that address, whose entry to remove.
+        let c = Checkout::new();
+        c.write_hosts(&json!({ "203.0.113.10": vps_pin }));
+        std::fs::write(&c.local().pins, "{ not json").expect("written");
+        let fake = Fake::new(moved());
+        let (answer, text) = run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect("deleted");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.10"]);
+        assert!(
+            answer["hosts_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("worker_account.json")),
+            "{answer}"
+        );
+        assert!(
+            says_pin_left(&text) && text.contains("remove the entry of 203.0.113.10"),
+            "{text}"
+        );
+        // One elsewhere, the server of another app or the person's own, may
+        // be it as far as this machine can tell: said, with no address.
+        let c = Checkout::new();
+        c.write_hosts(&json!({ "203.0.113.20": vps_pin }));
+        std::fs::write(&c.local().pins, "{ not json").expect("written");
+        let fake = Fake::new(moved());
+        let (answer, text) = run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect("deleted");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.20"]);
+        assert!(answer["hosts_error"].is_string(), "{answer}");
+        assert!(
+            says_pin_left(&text) && text.contains("remove its entry"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pin_left_names_the_records_address_only_as_its_server_in_uses() {
+        // The account gives the server in use another address than the
+        // record's, or none: the record's address may not be its server's,
+        // so a pin that may stay is said with no address, whichever file
+        // cannot be read.
+        let vps_pin = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22,
+            "vpsId": 570_059, "keyOnly": true });
+        for address in [Some("203.0.113.30"), None] {
+            for trust_unreadable in [true, false] {
+                let c = Checkout::new();
+                c.write_hosts(&json!({ "203.0.113.10": vps_pin }));
+                let unreadable = if trust_unreadable {
+                    c.local().pins
+                } else {
+                    c.local().hosts
+                };
+                std::fs::write(&unreadable, "{ not json").expect("written");
+                let mut r = moved();
+                r.servers[0].address = address.map(ToOwned::to_owned);
+                let fake = Fake::new(r);
+                let (answer, text) =
+                    run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+                        .await
+                        .expect("deleted");
+                assert!(answer["hosts_error"].is_string(), "{answer}");
+                assert!(
+                    says_pin_left(&text)
+                        && text.contains("remove its entry")
+                        && !text.contains("remove the entry of"),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_delete_that_ended_no_server_says_no_pin_was_left_whatever_cannot_be_read() {
+        // The record names an address and a gRPC line, and no server: the
+        // address may be a server of the person's own, pinned with no
+        // account id. A line has no pin, so nothing is said of one, whether
+        // what this machine trusts, or the pins, can be read or not; and
+        // the person's own pin stays.
+        let own = json!({ "hostKey": HOST_KEY, "user": "root", "port": 22,
+            "vpsId": 0, "keyOnly": true });
+        let no_server = || {
+            let mut r = record();
+            r.servers.clear();
+            r
+        };
+        for trust_unreadable in [true, false] {
+            let c = Checkout::new();
+            c.write_hosts(&json!({ "203.0.113.10": own }));
+            let unreadable = if trust_unreadable {
+                c.local().pins
+            } else {
+                c.local().hosts
+            };
+            let before = std::fs::read(&c.local().hosts).expect("pinned");
+            std::fs::write(&unreadable, "{ not json").expect("written");
+            let fake = Fake::new(no_server());
+            let (answer, text) = run_with(
+                &fake,
+                &app(),
+                "bot",
+                &c.local(),
+                (false, false, true),
+                |_| Ok(true),
+            )
+            .await
+            .expect("deleted");
+            assert_eq!(answer["hosts_error"], Value::Null, "{answer}");
+            assert!(!says_pin_left(&text), "{text}");
+            if trust_unreadable {
+                assert_eq!(std::fs::read(&c.local().hosts).expect("read"), before);
+            }
+        }
+        // A server on the record, not in use: the address may still be the
+        // person's own server, so a pin that may stay is said without it.
+        let c = Checkout::new();
+        c.write_hosts(&json!({ "203.0.113.10": own }));
+        std::fs::write(&c.local().pins, "{ not json").expect("written");
+        let mut leaving = record();
+        leaving.servers[0].slot = account::Slot::Outgoing;
+        let fake = Fake::new(leaving);
+        let (answer, text) = run_with(
+            &fake,
+            &app(),
+            "bot",
+            &c.local(),
+            (false, false, true),
+            |_| Ok(true),
+        )
+        .await
+        .expect("deleted");
+        assert!(answer["hosts_error"].is_string(), "{answer}");
+        assert!(
+            says_pin_left(&text) && text.contains("remove its entry"),
+            "{text}"
+        );
+        // An environment the account no longer has, with nothing agreed to
+        // here: this delete ended nothing, and nothing is read or said.
+        let c = Checkout::new();
+        c.write_hosts(&json!({ "203.0.113.10": own }));
+        std::fs::write(&c.local().pins, "{ not json").expect("written");
+        let fake = Fake::new(record());
+        *fake.gone.borrow_mut() = true;
+        let (answer, text) = run_with(&fake, &app(), "bot", &c.local(), (true, true, false), never)
+            .await
+            .expect("put away");
+        assert_eq!(answer["already_gone"], true);
+        assert_eq!(answer["hosts_error"], Value::Null, "{answer}");
+        assert!(!says_pin_left(&text), "{text}");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.10"]);
+    }
+
+    #[tokio::test]
     async fn a_run_that_stopped_at_the_apps_record_is_finished_by_the_same_command() {
         let c = Checkout::new();
         c.pin();
@@ -2277,6 +2709,30 @@ mod tests {
             .expect_err("refused");
         assert_eq!(e.code, Code::NeedsTerminal);
         assert!(fake.log.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_environment_deleted_elsewhere_keeps_the_pins_this_delete_ended_nothing_of() {
+        // Trusted here on the server in use, then deleted elsewhere, with
+        // nothing agreed to here: this delete ended nothing, and no pin
+        // goes, that server's included.
+        let c = Checkout::new();
+        c.pin();
+        c.pin_hosts();
+        let fake = Fake::new(record());
+        *fake.gone.borrow_mut() = true;
+        run_with(
+            &fake,
+            &app(),
+            "bot",
+            &c.local(),
+            (false, true, false),
+            never,
+        )
+        .await
+        .expect("put away");
+        assert_eq!(c.hosts_pinned(), ["203.0.113.10", "203.0.113.20"]);
+        assert!(!c.names_prod());
     }
 
     #[tokio::test]

@@ -43,6 +43,7 @@ other = "現在 {current}、前回 {previous}、保持しているリリース {
 start_prompt = "サーバー上で {id} を起動します"
 restart_prompt = "サーバー上で {id} を再起動します"
 refused = "何も起動していません"
+restart_refused = "何も再起動していません"
 
 [stop]
 refused = "何も停止していません"
@@ -62,6 +63,8 @@ none = "サーバーにはまだリリースがありません。"
 
 [delete]
 refused = "何も削除していません"
+pin_left = "終了したサーバーのホスト鍵が、erpc の設定の隣にある vps_hosts.json に固定されたまま残っている可能性があります：{error}。そのアドレスの新しいサーバーにログインする前に、その項目を削除してください"
+pin_left_at = "終了したサーバーのホスト鍵が、erpc の設定の隣にある vps_hosts.json に固定されたまま残っている可能性があります：{error}。{host} の新しいサーバーにログインする前に、{host} の項目を削除してください"
 server_shared = "このマシンのアプリ一覧では、このサーバーはこのアプリだけのものではありません：{others}。ほかのアプリや環境が載っている、または載っている可能性のあるサーバーは、`--yes` では終了しません。何も削除していません"
 server_shared_hint = "端末で `--yes` を付けずに自分で `{delete}` を実行してください。終了の前にそれぞれ確認します"
 server_unknown = "{name}（サーバーを読み取れませんでした）"
@@ -93,6 +96,7 @@ then_lines_and_server = "。その後、データ回線と時間課金のサー�
 then_lines = "。その後、データ回線を終了します（記録に時間課金のサーバーはありません）"
 no_server_to_end = "（終了する時間課金のサーバーは記録にありません）"
 keeps_charging = "。時間課金の {items} はこの操作では終了しません。稼働中のものは課金が続きます（`--release-server` を付けると終了します）"
+forget_missing = "。{kind} {id} は終了せずに記録から外します：サインイン中のアカウント（{account}）にないため、終了済みか、別のアカウントのものです"
 
 [unreached]
 message = "サーバー {host}{vps} に接続できませんでした。終了済みか、停止している可能性があります"
@@ -105,6 +109,11 @@ backup = "。`{command}` を実行すると、サーバーが応答するかど�
 plain = "{kind} {id} は記録にありますが、一度も接続していません。何も削除していません"
 hourly = "{kind} {id} は記録にありますが、一度も接続しておらず、時間単位で課金されています。何も削除していません"
 hint = "`{deploy}` で接続するか、`{delete}` でデータ回線ごと終了してください"
+forget_hint = "。erpc の外で終了済みなら、サインイン中のアカウントにないことが確認できれば `{forget}` で記録から外せます"
+forget_there = "{kind} {id} は記録にありますが、一度も接続しておらず、サインイン中のアカウントにまだあり、時間単位で課金されています。何も削除していません"
+forget_there_hint = "`{delete}` でデータ回線ごと終了してください。終了した直後なら、ダッシュボードで終了が表示されてから同じコマンドをもう一度実行してください"
+forget_unknown = "{kind} {id} は記録にありますが、一度も接続しておらず、記録上は時間単位で課金されています。サインイン中のアカウントにまだあるかを確認できませんでした。何も削除していません"
+forget_unknown_hint = "`erpc login` でサインインしてもう一度実行してください。アカウントにないことが確認できれば `--forget` で記録から外せます。`{delete}` はデータ回線ごと終了し、アカウントにない場合は終了せずに記録から外します"
 
 [still_charged]
 server = "{kind} {id} はまだ動いていて時間単位で課金されていますが、erpc の記録からは外れました。ダッシュボードで終了してください"
@@ -165,6 +174,8 @@ bad_path = "{path} はパスではありません。/ で始まり、空白・�
 no_port = "erpc.toml に run.port がないため、アプリの API に届く先がありません"
 no_token = "アプリが要求を拒否しました。[secrets] に送るべき API_TOKEN がありません：`erpc worker secret put API_TOKEN{dir_scope}`"
 failed = "要求が通りませんでした：{why}\n{body}"
+no_trades = "このアプリには取引の API がありません。{path} がありません（HTTP 404）"
+no_trades_hint = "pump.fun ボットのテンプレートから作ったアプリにはあります（`erpc worker init --template pumpfun-bot` または `hft`）。HelloWorld にはありません。アプリ自身の API には `erpc worker api{scope} <PATH>` で問い合わせます"
 
 [positions]
 warning = "このアプリは鍵で取引しています。止まっている間は保有しているものは売られず、ポジションは待ったままです。README のとおり先に手仕舞いしてください。pumpfun ボットなら `erpc worker api{scope} /api/trade/start?mode=sell_only -X POST` のあと、`erpc worker api{scope} /api/trade/status` で active_positions が 0 になるまで待ちます"

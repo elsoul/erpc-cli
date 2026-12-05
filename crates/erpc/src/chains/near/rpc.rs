@@ -147,7 +147,7 @@ fn policy(node: &NearRpc) -> Result<String, String> {
         node.ssh_port,
     ))
     .map_err(|_| "invalid NEAR policy")?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(base16ct::lower::encode_string(&Sha256::digest(bytes)))
 }
 fn variables(node: &NearRpc, network: Network, facts: &Facts) -> Result<Value, String> {
     host_check(facts, network, node.validator.is_some())?;

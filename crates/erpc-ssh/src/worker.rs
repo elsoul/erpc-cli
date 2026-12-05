@@ -669,7 +669,10 @@ mod tests {
             let sudo = bin.path().join("sudo");
             std::fs::write(&sudo, STUB_SUDO).expect("stub");
             std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).expect("mode");
-            let sha256 = Digest::new(&format!("{:x}", sha2::Sha256::digest(BINARY))).expect("sha");
+            let sha256 = Digest::new(&base16ct::lower::encode_string(&sha2::Sha256::digest(
+                BINARY,
+            )))
+            .expect("sha");
             // `/proc/self` belongs to the user the test runs as.
             let as_root = std::os::unix::fs::MetadataExt::uid(
                 &std::fs::metadata("/proc/self").expect("proc"),

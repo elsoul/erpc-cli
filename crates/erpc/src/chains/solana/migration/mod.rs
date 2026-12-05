@@ -253,7 +253,7 @@ fn render(
         "schema":1,"read_only":true,"host_contacted":false,"execution_authorized":false,
         "source":source,"historical_ownership":original,
         "original_source_history":history,
-        "source_sha256":format!("{:x}",Sha256::digest(binding)),
+        "source_sha256":base16ct::lower::encode_string(&Sha256::digest(binding)),
         "candidate":{"backend":"native","client":"agave","version":profile.version,"commit":profile.commit,
             "profile":if source.rpc {"agave-native-rpc"} else {"agave-native"}},
         "differences":differences,"blockers":blockers,
@@ -267,7 +267,7 @@ fn read_history(path: &Path, network: &str) -> Result<Value, String> {
     let record: Value =
         serde_json::from_str(&raw).map_err(|_| "invalid original client history")?;
     Ok(
-        json!({"document_sha256":format!("{:x}",Sha256::digest(raw.as_bytes())),
+        json!({"document_sha256":base16ct::lower::encode_string(&Sha256::digest(raw.as_bytes())),
         "highest":{"version":record["version"].as_str().ok_or("invalid original source version")?.trim_start_matches('v'),
                    "commit":record["commit"]}}),
     )
@@ -697,7 +697,7 @@ mod tests {
         assert_eq!(original["highest"], record["highest"]);
         assert_eq!(
             original["document_sha256"],
-            format!("{:x}", Sha256::digest(raw.as_bytes()))
+            base16ct::lower::encode_string(&Sha256::digest(raw.as_bytes()))
         );
         assert!(read_history(&path, "mainnet").is_err());
         let mut source = source(false);

@@ -10,9 +10,11 @@
 //! worker is locked: after a reboot, or a restart of its agent, the server
 //! holds neither.
 
+use std::path::{Path, PathBuf};
+
 use erpc_ssh::worker::{Command as Worker, ReleaseId, UnitId, Verb};
 use erpc_ssh::{HostKey, RemoteCommand, Session, Stream, Target};
-use erpc_worker::manifest::{Env, Line, Manifest, Resource};
+use erpc_worker::manifest::{Env, Line, Manifest, Resource, ResourceKind};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -261,14 +263,40 @@ pub(crate) fn reach(
     app: &App,
     kept: Option<&Kept>,
 ) -> Result<(Manifest, UnitId, Session), CliError> {
+    reach_with(app, kept, |app, env| open(&target(app, env)?))
+}
+
+/// [`reach`], with `connect` opening the session to the server of the
+/// environment it is given. An environment kept in the account (`kept`)
+/// is the account's, and `erpc.toml` is not read for it.
+fn reach_with<S>(
+    app: &App,
+    kept: Option<&Kept>,
+    connect: impl FnOnce(&App, &Env) -> Result<S, CliError>,
+) -> Result<(Manifest, UnitId, S), CliError> {
     let m = match kept {
         Some(kept) => kept.manifest.clone(),
         None => load_env(app)?.1,
     };
     let env = crate::worker::env_of(&m, app)?;
     let id = UnitId::new(&m.unit_id(&app.env)).map_err(failed)?;
-    let session = open(&target(app, env)?)?;
+    let session = connect(app, env)?;
     Ok((m, id, session))
+}
+
+/// One command run on a server, given what it reads on its standard
+/// input, and what it printed: through an SSH session there, or a test's
+/// stand-in.
+trait Runs {
+    fn run_given(&self, command: &RemoteCommand, input: &[u8]) -> Result<Vec<u8>, CliError>;
+}
+
+impl Runs for Session {
+    fn run_given(&self, command: &RemoteCommand, input: &[u8]) -> Result<Vec<u8>, CliError> {
+        self.run(command, Some(input))
+            .map(|out| out.stdout)
+            .map_err(|e| failed(e.to_string()))
+    }
 }
 
 pub(crate) fn done(json: bool, answer: &Value, text: String) -> Outcome {
@@ -564,12 +592,85 @@ fn api_refused(why: &str, body: &str, sent_token: bool, dir_scope: &str) -> CliE
     }
 }
 
+/// `erpc worker trades`: the trades API of an app made from the pumpfun
+/// template, its history or its profit per trade. An app with no such API
+/// (one made from the `helloworld` template) answers 404, which is said as
+/// that.
+pub(crate) fn trades(app: &App, kept: Option<&Kept>, profit: bool) -> Outcome {
+    let path = if profit {
+        "/api/trades/profit"
+    } else {
+        "/api/trades/history"
+    };
+    let scope = app.scope();
+    request(
+        app,
+        kept,
+        ("GET", path, None),
+        |why: &str, body: &str, sent_token, dir_scope: &str| {
+            trades_refused(path, (why, body), sent_token, (dir_scope, &scope))
+        },
+    )
+}
+
+/// A trades request the app did not answer with a 2xx (`why`, and the
+/// `body` it answered with): a 404 is an app with no trades API, said with
+/// which apps have one; anything else is said as `erpc worker api` says it.
+fn trades_refused(
+    path: &str,
+    (why, body): (&str, &str),
+    sent_token: bool,
+    (dir_scope, scope): (&str, &str),
+) -> CliError {
+    if why != "HTTP 404" {
+        return api_refused(why, body, sent_token, dir_scope);
+    }
+    let mut message = t!("worker_remote.api.no_trades", path);
+    if !body.is_empty() {
+        message.push('\n');
+        message.push_str(body);
+    }
+    failed(message).hint(t!("worker_remote.api.no_trades_hint", scope))
+}
+
 /// `erpc worker api`: one request to the app's API on its server, over the
 /// SSH session. The API token, when the app has one (`API_TOKEN` in
 /// `[secrets]`), is read on this machine and reaches curl on its standard
 /// input, as part of its configuration, so it is on no command line, in no
 /// shell history and in no journal. An app without one is asked without.
-pub(crate) fn api(app: &App, method: &str, path: &str, data: Option<&str>) -> Outcome {
+/// For an environment kept in the ERPC account (`kept`), the server is
+/// reached with what the account says of it, as `logs` reaches it.
+pub(crate) fn api(
+    app: &App,
+    kept: Option<&Kept>,
+    method: &str,
+    path: &str,
+    data: Option<&str>,
+) -> Outcome {
+    request(app, kept, (method, path, data), api_refused)
+}
+
+/// [`api`], with `refused` saying an answer that is not a 2xx.
+fn request(
+    app: &App,
+    kept: Option<&Kept>,
+    asked: (&str, &str, Option<&str>),
+    refused: impl Fn(&str, &str, bool, &str) -> CliError,
+) -> Outcome {
+    request_with(app, kept, asked, refused, |app, env| {
+        open(&target(app, env)?)
+    })
+}
+
+/// [`request`], with `connect` opening the session to the server
+/// ([`reach_with`]).
+fn request_with<S: Runs>(
+    app: &App,
+    kept: Option<&Kept>,
+    (method, path, data): (&str, &str, Option<&str>),
+    refused: impl Fn(&str, &str, bool, &str) -> CliError,
+    connect: impl FnOnce(&App, &Env) -> Result<S, CliError>,
+) -> Outcome {
     let run = || -> Result<Outcome, CliError> {
         let method = method.to_ascii_uppercase();
         if !["GET", "POST", "PUT", "DELETE"].contains(&method.as_str()) {
@@ -590,7 +691,7 @@ pub(crate) fn api(app: &App, method: &str, path: &str, data: Option<&str>) -> Ou
                 t!("worker_remote.api.bad_path", path),
             ));
         }
-        let (m, _, session) = reach(app, None)?;
+        let (m, _, session) = reach_with(app, kept, connect)?;
         let port = m
             .run
             .port
@@ -605,18 +706,16 @@ pub(crate) fn api(app: &App, method: &str, path: &str, data: Option<&str>) -> Ou
         let mut url = format!("http://127.0.0.1:{port}");
         url.push_str(path);
         let config = api_request(&method, &url, token.as_deref().map(String::as_str), data);
-        let out = session
-            .run(
-                &RemoteCommand::Worker(Worker::Api { port }),
-                Some(config.as_bytes()),
-            )
-            .map_err(|e| failed(e.to_string()))?;
+        let out = session.run_given(
+            &RemoteCommand::Worker(Worker::Api { port }),
+            config.as_bytes(),
+        )?;
         // No answer at all is curl's failure, and the session's error above.
         // An answer is judged by its status, not by whether anything was
         // written to standard error, where ssh speaks too.
-        match api_answer(&String::from_utf8_lossy(&out.stdout)) {
+        match api_answer(&String::from_utf8_lossy(&out)) {
             Ok(body) => Ok(Outcome::Done(body)),
-            Err((why, body)) => Err(api_refused(&why, &body, token.is_some(), &app.dir.scope())),
+            Err((why, body)) => Err(refused(&why, &body, token.is_some(), &app.dir.scope())),
         }
     };
     run()
@@ -735,7 +834,7 @@ pub(crate) async fn start(
         if again {
             positions_warning(&m, app, &say);
         }
-        go_ahead(yes, &t!("worker_remote.start.refused"))?;
+        go_ahead(yes, &start_refused(again))?;
         let verb = if again { Verb::Restart } else { Verb::Start };
         let answer = start_steps(
             held.map(|(api, kept)| (api, m.name.as_str(), kept)),
@@ -755,6 +854,16 @@ pub(crate) async fn start(
         .await
         .map_err(|e| unreached(app, e))
         .unwrap_or_else(Into::into)
+}
+
+/// What a start, or a restart (`again`), says it did not do when nobody
+/// said yes.
+fn start_refused(again: bool) -> String {
+    if again {
+        t!("worker_remote.start.restart_refused")
+    } else {
+        t!("worker_remote.start.refused")
+    }
 }
 
 /// An environment kept in the account, for a start or a stop: how to reach
@@ -1071,7 +1180,7 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
         Err(e) => return e.into(),
     };
     let scope = app.scope();
-    if let Some(e) = refuse_delete(&env, release_server, &scope) {
+    if let Some(e) = refuse_delete(&env, (release_server, ask.forget), &scope) {
         return e.into();
     }
     if let Some(e) = shared_server_stop(
@@ -1083,6 +1192,9 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
         return e.into();
     }
     let seen = account_view(&env, release_server, ask.forget, &say).await;
+    if let Some(e) = refuse_unconfirmed(&env, (release_server, ask.forget), &seen, &scope) {
+        return e.into();
+    }
     let missing = seen.missing_from();
     // Only a worker that ran on a server can hold positions.
     if env.host.is_some() {
@@ -1169,17 +1281,102 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
     let released = if release_server {
         release(&env, &say, server_end(agreed_missing, &removal), ask.yes).await
     } else {
-        Released::default()
+        // `--forget` of a server never reached that the person agreed is
+        // missing from the account: it leaves the record unended.
+        Released {
+            server_gone: gone_server(&env, &server_end(agreed_missing, &removal)),
+            ..Released::default()
+        }
     };
-    let record = crate::worker::EnvRecord {
+    let settling = Settling {
+        app,
         path: &path,
-        app: &m.name,
+        name: &m.name,
+        id: &id,
+        env,
+        forgotten,
+        removal,
+        backup: (backup, backup_problem),
+        release_server,
+        hosts: crate::ai::vps_access::pins_path(),
+    };
+    match settle(settling, &released, &say).await {
+        Ok((answer, text)) => done(json, &answer, text),
+        Err(e) => e.into(),
+    }
+}
+
+/// What a delete has done by the time its release is over, for the rest
+/// of it ([`settle`]).
+struct Settling<'a> {
+    app: &'a App,
+    /// `erpc.toml`.
+    path: &'a Path,
+    /// The app's name.
+    name: &'a str,
+    id: &'a UnitId,
+    /// The environment as the delete found it, less the lines it forgets.
+    env: Env,
+    /// The lines taken off the record without being ended.
+    forgotten: Vec<Line>,
+    removal: Removal,
+    /// What became of its backup keys, said, and what could not be revoked.
+    backup: (Vec<String>, Option<String>),
+    release_server: bool,
+    /// The host keys pinned at a first login (`vps_hosts.json`), or why
+    /// there is no place for them.
+    hosts: Result<PathBuf, String>,
+}
+
+/// The rest of a delete once its release is over (`released`): the host
+/// key of a server it ended forgotten, whatever else failed; then what
+/// could not be ended or removed kept on record, or the environment put
+/// away; and what it says, the answer for `--json` and the text, or the
+/// error with its details.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the second half of `delete`'s one sequence, read top to bottom"
+)]
+async fn settle(
+    s: Settling<'_>,
+    released: &Released,
+    say: &Say,
+) -> Result<(Value, String), CliError> {
+    let Settling {
+        app,
+        path,
+        name,
+        id,
+        env,
+        forgotten,
+        removal,
+        backup: (backup, backup_problem),
+        release_server,
+        hosts,
+    } = s;
+    let scope = app.scope();
+    // The host key of a server it ended is not left pinned, whatever else
+    // failed: its address goes to the next server, whose first login a pin
+    // left there would stop.
+    let stayed = ended_pins(&env, released)
+        .and_then(|e| {
+            hosts
+                .and_then(|hosts| crate::ai::vps_access::forget_ended_at(&hosts, &e))
+                .err()
+        })
+        .map(|error| PinLeft {
+            error,
+            host: env.host.clone(),
+        });
+    let record = crate::worker::EnvRecord {
+        path,
+        app: name,
         env: &app.env,
     };
     // What could not be ended or removed stays on record, for the next
     // delete or the dashboard; the rest goes.
     let mut problems = released.failed.clone();
-    if let Some(why) = must_keep(&removal, &released, env.host.as_deref()) {
+    if let Some(why) = must_keep(&removal, released, env.host.as_deref()) {
         problems.insert(0, why);
     }
     problems.extend(backup_problem);
@@ -1189,19 +1386,14 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
             scope: &scope,
             env: &app.env,
         };
-        let (e, kept) = partly_released(&record, &env, &released, &removal, &problems, &again);
+        let (e, kept) = partly_released(&record, &env, released, &removal, &problems, &again);
         if kept && let Some(said) = crate::worker::deploy::say_forgotten(&forgotten) {
             say.line(&said);
         }
-        let left = kept.then(|| left_over(&env, &released, &removal));
-        return e
-            .details(failure_details(
-                &removal,
-                &released,
-                &forgotten,
-                left.as_ref(),
-            ))
-            .into();
+        let left = kept.then(|| left_over(&env, released, &removal));
+        let mut details = failure_details(&removal, released, &forgotten, left.as_ref());
+        details["hosts_error"] = json!(PinLeft::error(stayed.as_ref()));
+        return Err(with_pin_left(e.details(details), stayed.as_ref(), say));
     }
     let rewritten = record.forget(&env);
     // What still runs and is no longer on record: every line on a plain
@@ -1211,17 +1403,19 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
         .iter()
         .filter(|l| !release_server || released.kept_ids.contains(&l.id))
         .collect();
-    let mut answer = what_was_released(&released);
+    let mut answer = what_was_released(released);
     answer.extend(json_fields(json!({
         "removed": matches!(removal, Removal::Done).then_some(id.as_str()),
         "removal": removal.as_str(),
         "lines_kept": released.kept,
         "lines_forgotten": ids(&forgotten),
         "lines_left_running": left_running,
-        "server_left_running": server_left_running(&env, release_server),
+        "server_left_running": server_left_running(&env, release_server)
+            .filter(|_| released.server_gone.is_none()),
         "starts_forgotten": env.starting,
         "backup": backup,
         "erpc_toml": rewritten.is_ok(),
+        "hosts_error": PinLeft::error(stayed.as_ref()),
     })));
     let answer = Value::Object(answer);
     let mut text = match (&removal, &env.host) {
@@ -1232,8 +1426,20 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
         _ => t!("worker_remote.delete.forgotten", env = app.env),
     };
     if release_server {
-        say_released(&mut text, &released, ends_server(&env));
+        say_released(&mut text, released, ends_server(&env));
     } else {
+        // A server the person agreed is missing from the account is said
+        // to leave the record unended, and not to be charged.
+        let env = match &released.server_gone {
+            Some(gone) => {
+                text.push_str(&gone_sentence(gone));
+                Env {
+                    resource: None,
+                    ..env.clone()
+                }
+            }
+            None => env.clone(),
+        };
         // What the account is charged for now, when it can be read: an
         // ended server or line is not said to be charged.
         let hourly =
@@ -1268,7 +1474,91 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
             );
         }
     }
-    done(json, &answer, text)
+    if let Some(stayed) = &stayed {
+        text.push('\n');
+        text.push_str(&stayed.said());
+    }
+    Ok((answer, text))
+}
+
+/// The warning that the host key of a server ended may still be pinned at
+/// a first login (`vps_hosts.json`), and why (`error`): with the address
+/// whose entry to remove, when it is known.
+pub(crate) fn pin_left(error: &str, host: Option<&str>) -> String {
+    let said = match host {
+        Some(host) => t!(
+            "worker_remote.delete.pin_left_at",
+            error,
+            host = crate::storage::clean(host)
+        ),
+        None => t!("worker_remote.delete.pin_left", error),
+    };
+    format!("warning: {said}")
+}
+
+/// The host key of a server ended that could not be forgotten: why
+/// (`hosts_error` under `--json`), and the address whose entry it would
+/// be, when that is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PinLeft {
+    pub(crate) error: String,
+    pub(crate) host: Option<String>,
+}
+
+impl PinLeft {
+    /// The warning that says it ([`pin_left`]).
+    pub(crate) fn said(&self) -> String {
+        pin_left(&self.error, self.host.as_deref())
+    }
+
+    /// Why, for `hosts_error`.
+    pub(crate) fn error(left: Option<&Self>) -> Option<&str> {
+        left.map(|l| l.error.as_str())
+    }
+}
+
+/// `e`, a failure after the host key of a server ended was to be
+/// forgotten, with the pin it left (`left`), when it left one: said on
+/// standard error (`say`), and `hosts_error` in its details for `--json`,
+/// beside what they hold.
+pub(crate) fn with_pin_left(mut e: CliError, left: Option<&PinLeft>, say: &Say) -> CliError {
+    let Some(left) = left else {
+        return e;
+    };
+    say.line(&left.said());
+    match &mut e.details {
+        Some(Value::Object(fields)) => {
+            fields.insert("hosts_error".to_owned(), json!(left.error));
+        }
+        Some(_) => {}
+        None => e.details = Some(json!({ "hosts_error": left.error })),
+    }
+    e
+}
+
+/// The server `released` ended, as its pins are known ([`ended_server`]):
+/// none when it ended none (a plain delete, a server missing from the
+/// account and only taken off the record, an end that failed), whatever
+/// else failed.
+fn ended_pins<'a>(env: &'a Env, released: &Released) -> Option<crate::ai::vps_access::Ended<'a>> {
+    released.server.as_ref()?;
+    ended_server(env)
+}
+
+/// The server on record for `env`, as its pins are known once it is
+/// ended: its VPS id, and its address and host key.
+fn ended_server(env: &Env) -> Option<crate::ai::vps_access::Ended<'_>> {
+    let resource = env.resource.as_ref()?;
+    let vps_id = if resource.kind == ResourceKind::BareMetal {
+        None
+    } else {
+        resource.id.parse().ok()
+    };
+    Some(crate::ai::vps_access::Ended {
+        vps_id,
+        at: env.host.as_deref().zip(env.host_key.as_deref()),
+        ..crate::ai::vps_access::Ended::default()
+    })
 }
 
 /// What a failed delete tells a script: what it ended and dropped, and,
@@ -1498,6 +1788,27 @@ fn delete_prompt(
             (true, false, true, None) => t!("worker_remote.delete_prompt.then_lines_and_server"),
             (true, false, false, _) => t!("worker_remote.delete_prompt.then_lines"),
             (true, true, false, _) => t!("worker_remote.delete_prompt.no_server_to_end"),
+            // `--forget` of a server never reached and missing from the
+            // account: it leaves the record unended; the lines run on.
+            (false, _, true, Some(account)) => {
+                let mut said = t!(
+                    "worker_remote.delete_prompt.forget_missing",
+                    kind,
+                    id = server_id,
+                    account
+                );
+                let lines = hourly_items(&Env {
+                    resource: None,
+                    ..env.clone()
+                });
+                if !lines.is_empty() {
+                    said.push_str(&t!(
+                        "worker_remote.delete_prompt.keeps_charging",
+                        items = lines.join(", ")
+                    ));
+                }
+                said
+            }
             // A plain delete leaves the hourly server and lines running:
             // said before the yes, not only after.
             (false, ..) => {
@@ -1543,10 +1854,18 @@ impl Removal {
 
 /// A delete refused before anything is done: a plain delete of an
 /// environment whose server was bought and never reached would forget the
-/// only record of it, still charged.
-fn refuse_delete(env: &Env, release_server: bool, scope: &str) -> Option<CliError> {
+/// only record of it, still charged. With `--forget` (`forget`), an hourly
+/// server is not refused here from the record alone, which may be stale
+/// (the server ended in the dashboard, say): the account is asked first,
+/// and [`refuse_unconfirmed`] refuses it unless the account has no such
+/// server.
+fn refuse_delete(
+    env: &Env,
+    (release_server, forget): (bool, bool),
+    scope: &str,
+) -> Option<CliError> {
     let resource = env.resource.as_ref()?;
-    if release_server || env.host.is_some() {
+    if release_server || env.host.is_some() || forgets_on_account(env, release_server, forget) {
         return None;
     }
     Some(
@@ -1563,12 +1882,69 @@ fn refuse_delete(env: &Env, release_server: bool, scope: &str) -> Option<CliErro
                 id = resource.id
             )
         })
-        .hint(t!(
-            "worker_remote.refuse.hint",
-            deploy = format!("erpc worker deploy{scope}"),
-            delete = format!("erpc worker delete --release-server{scope}")
-        )),
+        .hint({
+            let mut hint = t!(
+                "worker_remote.refuse.hint",
+                deploy = format!("erpc worker deploy{scope}"),
+                delete = format!("erpc worker delete --release-server{scope}")
+            );
+            // `--forget` is named only where it would ask the account.
+            if !forget && forgets_on_account(env, false, true) {
+                hint.push_str(&t!(
+                    "worker_remote.refuse.forget_hint",
+                    forget = format!("erpc worker delete --forget{scope}")
+                ));
+            }
+            hint
+        }),
     )
+}
+
+/// Whether a plain `delete --forget` (`forget`, not `release_server`)
+/// takes the hourly server on record, never reached, off the record only
+/// as the account signed in to says: when the account no longer has it.
+/// Only an hourly VPS can be looked up there ([`crate::worker::vps::on_account`]);
+/// any other server is refused from the record, as it always was.
+fn forgets_on_account(env: &Env, release_server: bool, forget: bool) -> bool {
+    !release_server
+        && forget
+        && env.host.is_none()
+        && ends_server(env)
+        && env
+            .resource
+            .as_ref()
+            .is_some_and(|r| r.kind == ResourceKind::Vps)
+}
+
+/// The refusal of a plain `delete --forget` of an hourly server never
+/// reached ([`forgets_on_account`]) once the account has been asked
+/// (`seen`): it goes on only when the account signed in to does not have
+/// the server, which the person is then asked about ([`agreed`]). One the
+/// account still has is charged, and one it could not be asked about may
+/// be: either is refused, as it always was, with how to go on.
+fn refuse_unconfirmed(
+    env: &Env,
+    (release_server, forget): (bool, bool),
+    seen: &OnAccount,
+    scope: &str,
+) -> Option<CliError> {
+    if !forgets_on_account(env, release_server, forget) {
+        return None;
+    }
+    let resource = env.resource.as_ref()?;
+    let (kind, id) = (resource.kind.as_str(), resource.id.as_str());
+    let delete = format!("erpc worker delete --release-server{scope}");
+    match seen {
+        OnAccount::Missing { .. } => None,
+        OnAccount::There => Some(
+            failed(t!("worker_remote.refuse.forget_there", kind, id))
+                .hint(t!("worker_remote.refuse.forget_there_hint", delete)),
+        ),
+        OnAccount::Unknown => Some(
+            failed(t!("worker_remote.refuse.forget_unknown", kind, id))
+                .hint(t!("worker_remote.refuse.forget_unknown_hint", delete)),
+        ),
+    }
 }
 
 /// The stop `delete --release-server --yes` makes before anything is
@@ -1919,7 +2295,7 @@ enum ServerEnd<'a> {
     Gone(&'a str),
 }
 
-/// What a release does with the server, from the account the person
+/// What a release (or a plain `--forget`) does with the server, from the account the person
 /// agreed it is missing from (`missing`, from [`agreed`]; asked only as
 /// [`asks_account`] says) and from how the removal went: a missing server
 /// leaves the record only when no worker could be on it as far as erpc
@@ -1940,6 +2316,34 @@ impl Released {
     }
 }
 
+/// That `gone` was not ended and leaves the record, as it is missing
+/// from the account signed in to.
+fn gone_sentence(gone: &GoneServer) -> String {
+    t!(
+        "worker_remote.released.server_gone",
+        kind = gone.server.kind.as_str(),
+        id = gone.server.id,
+        account = gone.account
+    )
+}
+
+/// The hourly server on record that leaves it unended, as `server` says
+/// ([`server_end`]): none unless it is missing from the account.
+fn gone_server(env: &Env, server: &ServerEnd<'_>) -> Option<GoneServer> {
+    match server {
+        ServerEnd::Gone(account) => {
+            env.resource
+                .as_ref()
+                .filter(|_| ends_server(env))
+                .map(|r| GoneServer {
+                    server: r.clone(),
+                    account: (*account).to_owned(),
+                })
+        }
+        ServerEnd::End => None,
+    }
+}
+
 /// What a release ended, dropped and kept, in words.
 fn say_released(text: &mut String, released: &Released, had_server: bool) {
     use core::fmt::Write as _;
@@ -1952,12 +2356,7 @@ fn say_released(text: &mut String, released: &Released, had_server: bool) {
     if released.server.is_some() {
         text.push_str(&t!("worker_remote.released.server"));
     } else if let Some(gone) = &released.server_gone {
-        text.push_str(&t!(
-            "worker_remote.released.server_gone",
-            kind = gone.server.kind.as_str(),
-            id = gone.server.id,
-            account = gone.account
-        ));
+        text.push_str(&gone_sentence(gone));
     } else if !had_server {
         text.push_str(&t!("worker_remote.released.no_server"));
     }
@@ -2006,13 +2405,17 @@ fn line_end(line: &Line, listed: Option<bool>, charged: Option<&[(String, i64)]>
 
 /// The hourly server whose place on the account `delete` asks about: on
 /// `--release-server`, one never reached, or one the person said is not to
-/// be reached (`forget`). A server that was reached is removed from and
-/// ended as before, whatever the account says: only the person can say it
-/// no longer answers.
+/// be reached (`forget`); on a plain `--forget`, one never reached, which
+/// the record alone would keep charged ([`forgets_on_account`]). A server
+/// that was reached is removed from and ended as before, whatever the
+/// account says: only the person can say it no longer answers.
 fn asks_account(env: &Env, release_server: bool, forget: bool) -> Option<&Resource> {
-    env.resource
-        .as_ref()
-        .filter(|_| release_server && ends_server(env) && (env.host.is_none() || forget))
+    let asks = if release_server {
+        env.host.is_none() || forget
+    } else {
+        forgets_on_account(env, release_server, forget)
+    };
+    env.resource.as_ref().filter(|_| asks && ends_server(env))
 }
 
 /// What the account signed in to says of the server [`asks_account`]
@@ -2736,16 +3139,132 @@ mod tests {
 
     #[test]
     fn a_plain_delete_never_forgets_a_server_bought_and_not_reached() {
+        use super::asks_account;
         let bought = Env {
             host: None,
             lines: Vec::new(),
             ..env()
         };
-        assert!(refuse_delete(&bought, false, "").is_some());
+        assert!(refuse_delete(&bought, (false, false), "").is_some());
         // --release-server ends it, and a reached server is removed.
-        assert!(refuse_delete(&bought, true, "").is_none());
-        assert!(refuse_delete(&env(), false, "").is_none());
-        assert!(refuse_delete(&Env::default(), false, "").is_none());
+        assert!(refuse_delete(&bought, (true, false), "").is_none());
+        assert!(refuse_delete(&env(), (false, false), "").is_none());
+        assert!(refuse_delete(&Env::default(), (false, false), "").is_none());
+        // --forget of an hourly server is not refused from the record
+        // alone: the account is asked first.
+        assert!(refuse_delete(&bought, (false, true), "").is_none());
+        // One not paid by the hour, which the account is not asked about,
+        // is refused as before.
+        let not_hourly = Env {
+            resource: Some(Resource {
+                hourly: false,
+                ..env().resource.expect("a server")
+            }),
+            ..bought.clone()
+        };
+        let refused = refuse_delete(&not_hourly, (false, true), "").expect("refused");
+        assert!(!refused.hint.unwrap_or_default().contains("--forget"));
+        // Nor is a bare-metal server, which the account cannot be asked
+        // about: refused at once, and --forget is not offered.
+        let bare_metal = Env {
+            resource: Some(Resource {
+                kind: ResourceKind::BareMetal,
+                ..env().resource.expect("a server")
+            }),
+            ..bought.clone()
+        };
+        for forget in [false, true] {
+            let refused = refuse_delete(&bare_metal, (false, forget), "").expect("refused");
+            assert!(!refused.hint.unwrap_or_default().contains("--forget"));
+        }
+        assert_eq!(asks_account(&bare_metal, false, true), None);
+        // A plain delete of an hourly VPS names --forget for one ended
+        // outside erpc.
+        let refused = refuse_delete(&bought, (false, false), "").expect("refused");
+        assert!(refused.hint.unwrap_or_default().contains("--forget"));
+    }
+
+    /// `delete --forget` of an hourly server never reached: the record
+    /// alone may be stale (the server ended in the dashboard, or from
+    /// another account), so it goes on only when the account signed in to
+    /// does not have it, and is refused while the account still has it or
+    /// cannot be asked.
+    #[test]
+    fn a_forget_of_a_server_never_reached_goes_by_what_the_account_says() {
+        use super::{OnAccount, refuse_unconfirmed};
+        let bought = Env {
+            host: None,
+            ..env()
+        };
+        let scope = " --env staging";
+        let missing = OnAccount::Missing {
+            account: "someone".to_owned(),
+        };
+        assert!(refuse_unconfirmed(&bought, (false, true), &missing, scope).is_none());
+        let there = refuse_unconfirmed(&bought, (false, true), &OnAccount::There, scope)
+            .expect("still on the account");
+        assert!(there.message.contains("100001"), "{}", there.message);
+        assert!(
+            there
+                .hint
+                .unwrap_or_default()
+                .contains("`erpc worker delete --release-server --env staging`")
+        );
+        let unknown = refuse_unconfirmed(&bought, (false, true), &OnAccount::Unknown, scope)
+            .expect("not known");
+        let hint = unknown.hint.unwrap_or_default();
+        assert!(hint.contains("`erpc login`"), "{hint}");
+        assert!(
+            hint.contains("`erpc worker delete --release-server --env staging`"),
+            "{hint}"
+        );
+        // Nothing else is judged here: a release, a reached server, and a
+        // delete without --forget (refused before the account is asked).
+        for (env, flags) in [
+            (&bought, (true, true)),
+            (&bought, (false, false)),
+            (&env(), (false, true)),
+        ] {
+            assert!(refuse_unconfirmed(env, flags, &OnAccount::Unknown, scope).is_none());
+        }
+    }
+
+    /// What `delete --forget` says before the yes of a server never
+    /// reached and missing from the account: it leaves the record unended,
+    /// and the hourly lines, not ended by a plain delete, are named.
+    #[test]
+    fn a_forget_of_a_missing_server_says_it_leaves_the_record_unended() {
+        let bought = Env {
+            host: None,
+            ..env()
+        };
+        let id = UnitId::new("app-prod").expect("id");
+        let said = delete_prompt(&bought, &id, "prod", false, (true, Some("someone")));
+        assert!(said.contains("without ending it"), "{said}");
+        assert!(said.contains("someone"), "{said}");
+        assert!(said.contains("100002"), "{said}");
+        // The server is named once: not among what keeps being charged.
+        assert_eq!(said.matches("100001").count(), 1, "{said}");
+        // Without --forget's answer from the account, the server is said
+        // to keep charging.
+        let said = delete_prompt(&bought, &id, "prod", false, (false, None));
+        assert!(!said.contains("without ending it"), "{said}");
+    }
+
+    /// A server `--forget` agreed missing leaves the record unended: it is
+    /// gone from what is said to be left running.
+    #[test]
+    fn a_forgotten_missing_server_is_gone_and_not_left_running() {
+        use super::{ServerEnd, gone_server};
+        let bought = Env {
+            host: None,
+            ..env()
+        };
+        let gone = gone_server(&bought, &ServerEnd::Gone("someone")).expect("gone");
+        assert_eq!(Some(&gone.server), bought.resource.as_ref());
+        assert_eq!(gone.account, "someone");
+        assert!(gone_server(&bought, &ServerEnd::End).is_none());
+        assert!(gone_server(&Env::default(), &ServerEnd::Gone("someone")).is_none());
     }
 
     #[test]
@@ -2916,6 +3435,501 @@ mod tests {
     }
 
     #[test]
+    fn trades_on_an_app_with_no_trades_api_says_so_and_which_apps_have_one() {
+        let path = "/api/trades/history";
+        let scopes = (" --dir hello-world", " --env default --dir hello-world");
+        // HelloWorld has no such route: a 404, said as that.
+        let refused = super::trades_refused(path, ("HTTP 404", ""), false, scopes);
+        assert_eq!(refused.code, crate::cli::error::Code::Failed);
+        assert!(
+            refused.message.contains("no trades API") && refused.message.contains(path),
+            "{}",
+            refused.message
+        );
+        assert!(
+            !refused.message.contains("did not go through"),
+            "{}",
+            refused.message
+        );
+        let hint = refused.hint.expect("a hint");
+        assert!(
+            hint.contains("--template pumpfun-bot") && hint.contains("hft"),
+            "{hint}"
+        );
+        assert!(
+            hint.contains("erpc worker api --env default --dir hello-world"),
+            "{hint}"
+        );
+        // What the app answered with stays.
+        let refused = super::trades_refused(path, ("HTTP 404", "no route"), false, scopes);
+        assert!(
+            refused.message.ends_with("\nno route"),
+            "{}",
+            refused.message
+        );
+        // Any other refusal is said as `erpc worker api` says it.
+        let refused = super::trades_refused(path, ("HTTP 401", ""), false, scopes);
+        assert!(
+            refused.message.contains("HTTP 401")
+                && refused
+                    .hint
+                    .is_some_and(|h| h.contains("API_TOKEN --dir hello-world")),
+            "{}",
+            refused.message
+        );
+        let refused = super::trades_refused(path, ("HTTP 500", "boom"), true, scopes);
+        assert!(
+            refused.message.contains("did not go through: HTTP 500"),
+            "{}",
+            refused.message
+        );
+    }
+
+    #[test]
+    fn an_ended_server_is_known_by_its_vps_id_and_by_its_host_key_at_its_address() {
+        use crate::ai::vps_access::Ended;
+        const KEY: &str =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+        let mut on_record = env();
+        on_record.host_key = Some(KEY.to_owned());
+        assert_eq!(
+            super::ended_server(&on_record),
+            Some(Ended {
+                vps_id: Some(100_001),
+                at: Some(("203.0.113.10", KEY)),
+                ..Ended::default()
+            })
+        );
+        // A bare-metal server's id is another product's: its host key only.
+        if let Some(r) = on_record.resource.as_mut() {
+            r.kind = ResourceKind::BareMetal;
+        }
+        assert_eq!(
+            super::ended_server(&on_record),
+            Some(Ended {
+                vps_id: None,
+                at: Some(("203.0.113.10", KEY)),
+                ..Ended::default()
+            })
+        );
+        // Never reached: no address or host key, its VPS id alone.
+        on_record.resource = env().resource;
+        on_record.host = None;
+        on_record.host_key = None;
+        assert_eq!(
+            super::ended_server(&on_record),
+            Some(Ended {
+                vps_id: Some(100_001),
+                at: None,
+                ..Ended::default()
+            })
+        );
+        // No ERPC server on record: nothing was ended.
+        on_record.resource = None;
+        assert_eq!(super::ended_server(&on_record), None);
+    }
+
+    /// A server's stand-in: what it was asked, and the answer it gives.
+    struct Asked {
+        heard: std::cell::RefCell<Vec<(Option<u16>, String)>>,
+        answer: &'static str,
+    }
+
+    impl super::Runs for Asked {
+        fn run_given(
+            &self,
+            command: &erpc_ssh::RemoteCommand,
+            input: &[u8],
+        ) -> Result<Vec<u8>, crate::cli::error::CliError> {
+            let port = match command {
+                erpc_ssh::RemoteCommand::Worker(super::Worker::Api { port }) => Some(*port),
+                _ => None,
+            };
+            self.heard
+                .borrow_mut()
+                .push((port, String::from_utf8_lossy(input).into_owned()));
+            Ok(self.answer.as_bytes().to_vec())
+        }
+    }
+
+    impl super::Runs for &Asked {
+        fn run_given(
+            &self,
+            command: &erpc_ssh::RemoteCommand,
+            input: &[u8],
+        ) -> Result<Vec<u8>, crate::cli::error::CliError> {
+            (**self).run_given(command, input)
+        }
+    }
+
+    /// `erpc worker api` and `trades` on an environment kept in the ERPC
+    /// account: the server is the one the account names, reached with what
+    /// it says of it, and erpc.toml, which names no server, is not read for
+    /// it; the app's port and secrets are erpc.toml's.
+    #[test]
+    fn api_on_an_environment_kept_in_the_account_asks_the_server_the_account_names() {
+        const KEY: &str =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+        let dir = tempfile::tempdir().expect("dir");
+        let toml = dir.path().join("erpc.toml");
+        std::fs::write(
+            &toml,
+            "name = \"hello-world\"\nchain = \"solana\"\n[run]\nport = 3000\n\
+             [env.default]\naccount = true\n",
+        )
+        .expect("erpc.toml");
+        let app = crate::worker::App::at(dir.path(), "default");
+        let mut manifest = erpc_worker::manifest::Manifest::load(&toml).expect("read");
+        manifest.env.insert(
+            "default".to_owned(),
+            Env {
+                host: Some("203.0.113.10".to_owned()),
+                host_key: Some(KEY.to_owned()),
+                ..Env::default()
+            },
+        );
+        let record = serde_json::from_value(json!({
+            "name": "default", "revision": 7, "factsFormat": 2,
+            "facts": { "desiredCores": null, "host": "203.0.113.10", "sshUser": null,
+                "sshPort": null, "hostKey": KEY,
+                "firewall": { "sshAllow": [], "appAllow": [] }, "starting": {}, "backup": null },
+            "servers": [], "desiredCores": null, "activeCores": 2, "coreOptions": [],
+            "lines": [], "refStates": { "backup": null }, "deployed": null, "deployedApp": null,
+            "updatedAt": "2026-10-29T15:40:37.000Z"
+        }))
+        .expect("an environment");
+        let kept = crate::worker::account::Kept {
+            manifest,
+            record,
+            app_id: "6f1c2b9e-4d3a-4e8b-9a71-2c5d8e0f4b13".to_owned(),
+            uid: "user".to_owned(),
+        };
+        let server = Asked {
+            heard: std::cell::RefCell::new(Vec::new()),
+            answer: "{\"message\":\"Hello, World!\"}\n200",
+        };
+        let outcome = super::request_with(
+            &app,
+            Some(&kept),
+            ("GET", "/", None),
+            super::api_refused,
+            |_, env: &Env| {
+                assert_eq!(env.host.as_deref(), Some("203.0.113.10"));
+                Ok(&server)
+            },
+        );
+        match outcome {
+            crate::account::commands::Outcome::Done(body) => {
+                assert_eq!(body, "{\"message\":\"Hello, World!\"}");
+            }
+            _ => panic!("not answered"),
+        }
+        let heard = server.heard.borrow();
+        assert_eq!(heard.len(), 1);
+        assert_eq!(heard[0].0, Some(3000));
+        assert!(
+            heard[0].1.contains("url = \"http://127.0.0.1:3000/\"")
+                && !heard[0].1.contains("Authorization"),
+            "{}",
+            heard[0].1
+        );
+        drop(heard);
+        // Without what the account says, erpc.toml names no server: refused
+        // by name, and nothing is reached.
+        let outcome = super::request_with(
+            &app,
+            None,
+            ("GET", "/", None),
+            super::api_refused,
+            |_, _: &Env| -> Result<&Asked, crate::cli::error::CliError> { panic!("not reached") },
+        );
+        match outcome {
+            crate::account::commands::Outcome::Error(e) => assert!(
+                e.message.contains("does not work on such an environment"),
+                "{}",
+                e.message
+            ),
+            _ => panic!("not refused"),
+        }
+    }
+
+    #[test]
+    fn a_release_forgets_the_pins_only_of_a_server_it_ended_whatever_else_failed() {
+        let env = env();
+        // Nothing ended: a plain delete, or an end that failed.
+        assert_eq!(super::ended_pins(&env, &super::Released::default()), None);
+        let failed = super::Released {
+            failed: vec!["ERPC Worker 100001: refused".to_owned()],
+            ..super::Released::default()
+        };
+        assert_eq!(super::ended_pins(&env, &failed), None);
+        // Missing from the account and only taken off the record: not ended
+        // by this delete.
+        let gone = super::Released {
+            server_gone: Some(super::GoneServer {
+                server: env.resource.clone().expect("a server"),
+                account: "another".to_owned(),
+            }),
+            ..super::Released::default()
+        };
+        assert_eq!(super::ended_pins(&env, &gone), None);
+        // Ended, with a line that could not be: its pins go all the same.
+        let ended = super::Released {
+            server: Some(json!({ "done": true })),
+            failed: vec!["gRPC line 100002: refused".to_owned()],
+            ..super::Released::default()
+        };
+        assert_eq!(
+            super::ended_pins(&env, &ended),
+            Some(crate::ai::vps_access::Ended {
+                vps_id: Some(100_001),
+                at: None,
+                ..crate::ai::vps_access::Ended::default()
+            })
+        );
+    }
+
+    const PIN_KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+
+    /// An app whose environment prod runs on hourly ERPC VPS 100001 at
+    /// 203.0.113.10, and the host keys pinned at a first login: that VPS's,
+    /// and another's. Its gRPC line is added as the delete reads it.
+    struct Deleting {
+        dir: tempfile::TempDir,
+        toml: std::path::PathBuf,
+        hosts: std::path::PathBuf,
+    }
+
+    impl Deleting {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("dir");
+            let toml = dir.path().join("erpc.toml");
+            std::fs::write(
+                &toml,
+                format!(
+                    "name = \"bot\"\nchain = \"solana\"\n[run]\nport = 3000\n\
+                     [env.prod]\nhost = \"203.0.113.10\"\nhost_key = \"{PIN_KEY}\"\n\
+                     resource = {{ kind = \"vps\", id = \"100001\", hourly = true }}\n"
+                ),
+            )
+            .expect("erpc.toml");
+            let hosts = dir.path().join("vps_hosts.json");
+            let pin = |vps_id: i64| {
+                json!({ "hostKey": PIN_KEY, "user": "root", "port": 22, "vpsId": vps_id,
+                    "keyOnly": true })
+            };
+            let pins = json!({ "203.0.113.10": pin(100_001), "203.0.113.20": pin(100_009) });
+            std::fs::write(&hosts, pins.to_string()).expect("pinned");
+            Self { dir, toml, hosts }
+        }
+
+        fn pinned(&self) -> Vec<String> {
+            let text = std::fs::read_to_string(&self.hosts).expect("read");
+            let pins: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&text).expect("pins");
+            pins.keys().cloned().collect()
+        }
+
+        /// The rest of a delete of prod with `--release-server`, the worker
+        /// removed from its server and `released` as the release left it.
+        async fn settle(
+            &self,
+            released: &super::Released,
+        ) -> Result<(serde_json::Value, String), crate::cli::error::CliError> {
+            let app = crate::worker::App::at(self.dir.path(), "prod");
+            let m = erpc_worker::manifest::Manifest::load(&self.toml).expect("read");
+            let id = UnitId::new(&m.unit_id("prod")).expect("an id");
+            let settling = super::Settling {
+                app: &app,
+                path: &self.toml,
+                name: "bot",
+                id: &id,
+                env: Env {
+                    lines: vec![Line {
+                        kind: LineKind::Grpc,
+                        id: "100002".to_owned(),
+                        endpoint: String::new(),
+                        hourly: true,
+                        sources: Vec::new(),
+                    }],
+                    ..m.env("prod").expect("prod").clone()
+                },
+                forgotten: Vec::new(),
+                removal: super::Removal::Done,
+                backup: (Vec::new(), None),
+                release_server: true,
+                hosts: Ok(self.hosts.clone()),
+            };
+            super::settle(
+                settling,
+                released,
+                &crate::node::common::Say { quiet: true },
+            )
+            .await
+        }
+
+        /// The rest of a plain `delete --forget` of prod as if its server
+        /// had never been reached, with `released` as the delete left it.
+        async fn settle_forget(
+            &self,
+            released: &super::Released,
+        ) -> Result<(serde_json::Value, String), crate::cli::error::CliError> {
+            let app = crate::worker::App::at(self.dir.path(), "prod");
+            let m = erpc_worker::manifest::Manifest::load(&self.toml).expect("read");
+            let id = UnitId::new(&m.unit_id("prod")).expect("an id");
+            let settling = super::Settling {
+                app: &app,
+                path: &self.toml,
+                name: "bot",
+                id: &id,
+                env: Env {
+                    host: None,
+                    host_key: None,
+                    ..m.env("prod").expect("prod").clone()
+                },
+                forgotten: Vec::new(),
+                removal: super::Removal::NoHost,
+                backup: (Vec::new(), None),
+                release_server: false,
+                hosts: Ok(self.hosts.clone()),
+            };
+            super::settle(
+                settling,
+                released,
+                &crate::node::common::Say { quiet: true },
+            )
+            .await
+        }
+    }
+
+    /// A plain `delete --forget` of a server never reached that the person
+    /// agreed is missing from the account: the environment leaves the
+    /// record, the server is said to leave it unended, and it is not said
+    /// to be left running or charged; no host-key pin is touched.
+    #[tokio::test]
+    async fn a_forget_of_a_server_missing_from_the_account_leaves_the_record_unended() {
+        let d = Deleting::new();
+        let m = erpc_worker::manifest::Manifest::load(&d.toml).expect("read");
+        let released = super::Released {
+            server_gone: Some(super::GoneServer {
+                server: m
+                    .env("prod")
+                    .expect("prod")
+                    .resource
+                    .clone()
+                    .expect("a server"),
+                account: "someone".to_owned(),
+            }),
+            ..super::Released::default()
+        };
+        let (answer, text) = d.settle_forget(&released).await.expect("forgotten");
+        assert!(text.contains("someone"), "{text}");
+        assert!(text.contains("it was not ended"), "{text}");
+        assert!(!text.contains("still runs"), "{text}");
+        assert_eq!(answer["server_left_running"], serde_json::Value::Null);
+        assert_eq!(answer["removal"], "no_server_on_record");
+        assert_eq!(answer["erpc_toml"], true);
+        let m = erpc_worker::manifest::Manifest::load(&d.toml).expect("read");
+        assert!(m.env("prod").is_err(), "prod is off the record");
+        let mut pinned = d.pinned();
+        pinned.sort();
+        assert_eq!(pinned, ["203.0.113.10", "203.0.113.20"]);
+    }
+
+    /// What a release that ended the server and the line answers with.
+    fn all_ended() -> super::Released {
+        super::Released {
+            server: Some(json!({ "done": true })),
+            lines: vec![json!({ "done": true })],
+            ..super::Released::default()
+        }
+    }
+
+    /// The same, with the line not ended.
+    fn line_left() -> super::Released {
+        super::Released {
+            server: Some(json!({ "done": true })),
+            failed: vec!["gRPC line 100002: refused".to_owned()],
+            lines_failed: vec!["100002".to_owned()],
+            ..super::Released::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_delete_that_ended_the_server_forgets_its_pin_and_no_other() {
+        let d = Deleting::new();
+        let (answer, text) = d.settle(&all_ended()).await.expect("deleted");
+        assert_eq!(d.pinned(), ["203.0.113.20"]);
+        assert_eq!(answer["hosts_error"], serde_json::Value::Null);
+        assert!(!text.contains("vps_hosts.json"), "{text}");
+        // The environment is put away.
+        let after = erpc_worker::manifest::Manifest::load(&d.toml).expect("read");
+        assert!(!after.env.contains_key("prod"));
+        // Nothing ended: no pin goes.
+        let d = Deleting::new();
+        let nothing = super::Released {
+            lines: vec![json!({ "done": true })],
+            ..super::Released::default()
+        };
+        d.settle(&nothing).await.expect("deleted");
+        assert_eq!(d.pinned(), ["203.0.113.10", "203.0.113.20"]);
+    }
+
+    #[tokio::test]
+    async fn a_pin_file_that_cannot_be_read_is_said_in_the_text_and_the_json() {
+        let d = Deleting::new();
+        std::fs::write(&d.hosts, "{ not json").expect("written");
+        let (answer, text) = d.settle(&all_ended()).await.expect("deleted");
+        assert!(
+            answer["hosts_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("vps_hosts.json")),
+            "{answer}"
+        );
+        assert!(
+            text.contains("warning:")
+                && text.contains("vps_hosts.json")
+                && text.contains("203.0.113.10"),
+            "{text}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&d.hosts).expect("read"),
+            "{ not json"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delete_that_stops_on_a_line_forgets_the_ended_servers_pin_and_says_so() {
+        // The server ended and the line did not: what is left stays on
+        // record, and the server's pin has gone all the same.
+        let d = Deleting::new();
+        let e = d.settle(&line_left()).await.expect_err("left");
+        assert_eq!(d.pinned(), ["203.0.113.20"]);
+        let details = e.details.expect("details");
+        assert_eq!(details["hosts_error"], serde_json::Value::Null);
+        let after = std::fs::read_to_string(&d.toml).expect("read");
+        assert!(after.contains("[env.prod]"), "{after}");
+        // A pin file that cannot be read: in the error's details.
+        let d = Deleting::new();
+        std::fs::write(&d.hosts, "{ not json").expect("written");
+        let e = d.settle(&line_left()).await.expect_err("left");
+        let details = e.details.expect("details");
+        assert!(
+            details["hosts_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("vps_hosts.json")),
+            "{details}"
+        );
+    }
+
+    #[test]
+    fn a_restart_nobody_said_yes_to_says_nothing_was_restarted() {
+        assert_eq!(super::start_refused(false), "nothing was started");
+        assert_eq!(super::start_refused(true), "nothing was restarted");
+    }
+
+    #[test]
     fn the_status_says_the_accounts_list_when_it_has_it_and_the_record_when_not() {
         use serde_json::json;
         let env = env();
@@ -3065,8 +4079,12 @@ mod tests {
             host: None,
             ..env()
         };
-        let refused = refuse_delete(&bought, false, scope).expect("refused");
+        let refused = refuse_delete(&bought, (false, false), scope).expect("refused");
         let hint = refused.hint.unwrap_or_default();
+        assert!(
+            hint.contains("`erpc worker delete --forget --env staging --dir app`"),
+            "{hint}"
+        );
         assert!(
             hint.contains("`erpc worker deploy --env staging --dir app`"),
             "{hint}"
@@ -3706,6 +4724,13 @@ mod tests {
             "a plain delete"
         );
         assert_eq!(asks_account(&reached, false, true), None, "a plain delete");
+        // A plain --forget asks of a server never reached: the record
+        // alone would keep it, charged, though it may have ended.
+        assert_eq!(
+            asks_account(&never_reached, false, true),
+            never_reached.resource.as_ref()
+        );
+        assert_eq!(asks_account(&not_hourly, false, true), None);
         assert_eq!(asks_account(&not_hourly, true, false), None);
         assert_eq!(asks_account(&Env::default(), true, true), None);
     }

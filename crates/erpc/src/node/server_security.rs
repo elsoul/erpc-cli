@@ -563,7 +563,8 @@ impl Posture {
 
 /// How the check logs in to `rental` at `address`, from `identity` (the
 /// key erpc logs in with) and the host key it checks: `--host-key` with
-/// `--ssh-user`, else erpc's pin of this VPS from `pinned`. When it cannot,
+/// `--ssh-user`, else erpc's pin of this VPS (or of the server kept in the
+/// ERPC account at its address) from `pinned`. When it cannot,
 /// a line for each piece it lacks. Read on this machine only: nothing
 /// reaches the server or the account.
 fn login(
@@ -1301,6 +1302,46 @@ mod tests {
             assert_eq!(asked.len(), 1);
             assert!(asked[0].contains("authorized to assess"), "{}", asked[0]);
         }
+    }
+
+    /// A VPS whose environment is kept in the ERPC account was pinned by
+    /// `erpc worker deploy --new-server` with VPS id 0 and the account's id
+    /// of it: the check logs in to it with that pin, found at the address
+    /// the account lists, with no `--host-key`. A bare-metal rental at that
+    /// address still takes no pin.
+    #[test]
+    fn an_account_servers_pin_at_the_listed_address_logs_the_check_in() {
+        let machine = LoginFixture::new();
+        let pins = machine.dir.path().join("account_hosts.json");
+        std::fs::write(
+            &pins,
+            json!({"203.0.113.20": {"hostKey": HOST_KEY, "user": "ubuntu", "port": 22,
+                "vpsId": 0, "accountServer": "0b8e7c52-91d4-4f6a-8e23-7d1a5c9b3e60",
+                "keyOnly": true}})
+            .to_string(),
+        )
+        .expect("pins");
+        let address: std::net::Ipv4Addr = "203.0.113.20".parse().expect("address");
+        let login = |kind| {
+            super::login(
+                (super::Server { kind, id: 12 }, address),
+                None,
+                crate::ai::vps_access::security_identity_from(
+                    Some(&machine.dir.path().join("config.toml")),
+                    Some(&machine.home(true)),
+                    None,
+                ),
+                |ip, id| crate::ai::vps_access::security_pin_at(&pins, ip, id),
+            )
+        };
+        let target = login(Kind::Vps).expect("logs in");
+        assert_eq!(
+            (target.host.as_str(), target.port, target.user.as_str()),
+            ("203.0.113.20", 22, "ubuntu")
+        );
+        assert_eq!(target.host_key.to_openssh(), HOST_KEY);
+        let missing = login(Kind::BareMetal).expect_err("no pin for bare metal");
+        assert!(missing.contains("--host-key"), "{missing}");
     }
 
     #[test]

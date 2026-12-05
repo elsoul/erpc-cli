@@ -74,7 +74,7 @@ impl Live<'_> {
             &self.pending.original.host_identity.public,
         )?;
         if canonical.expose_secret() != backup.key.expose_secret()
-            || format!("{:x}", Sha256::digest(canonical.expose_secret().as_bytes()))
+            || base16ct::lower::encode_string(&Sha256::digest(canonical.expose_secret().as_bytes()))
                 != backup.sha256
         {
             return Err("original stored custody digest differs".into());

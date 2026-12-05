@@ -123,12 +123,12 @@ pub fn helper_profile() -> Result<Vec<String>, String> {
 /// # Errors
 /// Refuses an incomplete embedded profile.
 pub fn helper_hash() -> Result<String, String> {
-    use sha2::Sha256;
+    use sha2::{Digest as _, Sha256};
     let mut hash = Sha256::new();
     for content in helper_files()?.values() {
         hash.update(content);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(base16ct::lower::encode_string(&hash.finalize()))
 }
 
 /// Canonical external trust check before any carried sibling module is imported.
@@ -209,14 +209,15 @@ impl RemoteSigner {
 /// # Errors
 /// Refuses another CA digest, private material, multiple certificates or malformed DER.
 pub fn qualify_ca(profile: &RemoteSigner, raw: &str) -> Result<(), &'static str> {
-    use sha2::Sha256;
+    use sha2::{Digest as _, Sha256};
     profile.validate()?;
     if raw.len() > 65536
         || !raw.starts_with("-----BEGIN CERTIFICATE-----\n")
         || !raw.trim_end().ends_with("-----END CERTIFICATE-----")
         || raw.matches("-----BEGIN CERTIFICATE-----").count() != 1
         || raw.matches("-----END CERTIFICATE-----").count() != 1
-        || format!("{:x}", Sha256::digest(raw.as_bytes())) != profile.server_ca_sha256
+        || base16ct::lower::encode_string(&Sha256::digest(raw.as_bytes()))
+            != profile.server_ca_sha256
     {
         return Err("supplied public signer CA differs from its original qualification");
     }

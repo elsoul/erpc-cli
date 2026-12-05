@@ -107,10 +107,10 @@ class Upgrade(unittest.TestCase):
     def test_actual_ansible_task_templates_the_explicit_request_into_the_real_controller(self):
         try:
             from ansible.parsing.dataloader import DataLoader
-            from ansible.template import Templar
+            from ansible.template import Templar, trust_as_template
         except ImportError:self.skipTest('qualified Ansible runtime is tested separately')
         path=Path(__file__).resolve().parents[1]/'templates/ansible/solana-native/upgrade-source-authority.yml'
-        loader=DataLoader();task=loader.load_from_file(str(path))[0]['tasks'][0]
+        loader=DataLoader();task=loader.load_from_file(str(path),trusted_as_template=True)[0]['tasks'][0]
         request={'action':'upgrade-source-authority','contract':self.contract,'original_client_record':self.document}
         variables={'playbook_dir':str(path.parent),'solana_native_loader':'inert external loader','solana_native_request':request}
         rendered=Templar(loader=loader,variables=variables).template(task['ansible.builtin.command'])
