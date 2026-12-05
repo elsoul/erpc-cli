@@ -65,7 +65,7 @@ export function isDependencyPr(pr, { authors, headPrefixes }, repository) {
  * @param {import("../../src/github.mjs").GitHub} gh
  * @param {{ authors: string[], headPrefixes: string[] }} config
  */
-export async function collect(gh, config) {
+export async function collect(gh, config, { sleep = wait } = {}) {
   if (config.authors.length === 0) throw new Error("no PR authors configured (input pr-authors)");
   const repo = await gh.get(gh.repo(""));
   const base = repo.default_branch;
@@ -78,8 +78,10 @@ export async function collect(gh, config) {
   if (!Array.isArray(fixRefs)) throw new Error("GitHub did not answer a list of fix branches");
 
   const prs = [];
+  // One waiting budget for the whole run: at most a minute of the job's ten, however many PRs wait.
+  const budget = { ms: MAX_MERGEABLE_WAIT_MS };
   for (const summary of matching.slice(0, MAX_PRS)) {
-    prs.push(await collectOne(gh, summary.number, base));
+    prs.push(await collectOne(gh, summary.number, base, { sleep, budget }));
   }
   return {
     task: "dependency-prs",
@@ -95,8 +97,27 @@ export async function collect(gh, config) {
   };
 }
 
-async function collectOne(gh, number, base) {
-  const pr = await gh.get(gh.repo(`/pulls/${number}`));
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const MAX_MERGEABLE_WAIT_MS = 60_000;
+
+/**
+ * The PR, read again while GitHub is still computing whether it merges:
+ * until it has, a read answers `mergeable: null`, which would keep the PR
+ * out of the fix candidates.
+ */
+export async function readPr(gh, number, { sleep = wait, delays = [2000, 4000, 8000], budget = { ms: Infinity } } = {}) {
+  let pr = await gh.get(gh.repo(`/pulls/${number}`));
+  for (const ms of delays) {
+    if (pr.mergeable !== null || budget.ms < ms) break;
+    budget.ms -= ms;
+    await sleep(ms);
+    pr = await gh.get(gh.repo(`/pulls/${number}`));
+  }
+  return pr;
+}
+
+async function collectOne(gh, number, base, { sleep, budget }) {
+  const pr = await readPr(gh, number, { sleep, budget });
   const compare = await gh.get(
     gh.repo(`/compare/${encodeURIComponent(base)}...${pr.head.sha}`),
   );
