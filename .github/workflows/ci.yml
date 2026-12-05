@@ -33,8 +33,9 @@ env:
 # dependabot/, renovate/ or maintenance-fix/ branch. The App's fix branches
 # carry a dependency update plus model-written code. A merge queue run
 # (merge_group) stays there too: it tests what an approved pull request
-# brings, whoever wrote it. The runners refuse the same jobs themselves and
-# end them before their first step.
+# brings, whoever wrote it. The runners refuse a fork's and a
+# dependency-update bot's jobs themselves and end them before their first
+# step.
 #
 # This routing is not a guard: a fork's pull request can rewrite runs-on. A
 # run from an outside contributor's fork waits for a maintainer's approval,
