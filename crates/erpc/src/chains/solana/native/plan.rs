@@ -80,7 +80,7 @@ fn compare(
     )?;
     let target = json!({"network":node.contract.network,"mode":mode,"identity":identity,
         "version":source.version,"commit":source.commit,"helper_revision":native::helper_revision()?,
-        "catalog_sha256":format!("{:x}",Sha256::digest(native::file("node/catalog.json").ok_or("native catalog missing")?))});
+        "catalog_sha256":base16ct::lower::encode_string(&Sha256::digest(native::file("node/catalog.json").ok_or("native catalog missing")?))});
     let access = json!({"rpc":desired.rpc_allow,"management":desired.management_allow});
     let approved = &observed["approved"];
     let pending = &observed["pending"];

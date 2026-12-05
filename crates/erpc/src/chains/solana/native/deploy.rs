@@ -191,7 +191,7 @@ impl Driver for Remote<'_> {
         let body = self.body(
             "firewall-prepare",
             json!({"intent":intent,"access":self.access()?,
-            "source_sha256":format!("{:x}",Sha256::digest(erpc_ops::RPC_FIREWALL))}),
+            "source_sha256":base16ct::lower::encode_string(&Sha256::digest(erpc_ops::RPC_FIREWALL))}),
         )?;
         let bundle = node::request_bundle(self.node, &body)?;
         let run = erpc_ops::run::start(self.session, &bundle, "ansible/solana-native/firewall.yml")

@@ -303,7 +303,8 @@ fn candidate(
     };
     // A public operation ID; no signer key or operational credential is generated.
     let nonce = erpc_ops::run::new_run_id().map_err(|e| e.to_string())?;
-    let intent = format!("{:x}", Sha256::digest(nonce.as_str().as_bytes()))[..32].to_owned();
+    let intent =
+        base16ct::lower::encode_string(&Sha256::digest(nonce.as_str().as_bytes()))[..32].to_owned();
     let reference = store
         .resolve_solana_migration_identity(&source)
         .map_err(|e| e.to_string())?;

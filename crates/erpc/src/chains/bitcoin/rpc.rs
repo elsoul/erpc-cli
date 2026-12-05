@@ -100,7 +100,7 @@ fn request(node: &BitcoinRpc, network: Network, action: &str) -> Result<Value, S
     .map_err(|_| "cannot encode original Bitcoin host binding")?;
     Ok(
         json!({"owner":owner(node)?,"network":network.name(),"storage":node.storage,"prune_mib":node.prune_mib,
-        "action":action,"host_binding":format!("{:x}",Sha256::digest(binding)),
+        "action":action,"host_binding":base16ct::lower::encode_string(&Sha256::digest(binding)),
         "pin":{"version":version.as_str(),"commit":node.commit,"sha256":node.sha256,"platform":platform.target()}}),
     )
 }
@@ -207,10 +207,9 @@ fn deployment_request(
     getrandom::fill(&mut bytes).map_err(|_| "cannot create Bitcoin deployment intent")?;
     let mut value = request(node, network, "authorize")?;
     value["intent"] = json!(format!("{:032x}", u128::from_be_bytes(bytes)));
-    value["controller_sha256"] = json!(format!(
-        "{:x}",
-        sha2::Sha256::digest(erpc_chain_bitcoin::CONTROLLER.as_bytes())
-    ));
+    value["controller_sha256"] = json!(base16ct::lower::encode_string(&sha2::Sha256::digest(
+        erpc_chain_bitcoin::CONTROLLER.as_bytes()
+    )));
     let account = |field: &str| {
         before[field]
             .as_u64()

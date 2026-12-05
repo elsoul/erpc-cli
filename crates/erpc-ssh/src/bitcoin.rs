@@ -8,7 +8,7 @@ const SOURCE_SHA256: &str = "b1a33f7b30f52600e19dd5b1ab8ab0b652ee31f102e172b872c
 fn qualified(source: &'static str) -> bool {
     use sha2::Digest as _;
     source.len() <= 524_288
-        && format!("{:x}", sha2::Sha256::digest(source.as_bytes())) == SOURCE_SHA256
+        && base16ct::lower::encode_string(&sha2::Sha256::digest(source.as_bytes())) == SOURCE_SHA256
 }
 
 /// Frame the exact public controller followed by its bounded public JSON request.
@@ -58,7 +58,7 @@ mod tests {
         const SOURCE: &str = "import json,sys\nprint(json.dumps({'input':sys.stdin.read(),'literal':\"$HOME `id`\"}))\n";
         assert!(super::input(SOURCE, b"request").is_err());
         assert!(!super::control(SOURCE).contains("/usr/bin/python3"));
-        let digest = format!("{:x}", sha2::Sha256::digest(SOURCE.as_bytes()));
+        let digest = base16ct::lower::encode_string(&sha2::Sha256::digest(SOURCE.as_bytes()));
         let command = super::loader(SOURCE.len(), &digest);
         assert!(command.encode_utf16().count() < 1024);
         for changed in [false, true] {

@@ -32,7 +32,7 @@ pub(crate) fn contract(node: &ArcValidatorNode, network: &str) -> Result<Contrac
         public_key: node.signing_public_key.clone(),
         peer_public_key: node.consensus_public_key.clone(),
         controller: node.controller.clone(),
-        host_binding: format!("{:x}", Sha256::digest(node.host_key.as_bytes())),
+        host_binding: base16ct::lower::encode_string(&Sha256::digest(node.host_key.as_bytes())),
     };
     value.validate()?;
     Ok(value)

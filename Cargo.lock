@@ -836,6 +836,7 @@ name = "erpc"
 version = "0.1.0-rc.10"
 dependencies = [
  "aws-lc-rs",
+ "base16ct",
  "base64 0.23.1",
  "clap",
  "clap_complete",
@@ -882,7 +883,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "signal-hook",
  "tempfile",
  "tokio",
@@ -942,7 +943,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -954,6 +955,7 @@ dependencies = [
 name = "erpc-chain"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-auth",
  "erpc-chain-hyperliquid",
  "erpc-chain-monad",
@@ -964,7 +966,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",
@@ -974,6 +976,7 @@ dependencies = [
 name = "erpc-chain-arc"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "base64 0.23.1",
  "ed25519-dalek",
  "erpc-auth",
@@ -985,7 +988,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sha3",
  "thiserror 2.0.21",
  "tokio",
@@ -1001,7 +1004,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -1027,7 +1030,7 @@ dependencies = [
  "erpc-core",
  "include_dir",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sha3",
 ]
 
@@ -1035,13 +1038,14 @@ dependencies = [
 name = "erpc-chain-eth"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "blst",
  "erpc-core",
  "include_dir",
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -1050,12 +1054,13 @@ dependencies = [
 name = "erpc-chain-hyperliquid"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "include_dir",
  "k256",
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sha3",
  "zeroize",
 ]
@@ -1071,7 +1076,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sha3",
  "zeroize",
 ]
@@ -1106,24 +1111,26 @@ dependencies = [
 name = "erpc-chain-nitro"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-core",
  "include_dir",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]
 name = "erpc-chain-op"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-chain-rollup",
  "erpc-core",
  "include_dir",
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
 ]
 
@@ -1131,11 +1138,12 @@ dependencies = [
 name = "erpc-chain-polygon"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-core",
  "include_dir",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "toml",
 ]
 
@@ -1166,7 +1174,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1177,10 +1185,11 @@ dependencies = [
 name = "erpc-chain-solana-native"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "include_dir",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -1207,7 +1216,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -1227,11 +1236,12 @@ version = "0.1.0-rc.10"
 name = "erpc-ops"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "erpc-ssh",
  "flate2",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tar",
  "thiserror 2.0.21",
 ]
@@ -1249,7 +1259,7 @@ name = "erpc-skills"
 version = "0.1.0-rc.10"
 dependencies = [
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
 ]
 
@@ -1257,9 +1267,10 @@ dependencies = [
 name = "erpc-ssh"
 version = "0.1.0-rc.10"
 dependencies = [
+ "base16ct",
  "base64 0.23.1",
  "flate2",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",
@@ -1286,7 +1297,7 @@ dependencies = [
  "include_dir",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "toml",
  "toml_edit",
  "zeroize",
@@ -1305,7 +1316,7 @@ dependencies = [
  "reqwest",
  "rustix",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "signal-hook",
  "tempfile",
  "tokio",

@@ -128,7 +128,7 @@ impl Network {
         if !bytes.is_ascii() {
             return Err("reviewed Polygon metadata must be ASCII".into());
         }
-        Ok(format!("{:x}", Sha256::digest(bytes)))
+        Ok(base16ct::lower::encode_string(&Sha256::digest(bytes)))
     }
 
     /// Select a supported host architecture before any download or mutation.

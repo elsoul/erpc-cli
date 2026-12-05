@@ -53,7 +53,7 @@ pub(crate) fn request(node: &Node, network: Network, action: &str) -> Result<Val
     let identity = serde_json::to_vec(&(&node.management_allow, node.ssh_port))
         .map_err(|_| "cannot encode BSC configuration identity")?;
     Ok(
-        json!({"owner":owner(node)?,"network":network.name(),"role":if node.is_validator() { "validator" } else { "rpc" },"operator":node.operator(),"version":node.version,"commit":node.commit,"platform":node.platform,"storage":node.storage,"snapshot":node.snapshot,"action":action,"config_id":format!("{:x}",Sha256::digest(identity))}),
+        json!({"owner":owner(node)?,"network":network.name(),"role":if node.is_validator() { "validator" } else { "rpc" },"operator":node.operator(),"version":node.version,"commit":node.commit,"platform":node.platform,"storage":node.storage,"snapshot":node.snapshot,"action":action,"config_id":base16ct::lower::encode_string(&Sha256::digest(identity))}),
     )
 }
 
@@ -156,7 +156,7 @@ fn helper_sha() -> Result<String, String> {
         );
     }
     hash.update(erpc_chain_bsc::CATALOG_BYTES);
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(base16ct::lower::encode_string(&hash.finalize()))
 }
 fn systemd_control() -> Result<String, String> {
     erpc_ssh::python::systemd_command(&format!(

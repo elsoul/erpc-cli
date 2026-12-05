@@ -10,10 +10,9 @@ use sha2::{Digest as _, Sha256};
 /// Bind the original SSH destination and pinned public host key.
 #[must_use]
 pub fn host_binding(address: &str, user: &str, port: u16, host_key: &str) -> String {
-    format!(
-        "{:x}",
-        Sha256::digest(format!("{address}\0{user}\0{port}\0{host_key}").as_bytes())
-    )
+    base16ct::lower::encode_string(&Sha256::digest(
+        format!("{address}\0{user}\0{port}\0{host_key}").as_bytes(),
+    ))
 }
 
 /// Public, compiled publisher catalog.

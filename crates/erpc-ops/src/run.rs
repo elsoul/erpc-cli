@@ -162,8 +162,8 @@ pub fn start(session: &Session, bundle: &Built, play: &str) -> Result<RunId, Run
         .map_err(|e| RunError::Invalid(e.to_string()))?;
     let prepared = RunPrepare::new(
         &start,
-        &format!("{:x}", Sha256::digest(NODE_RUN_SH)),
-        &format!("{:x}", Sha256::digest(RUN_FILES)),
+        &base16ct::lower::encode_string(&Sha256::digest(NODE_RUN_SH)),
+        &base16ct::lower::encode_string(&Sha256::digest(RUN_FILES)),
     )
     .map_err(|e| RunError::Invalid(e.to_string()))?;
     session.run(

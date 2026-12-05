@@ -111,7 +111,7 @@ pub(crate) fn request(node: &HyperliquidNode, action: &str, intent: &str) -> Res
     Ok(
         json!({"action":action,"contract":node.contract,"policy":policy,"intent":intent,"target":{
         "id":profile["supervisor"]["id"],"sha256":profile["supervisor"]["sha256"],"signed_at":profile["supervisor"]["signed_at"],
-        "helper_sha":format!("{:x}",helper.finalize()),"config_id":format!("{:x}",Sha256::digest(policy.to_string().as_bytes()))}}),
+        "helper_sha":base16ct::lower::encode_string(&helper.finalize()),"config_id":base16ct::lower::encode_string(&Sha256::digest(policy.to_string().as_bytes()))}}),
     )
 }
 pub(crate) fn control(session: &Session, value: &Value) -> Result<Value, String> {

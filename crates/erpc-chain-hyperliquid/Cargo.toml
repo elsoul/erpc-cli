@@ -17,6 +17,7 @@ k256.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+base16ct.workspace = true
 sha2.workspace = true
 sha3.workspace = true
 zeroize.workspace = true

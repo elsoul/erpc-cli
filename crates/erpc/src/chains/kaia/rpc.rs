@@ -52,7 +52,7 @@ pub(crate) fn request(node: &Node, network: Network, action: &str) -> Result<Val
     }
     let identity = serde_json::to_vec(&(&node.management_allow, node.ssh_port))
         .map_err(|_| "cannot encode Kaia configuration identity")?;
-    let mut value = json!({"owner":owner(node)?,"network":network.name(),"role":"rpc","version":node.version,"commit":node.commit,"platform":node.platform,"storage":node.storage,"snapshot":node.snapshot,"genesis":node.genesis,"image":node.image,"action":action,"config_id":format!("{:x}",Sha256::digest(identity))});
+    let mut value = json!({"owner":owner(node)?,"network":network.name(),"role":"rpc","version":node.version,"commit":node.commit,"platform":node.platform,"storage":node.storage,"snapshot":node.snapshot,"genesis":node.genesis,"image":node.image,"action":action,"config_id":base16ct::lower::encode_string(&Sha256::digest(identity))});
     if let Node::Validator(cell) = node {
         value["role"] = json!("validator");
         for (key, field) in [
@@ -66,21 +66,18 @@ pub(crate) fn request(node: &Node, network: Network, action: &str) -> Result<Val
         ] {
             value[key] = field;
         }
-        value["config_id"] = json!(format!(
-            "{:x}",
-            Sha256::digest(
-                serde_json::to_vec(&(
-                    &node.management_allow,
-                    node.ssh_port,
-                    &cell.peers,
-                    &cell.reward_address,
-                    &cell.manager_address,
-                    &cell.staking_address,
-                    &cell.gc_id
-                ))
-                .map_err(|_| "cannot bind core-cell configuration")?
-            )
-        ));
+        value["config_id"] = json!(base16ct::lower::encode_string(&Sha256::digest(
+            serde_json::to_vec(&(
+                &node.management_allow,
+                node.ssh_port,
+                &cell.peers,
+                &cell.reward_address,
+                &cell.manager_address,
+                &cell.staking_address,
+                &cell.gc_id
+            ))
+            .map_err(|_| "cannot bind core-cell configuration")?
+        )));
     }
     Ok(value)
 }
@@ -187,7 +184,7 @@ fn helper_sha() -> Result<String, String> {
         );
     }
     hash.update(erpc_chain_kaia::CATALOG_BYTES);
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(base16ct::lower::encode_string(&hash.finalize()))
 }
 fn systemd_control() -> Result<String, String> {
     erpc_ssh::python::systemd_command(&format!(

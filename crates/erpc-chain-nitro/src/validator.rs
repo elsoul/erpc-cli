@@ -160,7 +160,7 @@ pub fn host_binding(
         host_key,
     ))
     .map_err(|_| "cannot encode original SSH authority")?;
-    Ok(format!("{:x}", Sha256::digest(encoded)))
+    Ok(base16ct::lower::encode_string(&Sha256::digest(encoded)))
 }
 
 #[derive(Deserialize)]
@@ -180,7 +180,7 @@ struct PublicResult {
 pub fn request_digest(request: &serde_json::Value) -> Result<String, String> {
     let bytes =
         serde_json::to_vec(request).map_err(|_| "cannot encode public validator request")?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(base16ct::lower::encode_string(&Sha256::digest(bytes)))
 }
 
 /// Bind the externally authenticated completed result to this exact invocation.
@@ -269,7 +269,7 @@ pub fn helpers_digest(files: &BTreeMap<String, Vec<u8>>) -> Result<String, Strin
         digest.update([0]);
         digest.update(Sha256::digest(bytes));
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(base16ct::lower::encode_string(&digest.finalize()))
 }
 
 #[cfg(test)]

@@ -142,7 +142,7 @@ pub(crate) fn evidence(inputs: &Inputs) -> Result<Value, String> {
     {
         return Err("historical Arc source must be a stable full commit".into());
     }
-    let hash = |raw: &str| format!("{:x}", Sha256::digest(raw.as_bytes()));
+    let hash = |raw: &str| base16ct::lower::encode_string(&Sha256::digest(raw.as_bytes()));
     Ok(
         json!({"uid":uid,"gid":gid,"machine":hash(machine_text),"highest":highest,
         "proofs":{"passwd":hash(&passwd),"group":hash(&group),"machine":hash(&machine),"source":hash(&source)}}),

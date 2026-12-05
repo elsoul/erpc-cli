@@ -47,7 +47,7 @@ impl std::fmt::Debug for NativePromotion {
 fn digest(value: &impl Serialize) -> Result<String, InventoryError> {
     let normalized = serde_json::to_value(value).map_err(|_| invalid())?;
     let bytes = serde_json::to_vec(&normalized).map_err(|_| invalid())?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(base16ct::lower::encode_string(&Sha256::digest(bytes)))
 }
 impl CutoverReceipt {
     fn new(

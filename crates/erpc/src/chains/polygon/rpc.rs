@@ -95,7 +95,7 @@ fn helpers() -> Result<String, String> {
             );
         }
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(base16ct::lower::encode_string(&digest.finalize()))
 }
 fn request(node: &PolygonNode, action: &str) -> Result<Value, String> {
     Ok(json!({"contract":contract(node)?,"action":action}))

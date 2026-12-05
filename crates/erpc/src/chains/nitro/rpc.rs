@@ -56,7 +56,7 @@ fn request(node: &NitroRpc, network: Network, action: &str) -> Result<Value, Str
     let identity =
         serde_json::to_vec(&(&node.upstreams_ref, &node.management_allow, node.ssh_port))
             .map_err(|_| "cannot encode configuration identity")?;
-    let config_id = format!("{:x}", Sha256::digest(identity));
+    let config_id = base16ct::lower::encode_string(&Sha256::digest(identity));
     Ok(
         json!({"owner":owner(node)?,"family":network.family(),"network":network.name(),"version":node.version,"commit":node.commit,"platform":node.platform,"action":action,"config_id":config_id}),
     )
