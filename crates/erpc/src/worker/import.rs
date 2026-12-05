@@ -308,7 +308,7 @@ fn cargo_package(
     has_main: bool,
     asked: Option<&str>,
 ) -> Result<(String, String), String> {
-    let doc: toml::Value = text.parse().map_err(|e: toml::de::Error| {
+    let doc: toml::Table = text.parse().map_err(|e: toml::de::Error| {
         t!("worker_import.cargo.unreadable", error = shown(e.message()))
     })?;
     let Some(package) = doc
