@@ -874,6 +874,16 @@ erpc starts them for the server and gives the app their endpoints:
     the flag closes it again. A port open to any address takes in whatever
     anyone sends it: the pumpfun template checks every shred against its
     slot's leader, and an app of your own has to do as much.
+  - **An environment kept in the ERPC account:** a deploy there starts and points no UDP
+    Forwarding line yet (`--udp`, `--udp-port` and `--udp-region` are
+    refused there). It hands the app one the account's record holds,
+    active and pointed at the server (moved in with `erpc worker move --to
+    account`, say), as `SHREDS_UDP_BIND` on the port the line sends to, and
+    opens that port to the addresses the record says it sends from;
+    `deploy --udp-any-source`, without `--udp`, opens it to any IPv4
+    address when the record names none, for that deploy. Details under
+    **In the ERPC account** in [Several workers, several
+    machines](#several-workers-several-machines).
   - **Pointing it at the server:** erpc sets the line's destination to the
     server's address and port and waits up to 10 minutes for it to be
     active. The account bills a UDP Forwarding line from its purchase,
@@ -1598,8 +1608,14 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       trusts follow. A move stopped half way is run again.
     - It refuses, before the account is written: an environment with a
       start whose outcome is not known yet (`starting`); one with a UDP
-      Forwarding line (the account does not yet give the addresses the line
-      sends from, which the server's firewall lets in); one a 1Password item
+      Forwarding line pointed at no server yet (erpc cannot point a line
+      kept in the account yet: `erpc worker deploy --udp` points it at the
+      server first, and the move after takes it in), or sending to the SSH
+      port (`ssh_port`, else 22) or `run.port` (a deploy there would refuse
+      it, and could not change its port; first, for `run.port`, another
+      `run.port` or `erpc worker deploy --udp --udp-port <PORT>`, and for
+      the SSH port, `erpc worker deploy --udp --udp-port <PORT>` or another
+      SSH port); one a 1Password item
       keeps (every checkout of the app reads the item, and it cannot yet tell
       them all); one whose server has no address or no host key yet (deploy it
       first: once moved, nothing could finish it); one that is backed up (its
@@ -1622,7 +1638,11 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       commands that work on a moved environment read it (its server
       reached, its record carried by a deploy, its lines handed to the
       app); one they would refuse stops the move, with `erpc.toml` left as
-      it was.
+      it was. A UDP Forwarding line pointed at the server is taken in by its
+      product id as the other lines are; what the account then answers for
+      it must be active, send to the moved server's address on a port that
+      is not SSH's or `run.port`, and name its sending addresses as IPv4
+      addresses, or the move stops part way.
     - What this machine pins as trusted is its own record, with the server
       it took in: the account's answer after the move must reach the server
       the same way, or nothing is pinned and `erpc.toml` is left as it was.
@@ -1745,8 +1765,13 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       one kept is a start the account said bought a line not on the record,
       which is never asked), once what refuses the deploy is checked (what it
       needs on this machine, the names the account keeps, a server coming in
-      or going out). So the plain `erpc worker deploy` a stop names goes on
-      with the lines asked.
+      or going out, and the lines the record already holds, read as the
+      deploy reads them: one not active, a UDP Forwarding line pointed at no
+      server or elsewhere or on SSH's port or `run.port`, two of a kind, and
+      the other refusals of a line there; then no line is started, and the
+      refusal says nothing was deployed).
+      So the plain `erpc worker deploy` a stop names goes on with the lines
+      asked.
     - A data line asked on the first deploy (`--grpc`, `--shreds`,
       `--unlimited`, each at its plan or the cheapest) is started in the
       ERPC account for the environment, once its server is logged in to:
@@ -1802,8 +1827,8 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       for `--host`, `--server`, a server of the account picked at the
       terminal, `--inline` and `--vault`. It goes as before too, with a
       note on stderr saying why, for a deploy that asks for a UDP Forwarding
-      line (`--udp` and its options) or `--forget-line`, which a deploy
-      there does not take yet.
+      line to be started (`--udp` and its options) or `--forget-line`, which
+      a deploy there does not take yet.
     - `--plan` names the hourly plan by its product id: its size is read
       from the product's name, in the known form (**ERPC Worker** above),
       by its vCPUs alone, and the account starts its own ERPC Worker of
@@ -2053,15 +2078,20 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       - `firewall --json` answers the account's lists under `account`
         where an environment kept in `erpc.toml` answers `erpc_toml` (in
         `list` and in an `allow` or `deny` that changes nothing); `list`
-        also answers `unread`, `app_allow_changed` and `stopped`, and no
-        `udp`; a `deny` that lands in the account alone stops with
-        `account_only` in its error's details.
+        also answers `unread`, `app_allow_changed` and `stopped`, and
+        `udp` as for `erpc.toml` (the port of the UDP Forwarding line the
+        account's record holds pointed at the server, and its sources;
+        `null` without one); a `deny` that lands in the account alone stops
+        with `account_only` in its error's details.
       - `list` shows the environment as kept in the account; `check` does
         not check its ports and lists, which are in the account.
     - **Deploy.**
       - It no longer takes `--host`, `--user`, `--port`, `--fingerprint`,
         `--server`, `--udp`, `--udp-port`, `--udp-region`,
-        `--udp-any-source`, `--forget-line`, `--vault` or `--inline`. It
+        `--forget-line`, `--vault` or `--inline`. It takes
+        `--udp-any-source` without `--udp`, only while the account's record
+        holds a UDP Forwarding line in use (refused, once the record is
+        read, when it holds none). It
         takes `--grpc`, `--shreds` or `--unlimited` only before its first
         deploy there (the record names no deploy yet), when the line is
         started in the account, its price asked, as on a first deploy (a
@@ -2074,10 +2104,14 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
         cannot bring it back into `erpc.toml` or 1Password. A setting that comes from a line erpc does not start
         there says so.
       - It is refused while the account's record holds a server coming in
-        or going out, a UDP line, a line not active or with no endpoint
-        yet, a line of a kind this erpc does not know or with an endpoint
-        not in its form, two lines of a kind, or lists erpc would not put
-        on the server; ended lines are left out.
+        or going out, a line not active or with no endpoint yet, a line of
+        a kind this erpc does not know or with an endpoint not in its form,
+        two lines of a kind, or lists erpc would not put on the server;
+        ended lines are left out. A UDP Forwarding line is refused too while
+        it is pointed at no server, sends to another address than the
+        server's, sends to SSH's port or `run.port`, or names a sending
+        address that is not IPv4: erpc cannot point it, or change its port,
+        there yet.
       - It asks when the account's list of who may reach the app changed
         since this machine last put it on the server (`--yes` answers
         that one).
@@ -2214,29 +2248,46 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       address registered yet: register this server's address on its
       product's page; a line of a kind this erpc does not know, and any
       other state, deploy again once it is active. Each names ERPC support
-      and the line's id; the other refusals of a line (UDP, an unknown kind,
-      two of a kind, an endpoint not in its form) name ERPC support, without
-      an id.
+      and the line's id; the other refusals of a line (an unknown kind, two
+      of a kind, an endpoint not in its form) name ERPC support, without
+      an id. A UDP Forwarding line's own refusals (pointed at no server,
+      sending elsewhere, its port SSH's or the app's, a destination or a
+      sending address erpc does not read) name the line by its id and
+      ERPC support, and never say to end it; one on `run.port` also says to
+      set another `run.port` in `erpc.toml`.
     - A record found at the hand-over that a deploy cannot carry is said
       as such: the release is on the server, and the key and the secrets
       were not handed over.
     - The app is handed the endpoints of the lines the account names that
-      are in use (active), one of each kind; an ended line is left out.
+      are in use (active), one of each kind; an ended line is left out. A
+      UDP Forwarding line is in use once it is active and pointed at the
+      server: the account gives where it sends (`<address>:<port>`), which
+      must be the address the record gives for the server, and the app is handed
+      `SHREDS_UDP_BIND` as `0.0.0.0:<port>`, as for one in `erpc.toml`. The
+      firewall step opens that port, for IPv4 only, to the addresses the
+      record says the line sends from, read again from the record at each
+      deploy; none named, it stays closed unless `--udp-any-source` opens
+      it to any IPv4 address for that deploy. Its port is checked against
+      SSH's and `run.port`, not against the UDP ports other workers on the
+      server receive on (a deploy of an environment kept in `erpc.toml`
+      checks those only when `--udp` points its line).
     - So far a deploy there changes no line once it is deployed to. While
       the account's record names no server, address, line or deploy, it
       starts a server first, as the first deploy does (**The first
       deploy**), taking `--new-server`, `--region`, `--plan` and a gRPC,
       Shreds or Unlimited line's flag; while it names a server and no
       deploy, it starts the lines asked, or kept on this machine, before
-      the deploy. `--server`, `--host`, a UDP Forwarding line and its
-      options, `--forget-line` and a place to keep a new environment
+      the deploy. `--server`, `--host`, `--udp`, `--udp-port`,
+      `--udp-region`, `--forget-line` and a place to keep a new environment
       (`--vault`, `--inline`) are refused before the account or the server
-      is reached; `--new-server`, `--region` and `--plan` once the record is
+      is reached; `--udp-any-source` once the record is read and holds no
+      UDP Forwarding line in use; `--new-server`, `--region` and `--plan` once the record is
       read (signed in first) and names something; a data line's flag once
       it names a deploy, an address and no server, or a server with
       `--new-server`, `--region` or `--plan` beside the flag. A record
       with a server coming in or
-      going out is refused too, and so is a UDP Forwarding line, a line
+      going out is refused too, and so is a UDP Forwarding line pointed at
+      no server or elsewhere, a line
       with no endpoint yet, a line that is not active, two lines of one
       kind, or an endpoint not in its form: the record's refusals before the
       server is reached, each with what `status` shows and the way out:
@@ -2246,6 +2297,15 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
   - **The firewall:** `erpc worker firewall list`, `allow`, `deny` and
     `sync` work on such an environment through the account's lists of who
     may reach SSH and the app; `erpc.toml` is not changed.
+    - A UDP Forwarding line the account's record holds, pointed at the
+      server, keeps its port as a deploy opens it: to the addresses the
+      record says it sends from, whatever the line's state, as the firewall
+      commands open the port of a line on `erpc.toml`'s record (never to any
+      address: that is for a deploy to be told). One pointed at no server
+      has no port open. One sending elsewhere, or that the record gives in
+      a form erpc does not read, has its port closed, and the reason is
+      said as a warning on stderr, `--json` too. `list` shows the port in
+      the firewall to be.
     - The account holds its lists to none of `erpc.toml`'s checks where
       they are written. erpc refuses to put on the server lists it would
       not put there as they are: an entry it does not read as an address
@@ -2779,6 +2839,10 @@ ones a worker meets most:
 | `UDP Forwarding Standard: user-api refused the request …; no UDP Forwarding line was started` | The same refusal, at the UDP step of a deploy that had bought its server or other lines already (the list was readable before, and was refused then) | What else is charged is named after it; deploy again to carry on with it, or `erpc worker delete --release-server` to end it |
 | `the account has UDP Forwarding Standard line <id>, started before and pointed at no server, and --yes does not decide …` (or `UDP Forwarding Premium line`) | A deploy under `--yes` found an unpointed hourly line of the product it would buy, which it could take up instead of starting one | Deploy at a terminal without `--yes`, which asks whether to take it up (pointed at this server, nothing bought) and, if not, whether to start a new one; or point the line where it belongs (`erpc ai`, the dashboard), since this stop is only for a line pointed at no server; or deploy without `--udp` |
 | `UDP port <port> stays closed: user-api names no address the line sends from` | The line is active and user-api lists no source address for it | Deploy with `--udp` again once it names them; or `deploy --udp --udp-any-source` to open the port to any IPv4 address |
+| `UDP port <port> stays closed: the ERPC account names no address the line sends from` | An environment kept in the ERPC account: its record names no source address for the line | Deploy again once it names them; or `deploy --udp-any-source` to open the port to any IPv4 address |
+| `the UDP Forwarding line <id> of environment <env> in the ERPC account is pointed at no server yet …` | A line on the account's record with no destination: erpc cannot point one kept there yet, and the deploy stops before anything | ERPC support, given the line's id. A line still in `erpc.toml` is pointed by `deploy --udp` before `erpc worker move --to account` |
+| `the UDP Forwarding line <id> … sends to <address>:<port>, not to the environment's server at <host>` | The account's record has the line sending to another address than the server it names | `erpc worker status` shows where it sends; deploy again once it sends to the server, or ERPC support with the line's id |
+| `--udp-any-source opens the port of the UDP Forwarding line the ERPC account's record of environment <env> holds, and it holds none` | `--udp-any-source` on a deploy to an environment kept in the ERPC account whose record holds no UDP Forwarding line in use | Deploy without it |
 | `user-api names … as an address UDP Forwarding line <id> sends from, and that is not an IPv4 address` | A source erpc cannot write a firewall rule for | Nothing was opened; deploy again, and tell ERPC support if it stays |
 | `<region> is not a UDP Forwarding Standard region` | Neither the server's region nor `--udp-region` is one the plan sends from; dublin is Premium's alone | `--udp-region <another>`, or `--udp-plan` with Premium's product id for dublin |
 | `<kind> line <id> did not become active in <n> minutes` | The line is still being set up | Deploy again to wait more; `delete --release-server` ends it once it is active |

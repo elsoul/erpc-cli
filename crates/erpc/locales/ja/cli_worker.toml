@@ -124,7 +124,7 @@
 "worker deploy --udp-plan" = "UDP Forwarding 回線の時間課金プラン。商品 ID で指定（既定：最安の Standard。もう一方は Premium）"
 "worker deploy --udp-port" = "サーバー上でシュレッドを受け取る UDP ポート。1024 以上（既定：記録済みの回線のポート、なければ 10001）"
 "worker deploy --udp-region" = "シュレッドの送信元となる ERPC リージョン（既定：サーバーのリージョン）"
-"worker deploy --udp-any-source" = "回線の送信元アドレスを ERPC が示さない場合に、UDP ポートを任意の IPv4 アドレスに開放する。指定しなければポートは閉じたままになる。任意のアドレスに開いたポートは誰が送ったものでも受け取ってしまい、回線のシュレッドと第三者のものを区別できるのはファイアウォールだけだからである"
+"worker deploy --udp-any-source" = "回線の送信元アドレスを ERPC が示さない場合に、このデプロイで UDP ポートを任意の IPv4 アドレスに開放する。--udp と一緒に指定するか、ERPC のアカウントに保管された環境では単独で指定する（UDP Forwarding 回線はその記録にある）。指定しなければポートは閉じたままになる。任意のアドレスに開いたポートは誰が送ったものでも受け取ってしまい、回線のシュレッドと第三者のものを区別できるのはファイアウォールだけだからである"
 "worker deploy --vault" = "新しい環境の場合：サーバー情報を ERPC のアカウントではなく、この 1Password 保管庫に保管する（既定：ERPC のアカウントで開始しない新しい環境では、`erpc login` がセッションを 1Password に保管していれば、その保管庫）"
 "worker deploy --inline" = "新しい環境の場合：サーバー情報を ERPC のアカウントではなく erpc.toml に書く"
 "worker deploy --forget-line" = "先にデータ回線を記録から外す（ID で指定）。erpc の外（ダッシュボード）で終了したのに deploy が待ち続けている回線に使う。複数回指定可"

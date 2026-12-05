@@ -515,14 +515,22 @@ pub(crate) fn say_udp(env: &Env, ask: Ask<'_>) -> String {
     let Some((line, port)) = udp_line(env) else {
         return t!("worker_firewall.udp_closed");
     };
-    match (line.sources.is_empty(), ask.udp_any_source) {
-        (false, _) => t!(
+    // For an environment kept in the ERPC account, the account names where
+    // the line sends from, and a deploy there takes --udp-any-source alone.
+    match (line.sources.is_empty(), ask.udp_any_source, env.account) {
+        (false, _, _) => t!(
             "worker_firewall.udp_open",
             port,
             addresses = senders(&line.sources)
         ),
-        (true, true) => t!("worker_firewall.udp_open_any", port),
-        (true, false) => t!("worker_firewall.udp_unnamed", port, scope = ask.scope),
+        (true, true, false) => t!("worker_firewall.udp_open_any", port),
+        (true, true, true) => t!("worker_firewall.udp_open_any_account", port),
+        (true, false, false) => t!("worker_firewall.udp_unnamed", port, scope = ask.scope),
+        (true, false, true) => t!(
+            "worker_firewall.udp_unnamed_account",
+            port,
+            scope = ask.scope
+        ),
     }
 }
 
@@ -823,7 +831,9 @@ fn table(env: &Env, port: Vec<String>) -> Vec<String> {
     // As the record says it: a line that names no address has its port
     // closed by anything that applies the record.
     if let Some((line, port)) = udp_line(env) {
-        let from = if line.sources.is_empty() {
+        let from = if line.sources.is_empty() && env.account {
+            t!("worker_firewall.describe.udp_unnamed_account")
+        } else if line.sources.is_empty() {
             t!("worker_firewall.describe.udp_unnamed")
         } else {
             senders(&line.sources)
@@ -1777,8 +1787,8 @@ fn list_json(
     let record = &held.record;
     let unread = Unread::of(record);
     let clean = |list: &[String]| -> Vec<String> { list.iter().map(|e| kept::shown(e)).collect() };
-    let stopped = crate::worker::env_of(m, app)
-        .ok()
+    let env = crate::worker::env_of(m, app).ok();
+    let stopped = env
         .and_then(|env| account_lists_usable(m, env, &unread, &app.scope()).err())
         .map(|e| e.message);
     json!({
@@ -1788,6 +1798,11 @@ fn list_json(
         "stopped": stopped,
         "run_port": m.run.port,
         "waf_port": m.waf.as_ref().map(|waf| waf.port),
+        // The UDP Forwarding line's port and who sends to it, as the
+        // account's record has them ([`with_udp_line`]).
+        "udp": env.and_then(udp_line).map(|(line, port)| {
+            json!({ "port": port, "sources": line.sources })
+        }),
         "waf_rules": crate::worker::waf::rules_named(m, &app.env, &shown["waf"]),
         "server": shown,
     })
@@ -2139,6 +2154,7 @@ where
 {
     let say = Say { quiet: json };
     let refused = t!("worker_firewall.nothing_changed");
+    let held = &with_udp_line(held, app);
     let run = async {
         match ask {
             FirewallAsk::List => list_in(json, app, held, &pins, reach),
@@ -2163,6 +2179,34 @@ where
         }
     };
     run.await.unwrap_or_else(Into::into)
+}
+
+/// `held`, its environment with the first UDP Forwarding line the
+/// account's record holds that has not ended, read as a deploy reads where
+/// it sends and from where
+/// ([`crate::worker::deploy_account::udp_for_firewall`]): what these
+/// commands put on the server keeps the port a deploy opened for it, to
+/// the addresses the record says it sends from. Its state, its port and a
+/// second line are not read here, as the firewall commands of an
+/// environment kept in `erpc.toml` do not read them: a line a deploy
+/// refuses for one of those keeps its port open to its sources. One
+/// pointed at no server has no port; one sending elsewhere, or with a
+/// destination or a sending address erpc does not read, has its port
+/// closed, said on stderr, under `--json` too, with why.
+fn with_udp_line(held: &kept::Kept, app: &App) -> kept::Kept {
+    let mut held = held.clone();
+    let line =
+        crate::worker::deploy_account::udp_for_firewall(app, &held.record).unwrap_or_else(|e| {
+            Say { quiet: false }.line(&format!(
+                "warning: {}",
+                t!("worker_firewall.account_udp_closed", why = e.message)
+            ));
+            None
+        });
+    if let (Some(line), Some(env)) = (line, held.manifest.env.get_mut(&app.env)) {
+        env.lines.push(line);
+    }
+    held
 }
 
 /// [`account`], through `api` and this machine's pins at `pins`, reaching
@@ -5904,5 +5948,160 @@ mod tests {
                 "{lang:?}: {hint}"
             );
         }
+    }
+
+    /// The account's record of environment prod, its SSH list erpc's own
+    /// address, with a UDP Forwarding line in `state` that sends to
+    /// `endpoint` (null: pointed at no server) from 198.51.100.20.
+    fn record_with_udp(endpoint: &Value, state: &str) -> erpc_api::worker::EnvDetail {
+        let mut record = record_with(&["198.51.100.7/32"], &[]);
+        record.lines = vec![
+            serde_json::from_value(json!({
+                "id": "5e3a9c71-2b8d-4f60-a1e7-3c9d0b4f8a26", "kind": "udp",
+                "hourly": true, "pending": endpoint.is_null(), "state": state,
+                "endpoint": endpoint, "sources": ["198.51.100.20"] }))
+            .expect("a line"),
+        ];
+        record
+    }
+
+    #[tokio::test]
+    async fn the_account_firewall_commands_keep_the_port_of_the_udp_line_a_deploy_opened() {
+        use crate::worker::account::stand_in::Fake;
+        let dir = tempfile::tempdir().expect("a directory");
+        let pins = dir.path().join("worker_account.json");
+        let open = "open 0 to , udp 10001 from 198.51.100.20";
+        for (endpoint, state, applied, warned) in [
+            // Pointed at the server: its port to its sources, whatever its
+            // state, as erpc.toml's firewall commands open the record's.
+            (json!("203.0.113.10:10001"), "active", open, false),
+            (json!("203.0.113.10:10001"), "maintenance", open, false),
+            // Pointed at no server: no port, as for a pending line.
+            (Value::Null, "provisioning", "close", false),
+            // Elsewhere: no port, and said why.
+            (json!("198.51.100.66:10001"), "active", "close", true),
+        ] {
+            let record = record_with_udp(&endpoint, state);
+            let held = held_of(PORT, &record);
+            let fake = Fake::new(record);
+            let on_server = on(&held);
+            let me = Some("198.51.100.7".parse().expect("an address"));
+            let _ = crate::node::common::heard::take_printed();
+            let said = super::account(
+                true,
+                &bot(),
+                super::FirewallAsk::Sync { yes: true },
+                (&fake, &held),
+                pins.clone(),
+                |_: &Env| Ok((By(&on_server), me)),
+            )
+            .await;
+            assert!(
+                matches!(said, crate::account::commands::Outcome::Done(_)),
+                "{endpoint} {state}: the sync did not end as done"
+            );
+            let asked = on_server.asked();
+            assert!(
+                asked.contains(&applied.to_owned()),
+                "{endpoint} {state}: {asked:?}"
+            );
+            let printed = crate::node::common::heard::take_printed().join("\n");
+            assert_eq!(
+                printed.contains("198.51.100.66:10001") && printed.contains("opens no UDP port"),
+                warned,
+                "{endpoint} {state}: {printed}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_account_firewall_change_keeps_the_udp_port_and_list_shows_it() {
+        use crate::worker::account::stand_in::Fake;
+        let dir = tempfile::tempdir().expect("a directory");
+        let pins = dir.path().join("worker_account.json");
+        let record = record_with_udp(&json!("203.0.113.10:10001"), "active");
+        let held = held_of(PORT, &record);
+        let fake = Fake::new(record);
+        let on_server = on(&held);
+        let me = Some("198.51.100.7".parse().expect("an address"));
+        let ask = super::FirewallAsk::Change {
+            to: Port::App,
+            addresses: strings(&["198.51.100.30"]),
+            allow: true,
+            yes: true,
+        };
+        let said = super::account(
+            true,
+            &bot(),
+            ask,
+            (&fake, &held),
+            pins.clone(),
+            |_: &Env| Ok((By(&on_server), me)),
+        )
+        .await;
+        assert!(
+            matches!(said, crate::account::commands::Outcome::Done(_)),
+            "the change did not end as done"
+        );
+        assert!(
+            on_server.asked().contains(
+                &"open 3000 to 198.51.100.30/32, udp 10001 from 198.51.100.20".to_owned()
+            )
+        );
+        let said = super::account(
+            false,
+            &bot(),
+            super::FirewallAsk::List,
+            (&fake, &held),
+            pins.clone(),
+            |_: &Env| Ok((By(&on_server), None)),
+        )
+        .await;
+        let crate::account::commands::Outcome::Done(text) = said else {
+            panic!("the list did not end as done");
+        };
+        assert!(
+            text.contains("udp 10001 198.51.100.20"),
+            "the list does not show the UDP line's port to its source"
+        );
+        let listed = super::list_json(
+            (
+                &super::with_udp_line(&held, &bot()).manifest,
+                &bot(),
+                &held,
+                &pins,
+            ),
+            &Value::Null,
+        );
+        assert_eq!(
+            listed["udp"],
+            json!({ "port": 10001, "sources": ["198.51.100.20"] })
+        );
+        let plain = super::list_json((&held.manifest, &bot(), &held, &pins), &Value::Null);
+        assert_eq!(plain["udp"], Value::Null);
+        // A line that names no address it sends from: closed, said as the
+        // account names none, with the flag a deploy there takes.
+        let mut record = record_with_udp(&json!("203.0.113.10:10001"), "active");
+        record.lines[0].sources = Some(Vec::new());
+        let held = held_of(PORT, &record);
+        let fake = Fake::new(record);
+        let on_server = on(&held);
+        let said = super::account(
+            false,
+            &bot(),
+            super::FirewallAsk::List,
+            (&fake, &held),
+            pins,
+            |_: &Env| Ok((By(&on_server), None)),
+        )
+        .await;
+        let crate::account::commands::Outcome::Done(text) = said else {
+            panic!("the list did not end as done");
+        };
+        assert!(
+            text.contains("udp 10001 closed (the ERPC account names no address")
+                && !text.contains("user-api"),
+            "the list does not say the UDP port is closed for want of a source"
+        );
     }
 }

@@ -124,7 +124,7 @@
 "worker deploy --udp-plan" = "The hourly plan of the UDP Forwarding line, by product id (default: the cheapest, Standard; Premium is the other)"
 "worker deploy --udp-port" = "The UDP port the shreds are sent to on the server, 1024 or above (default: the port of the line on record, else 10001)"
 "worker deploy --udp-region" = "The ERPC region the shreds are sent from (default: the server's)"
-"worker deploy --udp-any-source" = "Open the UDP port to any IPv4 address when ERPC names no address the line sends from. Without this the port then stays closed: a port open to any address takes in whatever anyone sends it, and the firewall is all that tells the line's shreds from a stranger's"
+"worker deploy --udp-any-source" = "Open the UDP port to any IPv4 address when ERPC names no address the line sends from, for this deploy: with --udp, or alone for an environment kept in the ERPC account, whose record holds the UDP Forwarding line. Without this the port then stays closed: a port open to any address takes in whatever anyone sends it, and the firewall is all that tells the line's shreds from a stranger's"
 "worker deploy --vault" = "For a new environment: keep its server facts in this 1Password vault, not in the ERPC account (default, for a new environment not started in the ERPC account: the one `erpc login` keeps the session in, when that is 1Password)"
 "worker deploy --inline" = "For a new environment: keep its server facts in erpc.toml, not in the ERPC account"
 "worker deploy --forget-line" = "Take a data line off the record first, by its id: one ended outside erpc (in the dashboard) that deploy waits for. Repeatable"

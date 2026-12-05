@@ -506,10 +506,19 @@ fn run_to_end<F: std::future::Future>(work: F) -> std::io::Result<F::Output> {
 
 async fn run() -> ExitCode {
     let lang = cli::i18n::choose();
-    let command = <Cli as clap::CommandFactory>::command().styles(cli::ui::help_styles());
-    let parsed = cli::i18n::localized(command, lang)
-        .try_get_matches()
-        .and_then(|mut m| <Cli as clap::FromArgMatches>::from_arg_matches_mut(&mut m));
+    let parsed = match parse(std::env::args_os(), lang, false) {
+        // `erpc worker deploy --udp-any-source` without `--udp` is taken
+        // for an environment kept in the ERPC account, on the UDP
+        // Forwarding line its record holds; anywhere else it is refused
+        // as clap refuses it, in clap's own words.
+        Err(e) if e.kind() == clap::error::ErrorKind::MissingRequiredArgument => {
+            parse(std::env::args_os(), lang, true)
+                .ok()
+                .filter(any_source_for_account)
+                .ok_or(e)
+        }
+        parsed => parsed,
+    };
     let cli = match parsed {
         Ok(cli) => cli,
         // clap's own words for a bad command line are good ones; with
@@ -538,6 +547,35 @@ async fn run() -> ExitCode {
         Err(e) => e.exit(),
     };
     Box::pin(dispatch(cli)).await
+}
+
+/// The command line `args`, in `lang`. `any_source_alone`: with `erpc
+/// worker deploy --udp-any-source` not requiring `--udp`
+/// ([`worker::any_source_alone`]), which a command line is parsed with only
+/// once it was refused with the requirement.
+fn parse<I, T>(
+    args: I,
+    lang: erpc_core::i18n::Lang,
+    any_source_alone: bool,
+) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let mut command = <Cli as clap::CommandFactory>::command().styles(cli::ui::help_styles());
+    if any_source_alone {
+        command = worker::any_source_alone(command);
+    }
+    cli::i18n::localized(command, lang)
+        .try_get_matches_from(args)
+        .and_then(|mut m| <Cli as clap::FromArgMatches>::from_arg_matches_mut(&mut m))
+}
+
+/// Whether `cli` is `erpc worker deploy --udp-any-source` without `--udp`
+/// for an environment kept in the ERPC account
+/// ([`worker::any_source_for_account`]).
+fn any_source_for_account(cli: &Cli) -> bool {
+    matches!(&cli.command, Some(Command::Worker { action }) if worker::any_source_for_account(action))
 }
 
 async fn dispatch(cli: Cli) -> ExitCode {
@@ -788,6 +826,66 @@ mod tests {
     #[test]
     fn cli_definition_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn udp_any_source_alone_is_read_for_an_environment_kept_in_the_account_and_nowhere_else() {
+        use erpc_core::i18n::Lang;
+        let apps = tempfile::tempdir().expect("a directory");
+        let app = |name: &str, env: &str| {
+            let dir = apps.path().join(name);
+            std::fs::create_dir(&dir).expect("a directory");
+            std::fs::write(
+                dir.join("erpc.toml"),
+                format!("name = \"bot\"\nchain = \"solana\"\n[env.prod]\n{env}\n"),
+            )
+            .expect("erpc.toml");
+            dir
+        };
+        let kept = app("kept", "account = true");
+        let in_toml = app("toml", "host = \"203.0.113.10\"");
+        let none = apps.path().join("none");
+        std::fs::create_dir(&none).expect("a directory");
+        let line = |dir: &std::path::Path, more: &[&str]| -> Vec<std::ffi::OsString> {
+            let mut args: Vec<std::ffi::OsString> = ["erpc", "worker", "deploy", "--env", "prod"]
+                .iter()
+                .map(Into::into)
+                .collect();
+            args.extend(more.iter().map(Into::into));
+            args.push("--dir".into());
+            args.push(dir.as_os_str().to_owned());
+            args
+        };
+        for (dir, taken) in [(&kept, true), (&in_toml, false), (&none, false)] {
+            let args = line(dir, &["--udp-any-source"]);
+            // As clap reads it with --udp required: refused, every time.
+            let Err(e) = super::parse(args.clone(), Lang::En, false) else {
+                panic!("{dir:?}: read with --udp required");
+            };
+            assert_eq!(
+                e.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "{dir:?}"
+            );
+            // Read again without it: taken only for the account's.
+            let cli = super::parse(args, Lang::En, true).expect("read");
+            assert_eq!(super::any_source_for_account(&cli), taken, "{dir:?}");
+        }
+        // The other UDP options still need --udp, read either way.
+        for more in [
+            &["--udp-any-source", "--udp-port", "20000"][..],
+            &["--udp-region", "tokyo"],
+            &["--udp-plan", "p"],
+        ] {
+            assert!(
+                super::parse(line(&kept, more), Lang::En, true).is_err(),
+                "{more:?}"
+            );
+        }
+        // With --udp, as before; and that is no account's flag alone.
+        let cli = super::parse(line(&kept, &["--udp", "--udp-any-source"]), Lang::En, false)
+            .expect("read");
+        assert!(!super::any_source_for_account(&cli));
     }
 
     #[test]

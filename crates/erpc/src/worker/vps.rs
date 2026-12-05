@@ -2520,23 +2520,51 @@ fn udp_unread(family: &UdpFamily, error: &erpc_api::ApiError) -> CliError {
 fn udp_sources(row: &Value) -> Result<Vec<Ipv4Addr>, String> {
     let named = |value: &Value| match value {
         Value::Null => None,
-        Value::String(s) if s.trim().is_empty() => None,
-        Value::String(s) => Some(s.trim().parse::<Ipv4Addr>().map_err(|_| {
-            s.chars()
-                .filter(|c| !c.is_control())
-                .take(64)
-                .collect::<String>()
-        })),
+        Value::String(s) => udp_source(s),
         other => Some(Err(other.to_string().chars().take(64).collect())),
     };
     let many = row["sourceIps"].as_array().into_iter().flatten();
-    let mut sources = std::iter::once(&row["sourceIp"])
+    std::iter::once(&row["sourceIp"])
         .chain(many)
         .filter_map(named)
-        .collect::<Result<Vec<Ipv4Addr>, String>>()?;
+        .collect::<Result<Vec<Ipv4Addr>, String>>()
+        .map(sorted_once)
+}
+
+/// One address a UDP Forwarding line sends from, as text: `None` for an
+/// empty one (no address named); else the IPv4 address, or the error, the
+/// text as given cut to what can be printed.
+fn udp_source(text: &str) -> Option<Result<Ipv4Addr, String>> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(text.trim().parse::<Ipv4Addr>().map_err(|_| {
+        text.chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect::<String>()
+    }))
+}
+
+/// `sources` sorted, each once: the same list however it was ordered.
+fn sorted_once(mut sources: Vec<Ipv4Addr>) -> Vec<Ipv4Addr> {
     sources.sort_unstable();
     sources.dedup();
-    Ok(sources)
+    sources
+}
+
+/// The addresses a UDP Forwarding line sends from, as the ERPC account's
+/// record gives them, as text: read as [`udp_sources`] reads user-api's,
+/// each an IPv4 address, an empty one left out, sorted, each once. The
+/// error is the first that is not an IPv4 address, cut to what can be
+/// printed: left out, the list would be shorter than what the line sends
+/// from.
+pub(crate) fn udp_sources_given(texts: &[String]) -> Result<Vec<Ipv4Addr>, String> {
+    texts
+        .iter()
+        .filter_map(|text| udp_source(text))
+        .collect::<Result<Vec<Ipv4Addr>, String>>()
+        .map(sorted_once)
 }
 
 /// [`udp_sources`] of line `id`, its error as the operator is told.

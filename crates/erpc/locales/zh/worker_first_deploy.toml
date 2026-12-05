@@ -5,7 +5,7 @@ question = "在你的 ERPC 账户中用一台新 {worker} 为环境 {env} 运行
 note = "正在你的 ERPC 账户中用一台新 {worker} 为环境 {env} 运行 {app}：区域 {region}，从 ERPC 积分中每小时 €{price}。在终止之前一直按小时计费，至少一个小时。erpc.toml 从此将环境 {env} 保存在 ERPC 账户中（`account = true`），本次部署会等待它就绪，在此终端得到确认后登录一次，然后部署到它。若要在 erpc 中终止它：在终端运行 `erpc worker delete --release-server{scope}`，环境的记录也会一并删除；若它是应用在那里的最后一个环境，应用的记录也会删除。"
 new_option = "在你的 ERPC 账户中新开通一台按小时计费的 ERPC Worker（最便宜的规格，靠近 {region}），先显示价格"
 as_before = "环境 {env} 仍像以前一样保存在 erpc.toml 中，而不保存在 ERPC 账户中：{why}"
-why_lines = "部署保存在 ERPC 账户中的环境时，暂不接受 UDP Forwarding 线路和 --forget-line"
+why_lines = "部署保存在 ERPC 账户中的环境时，暂不开通 UDP Forwarding 线路，也暂不接受 --forget-line"
 free_one = "{region} 的 {worker}"
 free_none = "无"
 plan_not_free = "--plan 所指的规格，即 {region} 的 {worker}，目前没有空闲（目前空闲：{free}）；未开通任何服务"
