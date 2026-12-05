@@ -74,6 +74,24 @@ each patch it:
 The repository's ruleset requires a maintainer's approval to merge, and no
 token the workflow holds can give one.
 
+### Review stage
+
+`maintenance-agent-review.yml` runs every hour (`src/review.mjs`). For
+each open pull request the App opened from a fix branch, once `ci result`
+has finished on its head and the App has not reviewed that head yet:
+
+- Claude reads the diff and the CI result, with no tools, and answers
+  `pass` or `concerns`;
+- the App posts one plain comment, marked with the head SHA, never a review
+  or an approval, so no review thread waits on a resolution;
+- a Discord notice, built by code: "ready: approve to merge" linking the
+  diff when CI passed and Claude raised no concerns, "needs a person"
+  otherwise;
+- when ready, the App turns on auto-merge (squash). A maintainer's
+  approval then merges it, through the merge queue where `main` has one.
+
+The review is advice. The approval is the control.
+
 ## How a run works
 
 Each task is two jobs in its caller's workflow
