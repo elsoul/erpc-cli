@@ -420,7 +420,10 @@ check "guard: check 2, project, in capitals" block "$sample_dir/gw4.toml" \
   'PROJECT_ID = "0123456789abcdef0123456789abcdef"'
 
 check "guard: check 2b, vault, in capitals" block "$sample_dir/gw5.md" \
-  'The key lives in VAULT examplevaultidaaaaaaaaaaaa.'
+  'The key lives in VAULT exampleidaaaaaaaaaaaaaaaaa.'
+
+check "guard: check 3, a bearer token that is not a JWT" block "$sample_dir/gw16.sh" \
+  'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789"'
 
 check "guard: check 4, MINISIGN_SECRET_KEY" block "$sample_dir/gw6.sh" \
   'MINISIGN_SECRET_KEY=abcdefghijklmnopqrstuvwxyz012345'
