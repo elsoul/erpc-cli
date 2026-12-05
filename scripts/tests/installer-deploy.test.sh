@@ -56,7 +56,7 @@ import re
 import subprocess
 
 PATH = ".github/workflows/installer-worker.yml"
-PINNED = "2c0fa3887f1e0fc59d11baf102ffc442f3a64f4bf8accb2ce730b14d633c9d7c"
+PINNED = "f13f614f05f1de805a62d67a2b30b58665fdf3afbe9e850daf290dd792934634"
 
 CHECKLIST = """\
 Before updating PINNED, read the whole diff of this workflow and confirm:

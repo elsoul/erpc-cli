@@ -23,6 +23,9 @@ db-path = "$CARGO_HOME/advisory-dbs"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 version = 2
 yanked = "deny"
+# For every crate in the graph, as cargo-audit reports them. cargo-deny 0.22
+# narrowed the default to the workspace's own dependencies; this keeps "all".
+unmaintained = "all"
 # Format for ignores (keep the reason and date):
 # ignore = [{ id = "RUSTSEC-0000-0000", reason = "2026-10-22: not reachable because ..." }]
 ignore = [
