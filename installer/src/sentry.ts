@@ -16,9 +16,9 @@
  *
  * Only error events are sent. Tracing is off however a request asks: the
  * SDK would otherwise continue a trace a client starts with a sampled
- * `sentry-trace` header, and send a transaction carrying that client's
- * request. `tracesSampler` refuses every trace, and any transaction that got
- * through would still be dropped by `beforeSendTransaction`.
+ * `sentry-trace` header, and send spans carrying that client's request.
+ * `tracesSampler` refuses every trace, and `ignoreSpans` drops every span when
+ * it starts, so none that got through would be sent either.
  *
  * An error event says what failed in this worker: the error, the
  * installer's tag and flavour, the request's method and URL without its
@@ -26,7 +26,8 @@
  * `Accept-Language`, Cloudflare's client IP and location headers), its query
  * string, a user, and a `culture` context holding the client's timezone;
  * `scrubEvent` removes all of them, the `sentry-*` baggage a request may
- * carry and the trace id it may name, and `sendDefaultPii` stays off. Request
+ * carry and the trace id it may name, and `dataCollection` turns every
+ * category off, so the SDK does not collect them in the first place. Request
  * bodies are never read. Console breadcrumbs are dropped. Sentry sees this
  * worker's connection, which comes from Cloudflare, not from the person
  * installing.
@@ -137,8 +138,10 @@ export function onceWarner(log: (message: string) => void = (message) => console
 const warnOnce = onceWarner();
 
 /**
- * Options for `withSentry`, read per request from the Worker's env. A DSN
- * that is set but refused is reported through `warn`.
+ * Options for `withSentry`, read from the Worker's env. The SDK calls this
+ * for every request but keeps the client the first call in a Worker instance
+ * made, options included; the env is the same for every request of one
+ * deployment. A DSN that is set but refused is reported through `warn`.
  */
 export function sentryOptions(env: SentryEnv, warn: (reason: string) => void = warnOnce) {
   const refusal = dsnRefusal(env);
@@ -156,12 +159,37 @@ export function sentryOptions(env: SentryEnv, warn: (reason: string) => void = w
     enabled: dsn !== undefined,
     // Not from SENTRY_DEBUG in the env: debug logging is not wanted here.
     debug: false,
-    sendDefaultPii: false,
+    // Nothing about a request, a user or anything else is collected; the SDK
+    // collects most of these when this is unset. scrubEvent removes what
+    // would still get through.
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+      urlQueryParams: false,
+      graphQL: { document: false, variables: false },
+      genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
+      databaseQueryData: false,
+      queues: false,
+      stackFrameVariables: false,
+    },
+    // A message event carries no stack trace of where it was captured.
+    attachStacktrace: false,
+    // Every failed request is reported (docs/install-counts.md). The SDK keeps
+    // one client per Worker instance, whose dedupe integration would drop a
+    // failure that repeats the one before it.
+    enableDedupe: false,
     // Set, so the SDK does not read SENTRY_TRACES_SAMPLE_RATE from the env.
     tracesSampleRate: 0,
     // Wins over a sampling decision a request's sentry-trace header carries.
     tracesSampler: () => 0,
-    beforeSendTransaction: () => null,
+    // Not from SENTRY_TRACE_LIFECYCLE in the env. Spans are streamed, so there
+    // are no transactions to drop; any span that got through is dropped when
+    // it starts, as the pattern matches every name.
+    traceLifecycle: "stream" as const,
+    ignoreSpans: [/(?:)/],
     // No outbound URL to add sentry-trace and baggage headers to; they would
     // name this DSN's public key and organisation.
     tracePropagationTargets: [],
