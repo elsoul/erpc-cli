@@ -177,6 +177,10 @@ export function sentryOptions(env: SentryEnv, warn: (reason: string) => void = w
     },
     // A message event carries no stack trace of where it was captured.
     attachStacktrace: false,
+    // Every failed request is reported (docs/install-counts.md). The SDK keeps
+    // one client per Worker instance, whose dedupe integration would drop a
+    // failure that repeats the one before it.
+    enableDedupe: false,
     // Set, so the SDK does not read SENTRY_TRACES_SAMPLE_RATE from the env.
     tracesSampleRate: 0,
     // Wins over a sampling decision a request's sentry-trace header carries.

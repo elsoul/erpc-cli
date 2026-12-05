@@ -96,8 +96,8 @@ are not read, and what the worker logs to the console is not attached.
 
 Only error events are sent. Performance tracing is off, including when a
 request carries a `sentry-trace` header asking for a sampled trace: the
-worker samples no trace, drops any transaction before it is sent, and adds
-no trace headers to its fetches from GitHub.
+worker samples no trace, drops any span when it starts, so none is sent even
+if one were sampled, and adds no trace headers to its fetches from GitHub.
 
 `installer/src/sentry.test.ts` runs the SDK with the worker's options and a
 transport that keeps what would be sent. The network is a stub that presents

@@ -25,7 +25,7 @@ import { test, type TestContext } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { createTransport, getClient, withSentry, type ErrorEvent } from "@sentry/cloudflare";
+import { createTransport, getClient, withSentry, type CloudflareOptions, type ErrorEvent } from "@sentry/cloudflare";
 // The SDK's own DSN parser, from the package @sentry/cloudflare is built on
 // (locked at the same version), to check every DSN the worker passes on.
 import { makeDsn } from "@sentry/core";
@@ -195,6 +195,7 @@ test("reports carry no personal data, no tracing and no trace headers", () => {
     stackFrameVariables: false,
   });
   assert.equal(options.attachStacktrace, false);
+  assert.equal(options.enableDedupe, false);
   assert.equal(options.tracesSampleRate, 0);
   assert.equal(options.tracesSampler(), 0);
   assert.equal(options.traceLifecycle, "stream");
@@ -254,6 +255,10 @@ async function run(t: TestContext, opts: {
   headers?: Record<string, string>;
   env?: Partial<Env>;
   cacheMatch?: () => Promise<Response | undefined>;
+  /** Requests sent through the same worker, and so the same client; 1 by default. */
+  times?: number;
+  /** Changes to the worker's options, to test what one of them guards. */
+  change?: Partial<CloudflareOptions>;
 }): Promise<Sent> {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "caches");
   Object.defineProperty(globalThis, "caches", { configurable: true, value: {
@@ -277,6 +282,7 @@ async function run(t: TestContext, opts: {
   };
   const worker = withSentry((env: Env) => ({
     ...sentryOptions(env),
+    ...opts.change,
     transport: (options: Parameters<typeof createTransport>[0]) =>
       createTransport(options, async (request) => {
         envelopes.push(typeof request.body === "string" ? request.body : new TextDecoder().decode(request.body));
@@ -284,27 +290,28 @@ async function run(t: TestContext, opts: {
       }),
   }), handler) as ExportedHandler<Env>;
 
-  const request = new Request(new URL(opts.path, "https://install.erpc.global"), {
-    headers: {
-      "user-agent": "curl/8.5.0",
-      "accept-language": "ja-JP",
-      "cf-connecting-ip": "203.0.113.9",
-      cookie: "session=s3cr3t",
-      ...opts.headers,
-    },
-  });
-  Object.defineProperty(request, "cf", { value: { timezone: "Asia/Tokyo", country: "JP", city: "Tokyo" } });
-  const waits: Promise<unknown>[] = [];
-  const ctx = { waitUntil(p: Promise<unknown>) { waits.push(p); }, passThroughOnException() {}, props: {} };
-
   const sent: Sent = { items: [], raw: "", asked: fetched };
-  try {
-    sent.res = await worker.fetch!(request as Request<unknown, IncomingRequestCfProperties>,
-      { GITHUB_REPO: REPO, SENTRY_DSN: DSN, ...opts.env }, ctx as ExecutionContext);
-  } catch (err) {
-    sent.thrown = err;
+  for (let i = 0; i < (opts.times ?? 1); i++) {
+    const request = new Request(new URL(opts.path, "https://install.erpc.global"), {
+      headers: {
+        "user-agent": "curl/8.5.0",
+        "accept-language": "ja-JP",
+        "cf-connecting-ip": "203.0.113.9",
+        cookie: "session=s3cr3t",
+        ...opts.headers,
+      },
+    });
+    Object.defineProperty(request, "cf", { value: { timezone: "Asia/Tokyo", country: "JP", city: "Tokyo" } });
+    const waits: Promise<unknown>[] = [];
+    const ctx = { waitUntil(p: Promise<unknown>) { waits.push(p); }, passThroughOnException() {}, props: {} };
+    try {
+      sent.res = await worker.fetch!(request as Request<unknown, IncomingRequestCfProperties>,
+        { GITHUB_REPO: REPO, SENTRY_DSN: DSN, ...opts.env }, ctx as ExecutionContext);
+    } catch (err) {
+      sent.thrown = err;
+    }
+    await Promise.all(waits);
   }
-  await Promise.all(waits);
   // The SDK keeps one client per Worker instance, options and transport
   // included, and makes a new one only once that is closed. Each run here
   // stands for a fresh deployment, with its own env and transport.
@@ -377,6 +384,30 @@ test("a request that asks for a sampled trace gets no transaction, and its trace
   assertNothingPersonal(sent);
   assert.ok(!sent.raw.includes("segment"), sent.raw);
   assert.ok(!sent.raw.includes(traceId), sent.raw);
+  assertNoTraceHeaders(sent);
+});
+
+test("a failure that repeats is reported every time, through the one client a Worker instance keeps", async (t) => {
+  const sent = await run(t, { path: "/v0.1.0?who=me", times: 5 });
+  assert.equal(sent.res?.status, 502);
+  const types = sent.items.map(([header]) => header.type);
+  assert.deepEqual(types, ["event", "event", "event", "event", "event"], sent.raw);
+  for (const [, event] of sent.items) {
+    assert.equal(event.message, "could not fetch the installer from GitHub Releases");
+  }
+  assertNothingPersonal(sent);
+});
+
+test("even with every trace sampled, no span is sent", async (t) => {
+  const sent = await run(t, {
+    path: "/v0.1.0?who=me",
+    headers: { "sentry-trace": "0123456789abcdef0123456789abcdef-0123456789abcdef-1" },
+    // Tracing on, as if both sampling guards failed; ignoreSpans stays.
+    change: { tracesSampleRate: 1, tracesSampler: undefined },
+  });
+  assert.equal(sent.res?.status, 502);
+  onlyEvent(sent);
+  assertNothingPersonal(sent);
   assertNoTraceHeaders(sent);
 });
 
