@@ -59,14 +59,14 @@ def exercise(raw):
         patch.object(publication,'profile',side_effect=digests.profile).start()
         play=bundle/'validator/ansible/control.yml';entry=source/'entry.py'
         try:
-            import ansible,yaml
+            import ansible
             from ansible.parsing.dataloader import DataLoader
-            from ansible.template import Templar
+            from ansible.template import Templar, trust_as_template
         except ImportError:
             assert not os.environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'),'pinned Ansible test cannot skip'
         else:
-            assert ansible.__version__=='2.18.19'
-            task=yaml.safe_load(play.read_text())[0]['tasks'][0]['ansible.builtin.command']
+            assert ansible.__version__=='2.19.15'
+            task=DataLoader().load_from_file(str(play),trusted_as_template=True)[0]['tasks'][0]['ansible.builtin.command']
             actual=Templar(loader=DataLoader(),variables={'playbook_dir':str(play.parent),'validator_request':request}).template(task)
             assert actual['argv']==['/usr/bin/python3','-I',str(play.parent/'../node/entry.py'),'play-control']
             assert json.loads(actual['stdin'])==request

@@ -18,11 +18,11 @@ documents = json.load(sys.stdin)
 try:
     from ansible import release
     from ansible.parsing.dataloader import DataLoader
-    from ansible.template import Templar
+    from ansible.template import Templar, trust_as_template
 except ImportError:
     Templar = None
 else:
-    assert release.__version__ == '2.18.19'
+    assert release.__version__ == '2.19.15'
 sys.path.insert(0, str(Path(__file__).parent))
 from release_test import Fixture
 
@@ -52,7 +52,7 @@ for document in documents:
         loader = DataLoader()
         inventory['sui_jinja'] = str(root / 'jinja')
         original_evidence = copy.deepcopy(document['history'] or document['origin'])
-        migration = loader.load((root / 'ansible/sui-node/migrate-source-history.yml').read_text())[0]
+        migration = loader.load_from_file(str(root / 'ansible/sui-node/migrate-source-history.yml'), trusted_as_template=True)[0]
         assert len(migration['tasks']) == 1
         migration_vars = dict(inventory, sui_source_history=original_evidence)
         rendered = Templar(loader=loader, variables=migration_vars).template(migration['tasks'][0]['ansible.builtin.command'])
@@ -88,7 +88,7 @@ for document in documents:
             if document['operation'] == 'recover-update':
                 candidate = fixture.artifact(inventory['sui_release_pin']['version'])
                 variables = dict(inventory, sui_release_pin=candidate)
-                play = loader.load((root / 'ansible/sui-node/deploy.yml').read_text())[0]
+                play = loader.load_from_file(str(root / 'ansible/sui-node/deploy.yml'), trusted_as_template=True)[0]
                 actions = []
                 with patch.object(fixture.module.shutil, 'disk_usage', return_value=shutil._ntuple_diskusage(10**13, 0, 10**13)):
                     for task in play['tasks']:

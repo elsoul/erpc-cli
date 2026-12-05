@@ -58,17 +58,17 @@ with tempfile.TemporaryDirectory() as temporary:
             destination.write_bytes(archive.extractfile(member).read())
     values=next(iter(json.loads((bundle/'inventory.yml').read_text())['all']['hosts'].values()))
     try:
-        import ansible,yaml
+        import ansible
         from ansible.parsing.dataloader import DataLoader
-        from ansible.template import Templar
+        from ansible.template import Templar, trust_as_template
     except ImportError:
         assert not os.environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'),'pinned handoff test cannot skip'
         print('optional pinned Ansible unavailable');raise SystemExit(0)
-    assert ansible.__version__=='2.18.19'
+    assert ansible.__version__=='2.19.15'
     play=bundle/'ansible/polygon/init.yml';values['playbook_dir']=str(play.parent)
-    settings=yaml.safe_load((play.parent/'vars.yml').read_text())
+    settings=DataLoader().load_from_file(str(play.parent/'vars.yml'),trusted_as_template=True)
     values.update(Templar(loader=DataLoader(),variables=values).template(settings))
-    tasks=yaml.safe_load(play.read_text())[0]['tasks']
+    tasks=DataLoader().load_from_file(str(play),trusted_as_template=True)[0]['tasks']
     command=tasks[-1]['ansible.builtin.command']
     actual=Templar(loader=DataLoader(),variables=values).template(command)
     request=json.loads(actual['stdin']);expected=values['polygon_contract']

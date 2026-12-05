@@ -34,15 +34,15 @@ def exercise(raw):
         expected=json.loads(base64.b64decode(variables['near_contract']))
         play=bundle/'node/prepare.yml';templated=False
         try:
-            import ansible,yaml
+            import ansible
             from ansible.parsing.dataloader import DataLoader
-            from ansible.template import Templar
+            from ansible.template import Templar, trust_as_template
         except ImportError:
             argv=[str(bundle/'node/setup.py'),variables['near_contract']]
             stdin=json.dumps(request)
         else:
-            assert ansible.__version__=='2.18.19'
-            tasks=yaml.safe_load(play.read_text())[0]['tasks']
+            assert ansible.__version__=='2.19.15'
+            tasks=DataLoader().load_from_file(str(play),trusted_as_template=True)[0]['tasks']
             task=next(task['ansible.builtin.command'] for task in tasks
                       if 'ansible.builtin.command' in task and 'setup.py' in str(task['ansible.builtin.command']))
             rendered=Templar(loader=DataLoader(),variables=dict(variables,playbook_dir=str(play.parent))).template(task)

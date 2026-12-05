@@ -20,9 +20,8 @@ from unittest.mock import patch
 # child that exits first leaves its caller's write to a closed pipe.
 payload=json.load(sys.stdin)
 try:
-    import yaml
     from ansible.parsing.dataloader import DataLoader
-    from ansible.template import Templar
+    from ansible.template import Templar, trust_as_template
 except ImportError:
     print('SKIP: pinned Ansible interpreter is required for actual play rendering')
     sys.exit(0)
@@ -54,7 +53,7 @@ class Play(unittest.TestCase):
             return original_run(argv,**kwargs)
         patch.object(c,'run',side_effect=run).start()
         (c.ROOT/'data').chmod(0o700)
-        self.play=yaml.safe_load((bundle/'node/deploy.yml').read_text())[0]
+        self.play=DataLoader().load_from_file(str(bundle/'node/deploy.yml'),trusted_as_template=True)[0]
         self.tasks=[]
         for task in self.play['tasks']:
             self.tasks.extend(task.get('block',[task]))

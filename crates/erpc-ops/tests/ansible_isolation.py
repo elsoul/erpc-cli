@@ -16,7 +16,7 @@ import tempfile
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[3]
 PYTHON = sys.executable
-assert subprocess.check_output([PYTHON, '-I', '-c', 'import ansible; print(ansible.__version__)'], text=True).strip() == '2.18.19'
+assert subprocess.check_output([PYTHON, '-I', '-c', 'import ansible; print(ansible.__version__)'], text=True).strip() == '2.19.15'
 spec = importlib.util.spec_from_file_location('runfiles', ROOT / 'crates/erpc-ops/node/run-files.py')
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
