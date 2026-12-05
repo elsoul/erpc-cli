@@ -228,14 +228,71 @@ test("the schema and prompt agree on the verdicts", () => {
   assert.ok(!system.startsWith("<!--"), "the licence comment is not sent to the model");
 });
 
-test("a PR whose mergeability GitHub is still computing is read again", async () => {
-  const answers = [{ mergeable: null }, { mergeable: null }, { mergeable: true, mergeable_state: "behind" }];
-  const slept = [];
-  const gh = { repo: (p) => p, get: async () => answers.shift() };
-  const pr = await readPr(gh, 34, { sleep: async (ms) => slept.push(ms) });
-  assert.equal(pr.mergeable, true);
+/** A GitHub stand-in that answers one PR read after another, counting them. */
+function readsOf(...answers) {
+  const gh = { reads: 0, repo: (p) => p, get: async () => (gh.reads++, answers.length > 1 ? answers.shift() : answers[0]) };
+  return gh;
+}
+
+test("a PR whose mergeability GitHub is still computing is read again, three more times at most", async () => {
+  let slept = [];
+  const sleep = async (ms) => slept.push(ms);
+  const later = readsOf({ mergeable: null }, { mergeable: null }, { mergeable: true, mergeable_state: "behind" });
+  assert.equal((await readPr(later, 34, { sleep })).mergeable, true);
+  assert.equal(later.reads, 3);
   assert.deepEqual(slept, [2000, 4000]);
 
-  const never = { repo: (p) => p, get: async () => ({ mergeable: null }) };
-  assert.equal((await readPr(never, 34, { sleep: async () => {} })).mergeable, null, "gives up after three more reads");
+  slept = [];
+  const never = readsOf({ mergeable: null });
+  assert.equal((await readPr(never, 34, { sleep })).mergeable, null);
+  assert.equal(never.reads, 4);
+  assert.deepEqual(slept, [2000, 4000, 8000]);
+
+  for (const answer of [{ mergeable: false, mergeable_state: "dirty" }, { mergeable_state: "clean" }, { mergeable: true }]) {
+    slept = [];
+    const once = readsOf(answer);
+    await readPr(once, 34, { sleep });
+    assert.equal(once.reads, 1, JSON.stringify(answer));
+    assert.deepEqual(slept, []);
+  }
+
+  slept = [];
+  const budget = { ms: 7000 };
+  await readPr(readsOf({ mergeable: null }), 34, { sleep, budget });
+  assert.deepEqual(slept, [2000, 4000], "the shared budget stops the waiting");
+  assert.equal(budget.ms, 1000);
+});
+
+test("collect reads a PR again when GitHub is still computing whether it merges", async () => {
+  const repository = "o/r";
+  let reads = 0;
+  const gh = {
+    repository,
+    repo: (path) => `/repos/${repository}${path}`,
+    async get(path) {
+      if (path === `/repos/${repository}`) return { default_branch: "main" };
+      if (path.endsWith("/branches/main")) return { commit: { sha: "base" } };
+      if (path.includes("/compare/")) return { behind_by: 0 };
+      if (path.includes("/git/matching-refs/")) return [];
+      reads += 1;
+      return {
+        number: 1,
+        title: "bump",
+        user: { login: "dependabot[bot]" },
+        head: { ref: "dependabot/cargo/x", sha: "sha1", repo: { full_name: repository } },
+        mergeable: reads === 1 ? null : true,
+        mergeable_state: reads === 1 ? "unknown" : "behind",
+      };
+    },
+    async list(path) {
+      return path.includes("/pulls?")
+        ? [{ number: 1, user: { login: "dependabot[bot]" }, head: { ref: "dependabot/cargo/x", repo: { full_name: repository } } }]
+        : [];
+    },
+  };
+  const slept = [];
+  const out = await collect(gh, { authors: ["dependabot[bot]"], headPrefixes: [] }, { sleep: async (ms) => slept.push(ms) });
+  assert.equal(out.prs[0].mergeable, true);
+  assert.equal(out.prs[0].mergeable_state, "behind");
+  assert.deepEqual(slept, [2000]);
 });
