@@ -77,8 +77,8 @@ zeroize = { version = "1.8", features = ["zeroize_derive"] }
 # Already in the lock through rustls. `erpc storage` encrypts files with its
 # ChaCha20-Poly1305 and HKDF, so the format costs no new crate.
 aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys"] }
-# Already in the lock through dbus-secret-service; the parked file uses it to
-# name the session a rotation replaced without writing that token down.
+# Already in the lock through ed25519-dalek and k256; the parked file uses it
+# to name the session a rotation replaced without writing that token down.
 sha2 = { version = "0.11.1", default-features = false }
 # Hex-encodes sha2 0.11 digests, which no longer implement LowerHex.
 base16ct = { version = "1.0.0", default-features = false, features = ["alloc"] }
