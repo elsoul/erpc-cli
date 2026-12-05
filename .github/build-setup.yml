@@ -50,13 +50,13 @@
     use-tool-cache: false
 - name: Install cargo-zigbuild, for the worker agents
   if: runner.environment == 'github-hosted'
-  uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+  uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
   with:
     # The version too: the agents it builds go inside the signed erpc.
     tool: cargo-zigbuild@0.24.0
 - name: Install cargo-zigbuild under RUNNER_TEMP, for the worker agents (self-hosted Mac)
   if: runner.environment == 'self-hosted'
-  uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+  uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
   env:
     HOME: ${{ runner.temp }}/release-tools-home
   with:
