@@ -20,19 +20,24 @@ and fails unless:
 
 - HARNESSES is exactly the ones no .rs file calls. Comments are dropped
   from the .rs files first, and only these count as a call: a string
-  literal ending in tests/<file> (in the harness's own crate, or naming
-  <crate>/tests/<file> from anywhere), an identifier in a `fixtures!`
-  list, or a quoted suffix in a file that joins format!("prefix_{name}.py")
-  (eth's authority list). A bare "<file>" literal or a path in a comment
-  does not count.
-- Each one carries the pinned-Ansible gate block (GATE_LINE and the lines
-  under it), which ends the run when ERPC_REQUIRE_PINNED_ANSIBLE is set and
-  ansible or yaml cannot be imported, or, in a harness that looks
-  ansible-playbook up on PATH, when it is not there. So with the variable
-  set, no harness can skip for want of the runtime, whoever calls it. The
-  two harnesses that skip on a different Ansible version (nitro
-  validator_publication.py, solana-native migration_play.py) refuse that
-  skip under the variable themselves.
+  literal that is an argument of .join(, .arg( or concat!( and ends in
+  tests/<file> (in the harness's own crate) or <crate>/tests/<file> (from
+  anywhere); an identifier in a `fixtures!` list; or a quoted suffix in a
+  file that joins format!("prefix_{name}.py") (eth's authority list). A
+  path in a comment, in a const or in any other literal does not count.
+  The format! case only needs the suffix quoted somewhere in that file,
+  not inside the loop's list.
+- Each one carries GATE_BLOCK unchanged, before its first top-level def or
+  class. With ERPC_REQUIRE_PINNED_ANSIBLE set, the block reads the file's
+  own source and imports every ansible, jinja2 and yaml module and name it
+  imports anywhere (inside functions too), plus jinja2 if the file names it,
+  and checks ansible-playbook is on PATH if the file looks it up with
+  which(). A failure ends the harness. So with the variable set, a harness
+  cannot skip because the runtime, or any part of it the harness imports,
+  is missing, whoever calls it. The two harnesses that skip on a different
+  Ansible version (nitro validator_publication.py, solana-native
+  migration_play.py) refuse that skip under the variable themselves. A
+  skip for another reason (a fixture directory, POSIX, root) stays a skip.
 
 A run uses ERPC_TEST_ANSIBLE_PYTHON from the repository root and fails
 when a harness fails or unittest reports a skipped test. arc's
@@ -71,17 +76,37 @@ USES_ANSIBLE = re.compile(
     r"^\s*(?:import|from)\s+ansible\b|ansible-playbook|ansible\.cli|ERPC_TEST_ANSIBLE_PYTHON",
     re.M,
 )
-WHICH_PLAYBOOK = re.compile(r"""which\(\s*['"]ansible-playbook['"]\s*\)""")
-GATE_LINE = "if __import__('os').environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'):  # pinned-Ansible gate\n"
-GATE_IMPORTS = (
-    "    for _module in ('ansible', 'yaml'):\n"
-    "        if __import__('importlib.util').util.find_spec(_module) is None:\n"
-    "            raise SystemExit(f'pinned Ansible test cannot skip: {_module} is not importable')\n"
-)
-GATE_PLAYBOOK = (
-    "    if __import__('shutil').which('ansible-playbook') is None:\n"
-    "        raise SystemExit('pinned Ansible test cannot skip: ansible-playbook is not on PATH')\n"
-)
+# The block every Ansible harness carries, byte for byte (see the docstring).
+GATE_BLOCK = r'''# Under ERPC_REQUIRE_PINNED_ANSIBLE no Ansible skip below may be taken: every
+# ansible, jinja2 and yaml module and name this file imports anywhere must
+# import here, and ansible-playbook must be on PATH if the file looks it up
+# with which(), or the run ends. scripts/ansible-harnesses.py --check requires this block,
+# unchanged, before the first def or class of every Ansible harness.
+if __import__('os').environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'):  # pinned-Ansible gate
+    def _pinned_ansible_gate():
+        import ast, importlib, re, shutil
+        with open(__file__, encoding='utf-8') as handle:
+            source = handle.read()
+        wanted = [('ansible', None), ('yaml', None)] + ([('jinja2', None)] if 'jinja2' in source else [])
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                wanted += [(alias.name, None) for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                wanted += [(node.module, alias.name) for alias in node.names]
+        for module, name in wanted:
+            if module.split('.')[0] not in ('ansible', 'jinja2', 'yaml'):
+                continue
+            try:
+                loaded = importlib.import_module(module)
+                if name not in (None, '*') and not hasattr(loaded, name):
+                    importlib.import_module(f'{module}.{name}')
+            except ImportError as error:
+                raise SystemExit(f'pinned Ansible test cannot skip: {error}')
+        if re.search(r"which\(\s*['\"]ansible-playbook", source) and shutil.which('ansible-playbook') is None:
+            raise SystemExit('pinned Ansible test cannot skip: ansible-playbook is not on PATH')
+    _pinned_ansible_gate()
+    del _pinned_ansible_gate
+'''
 FIXTURES = re.compile(r"\bfixtures!\s*[\{\(\[]([^\}\)\]]*)[\}\)\]]")
 JOINED = re.compile(r'format!\("([A-Za-z0-9_]*)\{[A-Za-z_][A-Za-z0-9_]*\}\.py"\)')
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -95,7 +120,8 @@ def read(path):
 
 
 def rust_code(text):
-    """The text with comments blanked out, and its string literals' contents.
+    """The text with comments blanked out, and its string literals as
+    (offset in that text, contents).
 
     A small lexer: line and nested block comments, plain, byte and raw
     (r#"..."#) strings, and char literals, so that a quote or // inside one
@@ -122,7 +148,7 @@ def rust_code(text):
             start = i + raw.end()
             end = text.find(close, start)
             end = n if end < 0 else end
-            strings.append(text[start:end])
+            strings.append((len("".join(code)), text[start:end]))
             code.append(text[i:end + len(close)])
             i = end + len(close)
         elif c == '"':
@@ -134,7 +160,7 @@ def rust_code(text):
                 else:
                     value.append(text[j])
                     j += 1
-            strings.append("".join(value))
+            strings.append((len("".join(code)), "".join(value)))
             code.append(text[i:j + 1])
             i = j + 1
         elif c == "'" and (char := re.match(r"'(?:\\.|[^\\'])'", text[i:])):
@@ -152,24 +178,43 @@ def rust_sources():
             yield (path, *rust_code(read(path)))
 
 
+CALL_BEFORE = re.compile(r"(?:\.join|\.arg)\(\s*$")
+CONCAT = re.compile(r"\bconcat!\s*\(")
+
+
+def argument_literals(code, strings):
+    """The string literals that are an argument of .join(, .arg( or concat!(."""
+    spans = []
+    for match in CONCAT.finditer(code):
+        depth, end = 1, match.end()
+        while end < len(code) and depth:
+            depth += {"(": 1, ")": -1}.get(code[end], 0)
+            end += 1
+        spans.append((match.end(), end))
+    return [value for offset, value in strings
+            if CALL_BEFORE.search(code[max(0, offset - 200):offset])
+            or any(start <= offset < end for start, end in spans)]
+
+
 def called(harness, sources):
     """Whether a .rs file calls this harness (see the module docstring)."""
     crate = harness.parents[1]
     name, stem = harness.name, harness.stem
     for path, code, strings in sources:
         own = crate in path.parents
-        for value in strings:
+        for value in argument_literals(code, strings):
             if value.endswith(f"/{crate.name}/tests/{name}") or value == f"{crate.name}/tests/{name}":
                 return True
             if own and (value == f"tests/{name}" or value.endswith(f"/tests/{name}")):
                 return True
         if not own:
             continue
+        values = {value for _, value in strings}
         for block in FIXTURES.findall(code):
             if stem in IDENT.findall(block):
                 return True
         for prefix in JOINED.findall(code):
-            if stem.startswith(prefix) and stem[len(prefix):] in strings:
+            if stem.startswith(prefix) and stem[len(prefix):] in values:
                 return True
     return False
 
@@ -181,13 +226,11 @@ def ansible_harnesses():
 def ungated(path):
     """Why this harness's pinned-Ansible gate block is missing, or None."""
     text = read(path)
-    if GATE_LINE not in text:
-        return "it has no pinned-Ansible gate block"
-    after = text.split(GATE_LINE, 1)[1]
-    if not after.startswith(GATE_IMPORTS):
-        return "its gate block does not require ansible and yaml"
-    if WHICH_PLAYBOOK.search(text) and not after[len(GATE_IMPORTS):].startswith(GATE_PLAYBOOK):
-        return "it looks ansible-playbook up on PATH but its gate block does not require it"
+    if GATE_BLOCK not in text:
+        return "it does not carry GATE_BLOCK unchanged"
+    first = re.search(r"^(?:async\s+)?(?:def|class)\s", text, re.M)
+    if first and text.index(GATE_BLOCK) > first.start():
+        return "its gate block comes after its first def or class"
     return None
 
 

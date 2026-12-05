@@ -10,13 +10,35 @@ import tarfile
 import yaml
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar, trust_as_template
-# Under ERPC_REQUIRE_PINNED_ANSIBLE no Ansible skip below may be taken: a
-# missing runtime fails here instead. scripts/ansible-harnesses.py --check
-# requires this block in every Ansible harness.
+# Under ERPC_REQUIRE_PINNED_ANSIBLE no Ansible skip below may be taken: every
+# ansible, jinja2 and yaml module and name this file imports anywhere must
+# import here, and ansible-playbook must be on PATH if the file looks it up
+# with which(), or the run ends. scripts/ansible-harnesses.py --check requires this block,
+# unchanged, before the first def or class of every Ansible harness.
 if __import__('os').environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'):  # pinned-Ansible gate
-    for _module in ('ansible', 'yaml'):
-        if __import__('importlib.util').util.find_spec(_module) is None:
-            raise SystemExit(f'pinned Ansible test cannot skip: {_module} is not importable')
+    def _pinned_ansible_gate():
+        import ast, importlib, re, shutil
+        with open(__file__, encoding='utf-8') as handle:
+            source = handle.read()
+        wanted = [('ansible', None), ('yaml', None)] + ([('jinja2', None)] if 'jinja2' in source else [])
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                wanted += [(alias.name, None) for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                wanted += [(node.module, alias.name) for alias in node.names]
+        for module, name in wanted:
+            if module.split('.')[0] not in ('ansible', 'jinja2', 'yaml'):
+                continue
+            try:
+                loaded = importlib.import_module(module)
+                if name not in (None, '*') and not hasattr(loaded, name):
+                    importlib.import_module(f'{module}.{name}')
+            except ImportError as error:
+                raise SystemExit(f'pinned Ansible test cannot skip: {error}')
+        if re.search(r"which\(\s*['\"]ansible-playbook", source) and shutil.which('ansible-playbook') is None:
+            raise SystemExit('pinned Ansible test cannot skip: ansible-playbook is not on PATH')
+    _pinned_ansible_gate()
+    del _pinned_ansible_gate
 
 with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()), mode='r:gz') as archive:
     files = {entry.name: archive.extractfile(entry).read().decode()

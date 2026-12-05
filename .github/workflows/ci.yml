@@ -330,14 +330,18 @@ jobs:
   # crates/erpc-ops/node/requirements.txt with Ubuntu 24.04's Python 3.12,
   # puts it first on PATH, so the harnesses cargo starts with `python3` get
   # the pinned Ansible, and sets ERPC_REQUIRE_PINNED_ANSIBLE. Under that
-  # variable no Ansible harness can skip: each crates/*/tests/*.py that uses
-  # Ansible carries a gate block that ends it when ansible, yaml or (where it
-  # looks one up) ansible-playbook is missing, and the two that skip on
-  # another Ansible version refuse to. scripts/ansible-harnesses.py --check
-  # fails if any Ansible harness lacks the block, and if its list is not
-  # exactly the Ansible harnesses no .rs file calls; the script then runs
-  # those, failing on any unittest skip. scripts/tests/ansible-harnesses.test.sh
-  # tests all of this, with known-bad cases.
+  # variable a harness cannot skip because Ansible, or a part of it it uses,
+  # is missing or has moved: each crates/*/tests/*.py that uses Ansible
+  # carries the same gate block, which imports every ansible, jinja2 and
+  # yaml module and name the file imports (and checks ansible-playbook where
+  # the file looks it up) and ends the harness if one fails, and the two
+  # that skip on another Ansible version refuse to. A skip for another
+  # reason (a fixture directory, POSIX, root) stays a skip.
+  # scripts/ansible-harnesses.py --check fails if any Ansible harness lacks
+  # the block, and if the script's list is not exactly the Ansible harnesses
+  # no .rs file calls; the script then runs those, failing on any unittest
+  # skip. scripts/tests/ansible-harnesses.test.sh tests all of this, with
+  # known-bad cases and a stub Ansible that has only its top-level package.
   # umask 022 and a TMPDIR under RUNNER_TEMP, because the offline fixtures
   # refuse group- or world-writable files and parents, and /tmp is
   # world-writable.
