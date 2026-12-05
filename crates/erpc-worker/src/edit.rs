@@ -32,7 +32,7 @@ fn table<'a>(doc: &'a mut DocumentMut, name: &str) -> Result<&'a mut Table, Stri
     let next = next_position(doc);
     let item = doc.entry(name).or_insert_with(|| {
         let mut table = Table::new();
-        table.set_position(next);
+        table.set_position(Some(next));
         Item::Table(table)
     });
     item.as_table_mut().ok_or_else(|| {
@@ -44,8 +44,8 @@ fn table<'a>(doc: &'a mut DocumentMut, name: &str) -> Result<&'a mut Table, Stri
 /// one is written wherever `toml_edit` happens to put it -- the first
 /// deploy on a real server put `[env.default.resource]` above `[vars]` --
 /// so every table erpc adds is given the next one, and goes last.
-fn next_position(doc: &DocumentMut) -> usize {
-    fn walk(table: &Table, next: &mut usize) {
+fn next_position(doc: &DocumentMut) -> isize {
+    fn walk(table: &Table, next: &mut isize) {
         for (_, item) in table {
             if let Some(t) = item.as_table() {
                 if let Some(p) = t.position() {
@@ -165,12 +165,12 @@ pub fn set_env(text: &str, name: &str, env: &crate::manifest::Env) -> Result<Str
     }
     let mut next = next_position(&doc);
     fresh.set_implicit(false);
-    fresh.set_position(next);
+    fresh.set_position(Some(next));
     for (_, item) in fresh.iter_mut() {
         if let Some(t) = item.as_table_mut() {
             next += 1;
             t.set_implicit(false);
-            t.set_position(next);
+            t.set_position(Some(next));
         }
     }
     let envs = table(&mut doc, "env")?;
