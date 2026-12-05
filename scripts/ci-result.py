@@ -35,6 +35,7 @@ EXPECTED = RUST_JOBS | {
     "reuse",
     "secrets",
     "gates-bash32",
+    "lockfile-age",
     "zizmor",
 }
 
