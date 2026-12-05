@@ -25,7 +25,7 @@ import { test, type TestContext } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { createTransport, withSentry, type ErrorEvent } from "@sentry/cloudflare";
+import { createTransport, getClient, withSentry, type ErrorEvent } from "@sentry/cloudflare";
 // The SDK's own DSN parser, from the package @sentry/cloudflare is built on
 // (locked at the same version), to check every DSN the worker passes on.
 import { makeDsn } from "@sentry/core";
@@ -181,10 +181,26 @@ test("reports carry no personal data, no tracing and no trace headers", () => {
   assert.equal(options.enabled, true);
   assert.equal(options.dsn, DSN);
   assert.equal(options.debug, false);
-  assert.equal(options.sendDefaultPii, false);
+  assert.deepEqual(options.dataCollection, {
+    userInfo: false,
+    cookies: false,
+    httpHeaders: false,
+    httpBodies: [],
+    urlQueryParams: false,
+    graphQL: { document: false, variables: false },
+    genAI: { inputs: false, outputs: false },
+    mcp: { inputs: false, outputs: false },
+    databaseQueryData: false,
+    queues: false,
+    stackFrameVariables: false,
+  });
+  assert.equal(options.attachStacktrace, false);
   assert.equal(options.tracesSampleRate, 0);
   assert.equal(options.tracesSampler(), 0);
-  assert.equal(options.beforeSendTransaction(), null);
+  assert.equal(options.traceLifecycle, "stream");
+  for (const name of ["", "GET /v0.1.0", "GET https://github.com/"]) {
+    assert.ok(options.ignoreSpans.some((pattern) => pattern.test(name)), name);
+  }
   assert.deepEqual(options.tracePropagationTargets, []);
   assert.equal(options.spotlight, false);
   assert.equal(options.beforeSend, scrubEvent);
@@ -251,6 +267,14 @@ async function run(t: TestContext, opts: {
   fetched = [];
 
   const envelopes: string[] = [];
+  // The client the SDK made for this run, seen from inside the request.
+  let client: ReturnType<typeof getClient>;
+  const handler = makeHandler();
+  const handle = handler.fetch;
+  handler.fetch = (request, env, ctx) => {
+    client = getClient();
+    return handle(request, env, ctx);
+  };
   const worker = withSentry((env: Env) => ({
     ...sentryOptions(env),
     transport: (options: Parameters<typeof createTransport>[0]) =>
@@ -258,7 +282,7 @@ async function run(t: TestContext, opts: {
         envelopes.push(typeof request.body === "string" ? request.body : new TextDecoder().decode(request.body));
         return { statusCode: 200 };
       }),
-  }), makeHandler()) as ExportedHandler<Env>;
+  }), handler) as ExportedHandler<Env>;
 
   const request = new Request(new URL(opts.path, "https://install.erpc.global"), {
     headers: {
@@ -281,6 +305,11 @@ async function run(t: TestContext, opts: {
     sent.thrown = err;
   }
   await Promise.all(waits);
+  // The SDK keeps one client per Worker instance, options and transport
+  // included, and makes a new one only once that is closed. Each run here
+  // stands for a fresh deployment, with its own env and transport.
+  assert.ok(client, "the request ran without a Sentry client");
+  await client.close();
 
   sent.raw = envelopes.join("\n");
   for (const envelope of envelopes) {
@@ -481,6 +510,9 @@ test("a deployment with no release selected is reported as a warning", async (t)
   const event = onlyEvent(sent);
   assert.equal(event.message, "no published release was selected during deployment");
   assert.equal(event.level, "warning");
+  // A message, not an exception with a stack trace of where it was captured.
+  assert.equal(event.exception, undefined);
+  assert.equal(event.stacktrace, undefined);
   assert.deepEqual(event.request, { method: "GET", url: "https://install.erpc.global/" });
   assertNothingPersonal(sent);
   assert.deepEqual(sent.asked, []);

@@ -9,8 +9,10 @@
 name = "erpc-installer"
 main = "src/index.ts"
 compatibility_date = "2026-10-01"
-# AsyncLocalStorage, which the Sentry SDK keeps each request's scope in.
-compatibility_flags = ["nodejs_als"]
+# The Sentry SDK requires Node.js compatibility (AsyncLocalStorage, which it
+# keeps each request's scope in, among others). It reads its settings from
+# the env object, not process.env, and src/sentry.ts pins the ones it would.
+compatibility_flags = ["nodejs_compat"]
 workers_dev = false
 
 routes = [
