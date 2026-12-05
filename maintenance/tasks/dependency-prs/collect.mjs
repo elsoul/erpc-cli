@@ -95,8 +95,25 @@ export async function collect(gh, config) {
   };
 }
 
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The PR, read again while GitHub is still computing whether it merges:
+ * the first read of a PR nobody opened lately answers `mergeable: null`,
+ * which would keep it out of the fix candidates.
+ */
+export async function readPr(gh, number, { sleep = wait, delays = [2000, 4000, 8000] } = {}) {
+  let pr = await gh.get(gh.repo(`/pulls/${number}`));
+  for (const ms of delays) {
+    if (pr.mergeable !== null) break;
+    await sleep(ms);
+    pr = await gh.get(gh.repo(`/pulls/${number}`));
+  }
+  return pr;
+}
+
 async function collectOne(gh, number, base) {
-  const pr = await gh.get(gh.repo(`/pulls/${number}`));
+  const pr = await readPr(gh, number);
   const compare = await gh.get(
     gh.repo(`/compare/${encodeURIComponent(base)}...${pr.head.sha}`),
   );

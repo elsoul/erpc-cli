@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { collect, fixBranchesFor, isDependencyPr, splitList } from "../tasks/dependency-prs/collect.mjs";
+import { collect, fixBranchesFor, isDependencyPr, readPr, splitList } from "../tasks/dependency-prs/collect.mjs";
 import { configFrom, fixCandidates, noticeLines, render, schema, system, VERDICTS } from "../tasks/dependency-prs/index.mjs";
 
 const collected = {
@@ -226,4 +226,16 @@ test("the schema and prompt agree on the verdicts", () => {
   assert.deepEqual(schema.properties.prs.items.properties.verdict.enum, VERDICTS);
   for (const verdict of VERDICTS) assert.ok(system.includes(`\`${verdict}\``), verdict);
   assert.ok(!system.startsWith("<!--"), "the licence comment is not sent to the model");
+});
+
+test("a PR whose mergeability GitHub is still computing is read again", async () => {
+  const answers = [{ mergeable: null }, { mergeable: null }, { mergeable: true, mergeable_state: "behind" }];
+  const slept = [];
+  const gh = { repo: (p) => p, get: async () => answers.shift() };
+  const pr = await readPr(gh, 34, { sleep: async (ms) => slept.push(ms) });
+  assert.equal(pr.mergeable, true);
+  assert.deepEqual(slept, [2000, 4000]);
+
+  const never = { repo: (p) => p, get: async () => ({ mergeable: null }) };
+  assert.equal((await readPr(never, 34, { sleep: async () => {} })).mergeable, null, "gives up after three more reads");
 });
