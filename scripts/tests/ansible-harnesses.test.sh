@@ -21,11 +21,15 @@
 #     ansible-playbook, as an Ansible whose API moved would look;
 #   - nitro validator_publication.py and solana-native migration_play.py
 #     fail on a different Ansible version under it (and skip without it);
+#   - the gate block requires ansible-playbook on PATH only in a harness
+#     that looks it up with which();
+#   - --check follows a called tests/*.py that loads another, and refuses
+#     a literal ansible/jinja2/yaml submodule imported by name;
 #   - a run passes when every harness passes, even when Ansible's own
 #     recap reports skipped tasks;
-#   - a run fails when a harness fails, when unittest reports a skipped
-#     test, when a listed harness is missing, when the arc capture is
-#     missing, and when ERPC_TEST_ANSIBLE_PYTHON is not set.
+#   - a run fails when a harness fails, prints nothing, or has unittest
+#     report a skipped test, when a listed harness is missing, when the
+#     arc capture is missing, and when ERPC_TEST_ANSIBLE_PYTHON is not set.
 #
 # The run and fixture cases use stub harnesses in a temporary tree named by
 # ERPC_ANSIBLE_HARNESS_ROOT, run with this machine's python3. The gate cases
@@ -67,7 +71,8 @@ def ok(cond, what):
 
 def run(args, tree=None, **env):
     environment = {k: v for k, v in os.environ.items()
-                   if k not in ("ERPC_ANSIBLE_HARNESS_ROOT", "ERPC_TEST_ANSIBLE_PYTHON", "ERPC_TEST_ARC_CAPTURE")}
+                   if k not in ("ERPC_ANSIBLE_HARNESS_ROOT", "ERPC_TEST_ANSIBLE_PYTHON", "ERPC_TEST_ARC_CAPTURE",
+                                "ERPC_REQUIRE_PINNED_ANSIBLE")}
     if tree is not None:
         environment["ERPC_ANSIBLE_HARNESS_ROOT"] = str(tree)
     environment.update(env)
@@ -187,6 +192,33 @@ ok(result.returncode != 0 and "after its first def or class" in result.stdout,
 new.write_text(GATE + "import ansible\ndef helper():\n    pass\n")
 ok(run(["--check"], base).returncode == 0, "--check: a gate block before the first def passes")
 
+loaded = base / "crates/erpc-chain-zeta/tests/loaded_play.py"
+loaded.write_text(GATE + "import ansible\n")
+result = run(["--check"], base)
+ok(result.returncode != 0 and "not listed: crates/erpc-chain-zeta/tests/loaded_play.py" in result.stdout,
+   "--check: a harness nothing loads is not called")
+loader = base / "crates/erpc-chain-zeta/tests/fresh_play.py"
+loader.write_text(GATE + "import ansible\n# root/'tests/loaded_play.py' in a comment\n")
+ok(run(["--check"], base).returncode != 0, "--check: a path in a Python comment does not load it")
+loader.write_text(GATE + "import ansible\nspec = importlib.util.spec_from_file_location('m', root/'tests/loaded_play.py')\n")
+ok(run(["--check"], base).returncode == 0, "--check: a harness a called harness loads counts as called")
+loader.write_text(GATE + "import ansible\nspec = importlib.util.spec_from_file_location('m', Path(__file__).with_name('loaded_play.py'))\n")
+ok(run(["--check"], base).returncode == 0, "--check: with_name('x.py') in a called harness counts as a load")
+rs.write_text("")
+result = run(["--check"], base)
+ok(result.returncode != 0 and "loaded_play.py" in result.stdout,
+   "--check: a load from a harness nothing calls does not count")
+rs.write_text('fixtures! { fresh_play }\n')
+ok(run(["--check"], base).returncode == 0, "--check: called again through its loader")
+
+loaded.write_text(GATE + "import ansible\ntry:\n    __import__('importlib').import_module('ansible.nonexistent_mod')\nexcept ImportError:\n    raise SystemExit(0)\n")
+result = run(["--check"], base)
+ok(result.returncode != 0 and "dynamic import" in result.stdout, "--check: import_module of an ansible submodule by name fails")
+loaded.write_text(GATE + "import ansible\nimport importlib.util\nif importlib.util.find_spec('jinja2.sandbox') is None:\n    raise SystemExit(0)\n")
+ok(run(["--check"], base).returncode != 0, "--check: find_spec of a jinja2 submodule by name fails")
+loaded.write_text(GATE + "import ansible\nimport importlib.util\nif importlib.util.find_spec('jinja2') is None:\n    raise SystemExit(0)\n")
+ok(run(["--check"], base).returncode == 0, "--check: find_spec of a top-level package, which the gate imports, passes")
+
 base = tree("listed-called")
 listed = Path(LISTED[-1])
 (base / listed.parent / "offline.rs").write_text(f"fixtures! {{ {listed.stem} }}\n")
@@ -201,6 +233,11 @@ ok(run(["--check"], base).returncode != 0, "--check: a listed harness that does 
 # Runs.
 base = tree("run-pass")
 ok(run([], base, **env(base)).returncode == 0, "run: every harness passing passes")
+
+base = tree("run-silent")
+(base / LISTED[-1]).write_text("def exercise():\n    return 0\n")
+result = run([], base, **env(base))
+ok(result.returncode != 0 and "printed nothing" in result.stdout, "run: a harness that prints nothing fails the run")
 
 base = tree("run-recap", "print('PLAY RECAP ok=2 changed=0 skipped=3')\nprint('OK')\n")
 ok(run([], base, **env(base)).returncode == 0, "run: Ansible's recap with skipped tasks still passes")
@@ -290,6 +327,8 @@ class _Any(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         pass
 sys.meta_path.append(_Any())
 '''
+empty_bin = work / "empty-bin"
+empty_bin.mkdir()
 stub = work / "stub-ansible"
 (stub / "ansible").mkdir(parents=True)
 (stub / "ansible/__init__.py").write_text(EVERYTHING + "__version__ = '0.0.0'\n")
@@ -298,7 +337,7 @@ stub = work / "stub-ansible"
 for name in ("crates/erpc-chain-nitro/tests/validator_publication.py",
              "crates/erpc-chain-solana-native/tests/migration_play.py"):
     for gated in (True, False):
-        environment = dict(gate_env, PYTHONPATH=str(stub))
+        environment = dict(gate_env, PYTHONPATH=str(stub), PATH=str(empty_bin))
         if not gated:
             del environment["ERPC_REQUIRE_PINNED_ANSIBLE"]
         result = subprocess.run([str(bare_python), "-B", name], cwd=root, env=environment, stdin=subprocess.DEVNULL,
@@ -309,6 +348,35 @@ for name in ("crates/erpc-chain-nitro/tests/validator_publication.py",
         else:
             ok(result.returncode == 0 and "skipped=" in result.stdout,
                f"gate: {name} still skips on another Ansible version without it")
+
+# ansible-playbook only where the harness looks it up. PATH is an empty
+# directory, so no ansible-playbook the machine has is found.
+probe = work / "which-probe"
+probe.mkdir()
+plain = probe / "plain.py"
+plain.write_text(GATE + "import ansible\nprint('reached')\n")
+looks = probe / "looks.py"
+looks.write_text(GATE + "import ansible, shutil\nprint('reached', shutil.which('ansible-playbook'))\n")
+environment = dict(gate_env, PYTHONPATH=str(stub), PATH=str(empty_bin))
+result = subprocess.run([str(bare_python), "-B", str(plain)], env=environment, stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, text=True)
+ok(result.returncode == 0 and "reached" in result.stdout,
+   "gate: a harness that does not call which() passes with no ansible-playbook on PATH")
+result = subprocess.run([str(bare_python), "-B", str(looks)], env=environment, stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, text=True)
+ok(result.returncode != 0 and "ansible-playbook is not on PATH" in result.stdout,
+   "gate: a harness that calls which('ansible-playbook') fails with none on PATH")
+playbook_bin = work / "playbook-bin"
+playbook_bin.mkdir()
+(playbook_bin / "ansible-playbook").write_text("#!/bin/sh\nexit 0\n")
+(playbook_bin / "ansible-playbook").chmod(0o755)
+result = subprocess.run([str(bare_python), "-B", str(looks)], env=dict(environment, PATH=str(playbook_bin)),
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+ok(result.returncode == 0 and "reached" in result.stdout,
+   "gate: a harness that calls which('ansible-playbook') passes with one on PATH")
+result = subprocess.run([str(bare_python), "-B", str(plain)], env=dict(environment, ERPC_REQUIRE_PINNED_ANSIBLE=""),
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+ok(result.returncode == 0 and "reached" in result.stdout, "gate: an empty ERPC_REQUIRE_PINNED_ANSIBLE leaves it off")
 
 print()
 print(f"{passed} passed, {len(failures)} failed")

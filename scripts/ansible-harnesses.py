@@ -7,8 +7,8 @@ The `ansible` job in .github/workflows/ci.yml runs this after
 crates/erpc-ops/node/requirements.txt first on PATH and
 ERPC_REQUIRE_PINNED_ANSIBLE set. cargo already runs every harness a .rs
 file calls; with the venv first on PATH their `python3` is the venv's.
-HARNESSES is the rest: the crates/*/tests/*.py that use Ansible and that no
-.rs file calls.
+HARNESSES is the rest: the crates/*/tests/*.py that use Ansible and that
+nothing cargo runs calls.
 
     python3 scripts/ansible-harnesses.py --check
     python3 scripts/ansible-harnesses.py --list
@@ -25,8 +25,12 @@ and fails unless:
   anywhere); an identifier in a `fixtures!` list; or a quoted suffix in a
   file that joins format!("prefix_{name}.py") (eth's authority list). A
   path in a comment, in a const or in any other literal does not count.
-  The format! case only needs the suffix quoted somewhere in that file,
-  not inside the loop's list.
+  A tests/*.py that a called one loads (spec_from_file_location,
+  run_path, with_name, joinpath or `path / "tests/x.py"`) counts as called
+  too, as avax's entrypoints.py loads publication.py. Limits: the format!
+  case only needs the suffix quoted somewhere in that file, not inside the
+  loop's list, and a call in code that cfg removes (#[cfg(any())]) still
+  counts.
 - Each one carries GATE_BLOCK unchanged, before its first top-level def or
   class. With ERPC_REQUIRE_PINNED_ANSIBLE set, the block reads the file's
   own source and imports every ansible, jinja2 and yaml module and name it
@@ -38,9 +42,12 @@ and fails unless:
   Ansible version (nitro validator_publication.py, solana-native
   migration_play.py) refuse that skip under the variable themselves. A
   skip for another reason (a fixture directory, POSIX, root) stays a skip.
+- None imports a literal ansible, jinja2 or yaml submodule by
+  import_module, __import__ or find_spec, which the block cannot see. An
+  import by a name computed at run time is beyond --check.
 
 A run uses ERPC_TEST_ANSIBLE_PYTHON from the repository root and fails
-when a harness fails or unittest reports a skipped test. arc's
+when a harness fails, prints nothing, or unittest reports a skipped test. arc's
 validator_play.py reads the compiled capture that cargo's
 `actual_compiled_profile_bundle_and_external_entrypoints_are_executed_inertly`
 test writes to ERPC_TEST_ARC_CAPTURE, so that variable must name the file
@@ -50,6 +57,7 @@ ERPC_ANSIBLE_HARNESS_ROOT replaces the repository root, for
 scripts/tests/ansible-harnesses.test.sh, which tests all of the above.
 """
 
+import ast
 import os
 from pathlib import Path
 import re
@@ -62,7 +70,6 @@ ROOT = Path(os.environ.get("ERPC_ANSIBLE_HARNESS_ROOT") or Path(__file__).resolv
 HARNESSES = {
     "crates/erpc-ops/tests/ansible_isolation.py": False,
     "crates/erpc-chain-arc/tests/validator_play.py": True,
-    "crates/erpc-chain-avax/tests/publication.py": False,
     "crates/erpc-chain-avax/tests/render.py": False,
     "crates/erpc-chain-bsc/tests/publication_test.py": False,
     "crates/erpc-chain-hyperliquid/tests/validator_volume_publication.py": False,
@@ -102,7 +109,8 @@ if __import__('os').environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'):  # pinned-Ansibl
                     importlib.import_module(f'{module}.{name}')
             except ImportError as error:
                 raise SystemExit(f'pinned Ansible test cannot skip: {error}')
-        if re.search(r"which\(\s*['\"]ansible-playbook", source) and shutil.which('ansible-playbook') is None:
+        # 'ansible' + '-playbook', so that this line does not match the search.
+        if re.search(r"which\(\s*['\"]ansible-playbook", source) and shutil.which('ansible' + '-playbook') is None:
             raise SystemExit('pinned Ansible test cannot skip: ansible-playbook is not on PATH')
     _pinned_ansible_gate()
     del _pinned_ansible_gate
@@ -234,14 +242,78 @@ def ungated(path):
     return None
 
 
+PY_LOADERS = {"spec_from_file_location", "run_path", "with_name", "joinpath"}
+
+
+def python_loads(path):
+    """The file paths a tests/*.py loads as code: string arguments of
+    spec_from_file_location, runpy.run_path, Path.with_name or joinpath, or
+    the right side of a `/` on a path. Comments and docstrings are not
+    read."""
+    try:
+        tree = ast.parse(read(path))
+    except SyntaxError:
+        return set()
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+            if name in PY_LOADERS:
+                found.update(arg.value for arg in node.args
+                             if isinstance(arg, ast.Constant) and isinstance(arg.value, str))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            if isinstance(node.right, ast.Constant) and isinstance(node.right.value, str):
+                found.add(node.right.value)
+    return found
+
+
+def loads(loader, target):
+    """Whether this tests/*.py loads the target, a tests/*.py of its crate."""
+    if loader.parents[1] != target.parents[1]:
+        return False
+    name = target.name
+    return any(value in (name, f"tests/{name}") or value.endswith(f"/tests/{name}")
+               for value in python_loads(loader))
+
+
 def uncalled(harnesses=None):
-    """The harnesses that use Ansible and that no .rs file calls."""
+    """The harnesses that use Ansible and that nothing cargo runs calls: no
+    .rs file calls them, and no tests/*.py that is called loads them."""
     sources = list(rust_sources())
+    every = sorted(ROOT.glob("crates/*/tests/*.py"))
+    reached = {path for path in every if called(path, sources)}
+    while True:
+        more = {path for path in every if path not in reached
+                and any(loads(loader, path) for loader in reached)}
+        if not more:
+            break
+        reached |= more
     return {
         str(path.relative_to(ROOT))
         for path in (ansible_harnesses() if harnesses is None else harnesses)
-        if not called(path, sources)
+        if path not in reached
     }
+
+
+DYNAMIC = {"import_module", "__import__", "find_spec"}
+
+
+def dynamic_imports(path):
+    """Literal submodule names under ansible, jinja2 or yaml that this file
+    imports by import_module, __import__ or find_spec, which the gate block
+    does not see. The block's own calls take a variable, so they are not
+    listed."""
+    found = []
+    for node in ast.walk(ast.parse(read(path))):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+            if name in DYNAMIC and node.args and isinstance(node.args[0], ast.Constant):
+                value = node.args[0].value
+                if isinstance(value, str) and "." in value and value.split(".")[0] in ("ansible", "jinja2", "yaml"):
+                    found.append(value)
+    return found
 
 
 def check():
@@ -249,13 +321,16 @@ def check():
     found, listed = uncalled(harnesses), set(HARNESSES)
     problems = []
     for name in sorted(found - listed):
-        problems.append(f"not listed: {name} uses Ansible and no .rs file calls it; add it to HARNESSES")
+        problems.append(f"not listed: {name} uses Ansible and nothing cargo runs calls it; add it to HARNESSES")
     for name in sorted(listed - found):
         problems.append(f"listed but not a standalone Ansible harness: {name}")
     for path in harnesses:
         reason = ungated(path)
         if reason:
             problems.append(f"ungated: {path.relative_to(ROOT)}: {reason}")
+        for value in dynamic_imports(path):
+            problems.append(f"dynamic import: {path.relative_to(ROOT)} imports {value} by name; "
+                            "write it as an import statement, which the gate block checks")
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
@@ -290,6 +365,9 @@ def run():
         print("::endgroup::", flush=True)
         if code == 0 and SKIPPED.search(output):
             print(f"FAIL {name}: it skipped a test under the pinned runtime", flush=True)
+            failed.append(name)
+        elif code == 0 and not output.strip():
+            print(f"FAIL {name}: it printed nothing, so it may have tested nothing", flush=True)
             failed.append(name)
         elif code != 0:
             print(f"FAIL {name}", flush=True)

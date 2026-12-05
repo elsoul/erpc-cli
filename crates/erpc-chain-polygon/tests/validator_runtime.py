@@ -39,7 +39,8 @@ if __import__('os').environ.get('ERPC_REQUIRE_PINNED_ANSIBLE'):  # pinned-Ansibl
                     importlib.import_module(f'{module}.{name}')
             except ImportError as error:
                 raise SystemExit(f'pinned Ansible test cannot skip: {error}')
-        if re.search(r"which\(\s*['\"]ansible-playbook", source) and shutil.which('ansible-playbook') is None:
+        # 'ansible' + '-playbook', so that this line does not match the search.
+        if re.search(r"which\(\s*['\"]ansible-playbook", source) and shutil.which('ansible' + '-playbook') is None:
             raise SystemExit('pinned Ansible test cannot skip: ansible-playbook is not on PATH')
     _pinned_ansible_gate()
     del _pinned_ansible_gate
