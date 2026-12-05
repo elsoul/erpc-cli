@@ -47,6 +47,10 @@ class Plays(unittest.TestCase):
     def render(self,value):
         self.templar.available_variables=self.vars
         return self.templar.template(value,fail_on_undefined=True)
+    def condition(self,expression):
+        # As a play evaluates it: a non-boolean result is an error, not a truthy value.
+        self.templar.available_variables=self.vars
+        return self.templar.evaluate_conditional(trust_as_template(expression))
     def request(self,task):
         command=self.render(task['ansible.builtin.command'])
         self.assertEqual(command['argv'][:3],['/usr/bin/python3','-I','-c'])
@@ -70,15 +74,15 @@ class Plays(unittest.TestCase):
         installed=self.request(tasks[2]);self.assertEqual(installed['phase'],'bootstrap')
         poll=tasks[3]
         self.assertEqual(self.request(poll)['phase'],'bootstrap')
-        self.assertFalse(self.render(trust_as_template('{{ '+poll['until']+' }}')))
+        self.assertFalse(self.condition(poll['until']))
         # A queued/not-yet-running service cannot cause premature activation.
         self.assertEqual(self.f.c.jobs,['arc-snapshots.service'])
         self.f.native_snapshot()
         self.assertEqual(self.request(poll)['phase'],'bootstrap-complete')
-        self.assertTrue(self.render(trust_as_template('{{ '+poll['until']+' }}')))
+        self.assertTrue(self.condition(poll['until']))
         self.assertTrue(self.request(tasks[4])['startup_requested'])
         self.request(tasks[5])
-        self.assertFalse(self.render(trust_as_template('{{ '+tasks[5]['until']+' }}')))
+        self.assertFalse(self.condition(tasks[5]['until']))
 
     def test_rendered_long_deploy_refuses_different_confirmation_before_download(self):
         self.f.call('reserve',intent=self.f.intent,target=self.f.target,policy=self.f.policy)

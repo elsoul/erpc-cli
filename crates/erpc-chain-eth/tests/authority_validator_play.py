@@ -22,7 +22,7 @@ def render(inventory):
     def template(value):return Templar(loader=DataLoader(),variables=variables).template(value)
     def walk(tasks):
         for task in tasks:
-            if 'when' in task and not template(trust_as_template('{{ '+task['when']+' }}')):continue
+            if 'when' in task and not Templar(loader=DataLoader(),variables=variables).evaluate_conditional(trust_as_template(task['when'])):continue
             if 'block' in task:walk(task['block']);continue
             if 'ansible.builtin.include_tasks' in task:
                 selected=template(task['ansible.builtin.include_tasks']);assert selected=='install_release.yml'
@@ -36,7 +36,8 @@ def render(inventory):
                 if module is None:continue
                 payload=template(task[module])
                 if module=='ansible.builtin.command':
-                    argv=payload['argv'];assert isinstance(argv,list) and argv[0].startswith('/')
+                    # The command module takes argv as a list of str and converts each element.
+                    argv=payload['argv'];assert isinstance(argv,list);argv=[str(word) for word in argv];assert argv[0].startswith('/')
                     if argv[0]=='/usr/bin/setpriv':
                         assert '--clear-groups' in argv and '--no-new-privs' in argv
                         assert argv[-1]=='--version' and '.pending-'+variables['ev_intent'] in argv[-2]

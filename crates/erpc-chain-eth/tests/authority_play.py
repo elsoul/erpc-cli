@@ -133,10 +133,10 @@ class ValidatorCompatibility(unittest.TestCase):
         conditions=[task['failed_when'] for task in tasks if 'failed_when' in task]
         for reported,should_fail in [('reth Version: 2.8.1\nCommit SHA: '+'1'*40,False),('reth Version: 2.8.10\nCommit SHA: '+'1'*40,True),('reth Version: 2.8.1\nCommit SHA: '+'1'*41,True)]:
             templar.available_variables=dict(values,eth_reth_reported={'rc':0,'stdout':reported})
-            self.assertEqual(templar.template(trust_as_template('{{ '+conditions[0]+' }}')),should_fail)
+            self.assertIs(templar.evaluate_conditional(trust_as_template(conditions[0])),should_fail)
         for reported,should_fail in [('Lighthouse v8.3.2-a376def',False),('Lighthouse v8.3.20-a376def',True)]:
             templar.available_variables=dict(values,eth_lighthouse_reported={'rc':0,'stdout':reported})
-            self.assertEqual(templar.template(trust_as_template('{{ '+conditions[1]+' }}')),should_fail)
+            self.assertIs(templar.evaluate_conditional(trust_as_template(conditions[1])),should_fail)
 
 
 if __name__=='__main__':unittest.main()
