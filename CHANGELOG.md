@@ -12,6 +12,17 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Changed
+
+- The Ansible that `erpc` installs on a node is now ansible 12.3.0
+  (ansible-core 2.19.15), up from ansible 11.13.0 (ansible-core 2.18.19).
+  ansible 12.2.0 and later carry the fix for CVE-2025-14010 in
+  community.general's Keycloak modules, which erpc's plays do not use. The
+  node builds a new venv from the new hash-pinned wheels on its next run.
+  ansible-core 2.19 requires a conditional to evaluate to a boolean, so the
+  Ethereum RPC `init` play's data-disk step now tests `eth_disk is not none`
+  instead of the disk mapping itself, which would have stopped that play.
+
 ## [0.1.0-rc.10] - 2026-12-02
 
 ### Changed

@@ -207,7 +207,7 @@ mod tests {
             .collect();
         assert!(pins.iter().any(|l| l.starts_with("ansible==")), "{pins:?}");
         assert!(
-            pins.iter().any(|l| l.starts_with("ansible-core==2.18.")),
+            pins.iter().any(|l| l.starts_with("ansible-core==2.19.")),
             "{pins:?}"
         );
         assert!(pins.iter().all(|l| l.contains("==")), "{pins:?}");

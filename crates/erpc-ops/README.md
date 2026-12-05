@@ -55,7 +55,7 @@ This preserves OP's root bootstrap to unprivileged extractor transition even
 when an older helper left a private mode0700 cache. The tests check each embedded
 copy against the canonical source.
 
-Ansible 2.18.19 treats an interpreter configuration containing spaces as one
+Ansible 2.19.15 treats an interpreter configuration containing spaces as one
 executable name. Instead, each sealed run carries its own immutable shell shim
 that executes `/usr/bin/python3 -I`. The runner supplies that path through
 `ANSIBLE_PYTHON_INTERPRETER`; invoking the bundle without the managed runner
@@ -83,7 +83,7 @@ Primary implementation references:
 - [CPython isolated startup options](https://github.com/python/cpython/blob/v3.12.12/Doc/using/cmdline.rst)
 - [CPython user-site initialization](https://github.com/python/cpython/blob/v3.12.12/Lib/site.py)
 - [systemd 255 execution environment and privilege handling](https://github.com/systemd/systemd/blob/v255/src/core/exec-invoke.c)
-- [Ansible 2.18.19 interpreter selection](https://github.com/ansible/ansible/blob/v2.18.19/lib/ansible/executor/module_common.py)
+- [Ansible 2.19.15 interpreter selection](https://github.com/ansible/ansible/blob/v2.19.15/lib/ansible/executor/module_common.py)
 - [Linux POSIX ACL xattr format](https://github.com/torvalds/linux/blob/v6.8/include/uapi/linux/posix_acl_xattr.h)
 
 Offline checks:
