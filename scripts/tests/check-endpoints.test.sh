@@ -1767,6 +1767,39 @@ expect_refusal "staged: a listing cut partway through a name is refused" "git di
 in_scratch_repo stage_then_stubbed_run 'case "$1" in diff) exit 1;; esac' --staged
 expect_refusal "staged: a listing that prints nothing and fails is refused" "git diff failed"
 
+# The file limit makes the listing's pipe fail for real. A process substitution that
+# never ran sends nothing, and an empty list must not read as a clean tree. $1 is
+# the line of the gate to stop before. Run from a copy of the gate, so this changes
+# nothing but the limit. Only the exit is asserted: with no file descriptor to spare,
+# bash may not manage to write the message either.
+no_pipe_before() {
+  local at="$1"
+  shift
+  awk -v at="$at" -v limit="${no_pipe_limit:-3}" '$0 == at { print "ulimit -Sn " limit } { print }' "$gate" > .git/gate-copy
+  grep -q '^ulimit -Sn ' .git/gate-copy || { echo "no line is $at"; return 9; }
+  printf 'See https://evil.example.com/x for details.\n' > a.md
+  git add -A -f
+  "$sh" .git/gate-copy "$@" 2>&1 </dev/null
+}
+# The control: with room to work the same copy reports the finding, so the refusals
+# below come from the limit and not from the copy.
+no_pipe_limit=256
+in_scratch_repo no_pipe_before '  list_files ls-files'
+no_pipe_limit=3
+expect_outcome "a gate copy with room to work reports the finding" block
+in_scratch_repo no_pipe_before '  list_files ls-files'
+expect_refusal "a listing whose substitution never ran is refused" ""
+in_scratch_repo no_pipe_before '  list_files diff --cached --name-only --diff-filter=d' --staged
+expect_refusal "staged: a listing whose substitution never ran is refused" ""
+
+mistyped_option() {
+  printf 'clean\n' > a.md
+  git add -A -f
+  "$sh" "$gate" --stagde 2>&1 </dev/null
+}
+in_scratch_repo mistyped_option
+expect_refusal "a mistyped option is refused rather than read as a file" "unknown option"
+
 # Only the scan's own read fails: the allowlist goes by :0:path and the file by
 # object id, and a stub failing both would stop at the allowlist tripwire.
 in_scratch_repo stage_then_stubbed_run 'case "$1:$3" in cat-file::0:*) ;; cat-file:*) printf "partial\n"; exit 1;; esac' --staged

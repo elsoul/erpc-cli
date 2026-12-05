@@ -319,6 +319,11 @@ run_on() {
 # are held in memory and not in a file, because a loop reading a file it cannot open
 # ends as if the file were empty. Every line grep prints here holds a line number, so
 # splitting on newlines loses none. `set -f` so that a `*` in one is not expanded.
+#
+# Each call below sits behind a `case` on a word its pattern cannot match without,
+# folded by hand where grep ignores case, so that most files cost no fork. A guard
+# may let through what grep then rejects, never the reverse; the one that fails
+# sets match_lines empty, as grep finding nothing would.
 matches() {
   local IFS=$'\n'
   run_on "$content" grep "$@"
@@ -366,7 +371,10 @@ for f in ${files[@]+"${files[@]}"}; do
   fi
 
   # 1. erpc.global hosts outside the published allowlist.
-  matches -noiE '[A-Za-z0-9._-]+\.erpc\.global'
+  case "$content" in
+    *.[Ee][Rr][Pp][Cc].[Gg][Ll][Oo][Bb][Aa][Ll]*) matches -noiE '[A-Za-z0-9._-]+\.erpc\.global';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     ln="${line%%:*}"
     match="${line#*:}"
@@ -376,7 +384,10 @@ for f in ${files[@]+"${files[@]}"}; do
   done
 
   # 2. Cloud account / zone / project identifiers.
-  matches -noiE '(account|zone|project)[_ -]?id[^0-9a-z]{0,8}[0-9a-f]{32}'
+  case "$content" in
+    *[Aa][Cc][Cc][Oo][Uu][Nn][Tt]*|*[Zz][Oo][Nn][Ee]*|*[Pp][Rr][Oo][Jj][Ee][Cc][Tt]*) matches -noiE '(account|zone|project)[_ -]?id[^0-9a-z]{0,8}[0-9a-f]{32}';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     ln="${line%%:*}"
     match="${line#*:}"
@@ -392,7 +403,10 @@ for f in ${files[@]+"${files[@]}"}; do
   # the words vault or item, including the plural and the dashboard URL form
   # (.../vaults/<id>/items/<id>). The id itself must be lowercase: real ones
   # are, and matching case-insensitively flagged uppercase base32 in prose.
-  matches -nEi 'vault|item'
+  case "$content" in
+    *[Vv][Aa][Uu][Ll][Tt]*|*[Ii][Tt][Ee][Mm]*) matches -nEi 'vault|item';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     op_ln="${line%%:*}"
     op_line="${line#*:}"
@@ -418,7 +432,10 @@ for f in ${files[@]+"${files[@]}"}; do
   done
 
   # 3. Bearer token literals.
-  matches -noE 'Bearer [A-Za-z0-9._~+/-]{32,}'
+  case "$content" in
+    *"Bearer "*) matches -noE 'Bearer [A-Za-z0-9._~+/-]{32,}';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     ln="${line%%:*}"
     match="${line#*:}"
@@ -426,7 +443,10 @@ for f in ${files[@]+"${files[@]}"}; do
   done
 
   # 4. Credential assignments with a literal value.
-  matches -noE '(OP_SERVICE_ACCOUNT_TOKEN|OP_CONNECT_TOKEN|CLOUDFLARE_API_TOKEN|CARGO_REGISTRY_TOKEN|MINISIGN_SECRET_KEY|AWS_SECRET_ACCESS_KEY|R2_SECRET_ACCESS_KEY)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9._~+/-]{16,}'
+  case "$content" in
+    *_TOKEN*|*_KEY*) matches -noE '(OP_SERVICE_ACCOUNT_TOKEN|OP_CONNECT_TOKEN|CLOUDFLARE_API_TOKEN|CARGO_REGISTRY_TOKEN|MINISIGN_SECRET_KEY|AWS_SECRET_ACCESS_KEY|R2_SECRET_ACCESS_KEY)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9._~+/-]{16,}';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     ln="${line%%:*}"
     match="${line#*:}"
@@ -434,21 +454,30 @@ for f in ${files[@]+"${files[@]}"}; do
   done
 
   # 5. Blockchain key material (second net behind gitleaks).
-  matches -noE '\[([[:space:]]*[0-9]{1,3}[[:space:]]*,){63}[[:space:]]*[0-9]{1,3}[[:space:]]*\]'
+  case "$content" in
+    *\[*) matches -noE '\[([[:space:]]*[0-9]{1,3}[[:space:]]*,){63}[[:space:]]*[0-9]{1,3}[[:space:]]*\]';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     ln="${line%%:*}"
     match="${line#*:}"
     report "$f" "$ln" "looks like a Solana keypair array: ${match:0:32}..."
   done
 
-  matches -noiE '(priv(ate)?[_-]?key|secret[_-]?key|signing[_-]?key|mnemonic|seed[_-]?phrase)["'"'"'[:space:]]{0,10}[:=][[:space:]]*["'"'"']?(0x)?[0-9a-fA-F]{64}'
+  case "$content" in
+    *[Pp][Rr][Ii][Vv]*|*[Ss][Ee][Cc][Rr][Ee][Tt]*|*[Ss][Ii][Gg][Nn][Ii][Nn][Gg]*|*[Mm][Nn][Ee][Mm][Oo][Nn][Ii][Cc]*|*[Ss][Ee][Ee][Dd]*) matches -noiE '(priv(ate)?[_-]?key|secret[_-]?key|signing[_-]?key|mnemonic|seed[_-]?phrase)["'"'"'[:space:]]{0,10}[:=][[:space:]]*["'"'"']?(0x)?[0-9a-fA-F]{64}';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     ln="${line%%:*}"
     match="${line#*:}"
     report "$f" "$ln" "looks like a private key: ${match:0:40}..."
   done
 
-  matches -noE -- '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+  case "$content" in
+    *"-----BEGIN "*) matches -noE -- '-----BEGIN [A-Z ]*PRIVATE KEY-----';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     ln="${line%%:*}"
     match="${line#*:}"
@@ -459,7 +488,10 @@ for f in ${files[@]+"${files[@]}"}; do
   # Any sibling repository in the organisation, the internal documentation
   # convention, or a developer home path. Phrased so that this public file does
   # not itself name a private repository.
-  matches -noE '(elsoul/[A-Za-z0-9_.-]+|\.claude/docs/|/Users/[A-Za-z0-9_.-]+/)'
+  case "$content" in
+    *elsoul/*|*.claude/docs/*|*/Users/*) matches -noE '(elsoul/[A-Za-z0-9_.-]+|\.claude/docs/|/Users/[A-Za-z0-9_.-]+/)';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     ln="${line%%:*}"
     match="${line#*:}"
@@ -483,7 +515,10 @@ for f in ${files[@]+"${files[@]}"}; do
   # than as link text; and the contents of a file skip_re passes over, though a
   # file under docs/plans is refused by name above.
   case "$f" in */*) f_dir="${f%/*}";; *) f_dir=.;; esac
-  matches -noE '[A-Za-z0-9_.:/%-]*plans[A-Za-z0-9_.:/%-]*'
+  case "$content" in
+    *plans*) matches -noE '[A-Za-z0-9_.:/%-]*plans[A-Za-z0-9_.:/%-]*';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     ln="${line%%:*}"
     tok="${line#*:}"
@@ -511,8 +546,12 @@ for f in ${files[@]+"${files[@]}"}; do
   # 6c. Link destinations with no slash, which 6b leaves alone. In a file directly
   # under docs/, `[Plans](plans)`, `[R1]: plans` and `href="plans"` reach docs/plans
   # as surely as a longer path. A destination is what follows `](`, `]:` or `href=`
-  # or `src=`, with an optional `<` or quote. One with a slash is 6b's.
-  matches -noE '(\]\(<?|\]:[[:space:]]*<?|(href|src)[[:space:]]*=[[:space:]]*["'"'"']?)[A-Za-z0-9_.%/-]*plans[A-Za-z0-9_.%/-]*'
+  # or `src=`, with an optional `<` or quote and space around it. One with a slash
+  # is 6b's.
+  case "$content" in
+    *plans*) matches -noE '(\]\([[:space:]]*<?|\]:[[:space:]]*<?|(href|src)[[:space:]]*=[[:space:]]*["'"'"']?[[:space:]]*)[A-Za-z0-9_.%/-]*plans[A-Za-z0-9_.%/-]*';;
+    *) match_lines=();;
+  esac
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
     ln="${line%%:*}"
     tok="${line#*:}"

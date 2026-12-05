@@ -352,6 +352,24 @@ check "a bare html link in single quotes" block "docs/tmp-hygiene-m7.md" \
 check "a bare link destination at the end of a sentence" block "docs/tmp-hygiene-m8.md" \
   'See [the list](plans.) for the steps.'
 
+check "a bare link destination with space inside the parentheses" block "docs/tmp-hygiene-w1.md" \
+  'See [P]( plans ) for the steps.'
+
+check "a bare link destination in angle brackets with space around them" block "docs/tmp-hygiene-w2.md" \
+  'See [P]( <plans> ) for the steps.'
+
+check "a bare link destination after a tab inside the parentheses" block "docs/tmp-hygiene-w3.md" \
+  "$(printf 'See [P](\tplans) for the steps.')"
+
+check "a bare html link with space inside the quotes" block "docs/tmp-hygiene-w4.md" \
+  '<a href=" plans ">the list</a>'
+
+check "a bare html link with space around the equals sign and quotes" block "docs/tmp-hygiene-w5.md" \
+  "<a href = ' plans'>the list</a>"
+
+check "the word plans after an opening parenthesis is prose" allow "docs/tmp-hygiene-w6.md" \
+  'Storage (plans and pricing) are described elsewhere.'
+
 check "a bare link destination from a nested directory stays there" allow "docs/chains/tmp-hygiene-m9.md" \
   'See [the list](plans) for the steps.'
 
@@ -369,6 +387,73 @@ check "a bare link to a file named plans.md directly under docs" allow "docs/tmp
 
 check "a bare link to a sibling sharing the prefix directly under docs" allow "docs/tmp-hygiene-m14.md" \
   'See [the list](plans-public) for the steps.'
+
+# The checks that ignore case sit behind guards that fold it by hand.
+check "a non-public host in capitals" block "$sample_dir/g1.rs" \
+  'const U: &str = "https://HIDDEN-HOST.ERPC.GLOBAL/";'
+
+check "an identifier label in capitals" block "$sample_dir/g2.toml" \
+  'ZONE_ID = "abcdefabcdefabcdefabcdefabcdefab"'
+
+check "a 1Password label in capitals" block "$sample_dir/g3.md" \
+  'Rotate ITEM exampleidbbbbbbbbbbbbbbbbb after use.'
+
+check "a private key label in capitals" block "$sample_dir/g4.env.example" \
+  'SIGNING_KEY=0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+
+check "a mnemonic label in mixed case" block "$sample_dir/g5.toml" \
+  'Mnemonic = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"'
+
+# One case for every word a check's guard looks for, in each case where grep ignores
+# case, so that narrowing any guard turns this suite red. Each sample holds only that
+# one word from its check's guard. The rest are covered above.
+check "guard: check 2, account, in capitals" block "$sample_dir/gw1.toml" \
+  'ACCOUNT_ID = "0123456789abcdef0123456789abcdef"'
+
+check "guard: check 2, zone" block "$sample_dir/gw2.toml" \
+  'zone_id = "0123456789abcdef0123456789abcdef"'
+
+check "guard: check 2, project" block "$sample_dir/gw3.toml" \
+  'project_id = "0123456789abcdef0123456789abcdef"'
+
+check "guard: check 2, project, in capitals" block "$sample_dir/gw4.toml" \
+  'PROJECT_ID = "0123456789abcdef0123456789abcdef"'
+
+check "guard: check 2b, vault, in capitals" block "$sample_dir/gw5.md" \
+  'The key lives in VAULT exampleidaaaaaaaaaaaaaaaaa.'
+
+check "guard: check 3, a bearer token that is not a JWT" block "$sample_dir/gw16.sh" \
+  'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789"'
+
+check "guard: check 4, MINISIGN_SECRET_KEY" block "$sample_dir/gw6.sh" \
+  'MINISIGN_SECRET_KEY=abcdefghijklmnopqrstuvwxyz012345'
+
+check "guard: check 4, AWS_SECRET_ACCESS_KEY" block "$sample_dir/gw7.sh" \
+  'AWS_SECRET_ACCESS_KEY=abcdefghijklmnopqrstuvwxyz012345'
+
+check "guard: check 4, R2_SECRET_ACCESS_KEY" block "$sample_dir/gw8.sh" \
+  'R2_SECRET_ACCESS_KEY: abcdefghijklmnopqrstuvwxyz012345'
+
+check "guard: check 5, priv, in capitals" block "$sample_dir/gw9.json" \
+  '"PRIVATE-KEY": 0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+
+check "guard: check 5, secret" block "$sample_dir/gw10.toml" \
+  'secret_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"'
+
+check "guard: check 5, secret, in capitals" block "$sample_dir/gw11.toml" \
+  'SECRET_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"'
+
+check "guard: check 5, signing" block "$sample_dir/gw12.toml" \
+  'signing_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"'
+
+check "guard: check 5, mnemonic, in capitals" block "$sample_dir/gw13.toml" \
+  'MNEMONIC = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"'
+
+check "guard: check 5, seed" block "$sample_dir/gw14.toml" \
+  'seed_phrase = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"'
+
+check "guard: check 5, seed, in capitals" block "$sample_dir/gw15.toml" \
+  'SEED-PHRASE: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 
 # --- must allow -------------------------------------------------------------
 
@@ -574,8 +659,8 @@ for failing in \
   'inner 1Password match|*{26}\$\|*|Rotate item exampleitemidbbbbbbbbbbbbb after use.' \
   'bearer|*Bearer*|Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9abcdef' \
   'credential|*OP_SERVICE*|export OP_SERVICE_ACCOUNT_TOKEN=ops_abcdefghijklmnopqrstuvwxyz0123456789' \
-  'keypair|*{63}*|clean' \
-  'private key|*seed*|clean' \
+  'keypair|*{63}*|[1, 2]' \
+  'private key|*seed*|seed phrase' \
   'PEM|*BEGIN*|-----BEGIN EC PRIVATE KEY-----' \
   'internal reference|*elsoul*|See elsoul/internal-ops for the runbook.' \
   'docs/plans path|*:/%-]\*plans*|See docs/plans/example.md for the steps.' \
@@ -593,14 +678,17 @@ done
 
 # The file limit makes the next pipe fail for real. With no pipe, a command substitution
 # runs nothing, and its empty result must not read as nothing found. $1 is the line of the
-# gate to stop before; the content holds what every check looks for. Run from a copy of
-# the gate, so this changes nothing but the limit.
+# gate to stop before; the content holds a word each check's guard looks for, so every
+# check reaches its fork. Run from a copy of the gate, so this changes nothing but the
+# limit.
 no_pipe_from() {
   local at="$1"
   shift
   awk -v at="$at" -v limit="${no_pipe_limit:-3}" 'index($0, at) == 1 { print "ulimit -Sn " limit } { print }' "$gate" > .git/gate-copy
   grep -q '^ulimit -Sn ' .git/gate-copy || { echo "no line starts with $at"; return 9; }
-  printf 'Rotate item exampleitemidbbbbbbbbbbbbb after use. See elsoul/internal-ops\n' > zz.md
+  { printf 'Rotate item exampleitemidbbbbbbbbbbbbb after use. See elsoul/internal-ops and [x](plans)\n'
+    printf 'host.erpc.global account Bearer OP_CONNECT_TOKEN [1] private_key -----BEGIN \n'
+  } > zz.md
   git add -A -f
   "$sh" .git/gate-copy "$@" 2>&1 </dev/null
 }
@@ -618,6 +706,10 @@ for no_pipe_at in \
   '    run_on "$op_line" sed' \
   '    run_on "$captured" grep' \
   '      run_on "$tok" grep' \
+  '  # 2. Cloud' \
+  '  # 3. Bearer' \
+  '  # 4. Credential' \
+  '  # 5. Blockchain' \
   '  # 6. References' \
   '  # 6b. Paths into docs/plans' \
   '  # 6c. Link destinations'; do
