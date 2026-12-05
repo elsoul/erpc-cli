@@ -5998,7 +5998,7 @@ mod tests {
             .await;
             assert!(
                 matches!(said, crate::account::commands::Outcome::Done(_)),
-                "{endpoint} {state}: {said:?}"
+                "{endpoint} {state}: the sync did not end as done"
             );
             let asked = on_server.asked();
             assert!(
@@ -6041,7 +6041,7 @@ mod tests {
         .await;
         assert!(
             matches!(said, crate::account::commands::Outcome::Done(_)),
-            "{said:?}"
+            "the change did not end as done"
         );
         assert!(
             on_server.asked().contains(
@@ -6058,9 +6058,12 @@ mod tests {
         )
         .await;
         let crate::account::commands::Outcome::Done(text) = said else {
-            panic!("listed: {said:?}");
+            panic!("the list did not end as done");
         };
-        assert!(text.contains("udp 10001 198.51.100.20"), "{text}");
+        assert!(
+            text.contains("udp 10001 198.51.100.20"),
+            "the list does not show the UDP line's port to its source"
+        );
         let listed = super::list_json(
             (
                 &super::with_udp_line(&held, &bot()).manifest,
@@ -6093,12 +6096,12 @@ mod tests {
         )
         .await;
         let crate::account::commands::Outcome::Done(text) = said else {
-            panic!("listed: {said:?}");
+            panic!("the list did not end as done");
         };
         assert!(
             text.contains("udp 10001 closed (the ERPC account names no address")
                 && !text.contains("user-api"),
-            "{text}"
+            "the list does not say the UDP port is closed for want of a source"
         );
     }
 }
