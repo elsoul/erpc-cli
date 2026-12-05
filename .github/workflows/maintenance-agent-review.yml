@@ -4,11 +4,13 @@
 # Review stage of the maintenance agent (maintenance/README.md). Every hour,
 # for each open fix pull request the GitHub App opened whose `ci result` has
 # finished on its head and that has no review for that head yet: Claude
-# reads the diff with no tools and answers pass or concerns; the App posts
-# one plain comment (never a review, never an approval); a notice goes to
-# Discord. When CI passed and Claude raised no concerns, the App turns on
-# auto-merge, so a maintainer's approval in GitHub is the one step left.
-# The ruleset requires that approval, and no token here can give it.
+# reads the App's fix commit with no tools and answers pass or concerns.
+# When CI passed, Claude raised no concerns and saw the whole fix, the App
+# turns on auto-merge for that head, so a maintainer's approval in GitHub
+# is the one step left; a notice goes to Discord; last, the App posts one
+# plain comment (never a review, never an approval). The ruleset requires
+# the approval; the App, the PR's author, cannot give it, and the workflow
+# token may not approve pull requests.
 #
 # Claude runs through the same federation rule as the weekly report
 # (scheduled or dispatched maintenance-agent-*.yml runs on main).

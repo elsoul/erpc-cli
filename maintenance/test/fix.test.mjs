@@ -18,7 +18,7 @@ import {
   planEntry,
   pullRequestText,
 } from "../src/fix.mjs";
-import { applyAndCheck, expectedCandidates, stale, unexpectedArtifacts } from "../src/fixrun.mjs";
+import { applyAndCheck, expectedCandidates, publish, stale, unexpectedArtifacts } from "../src/fixrun.mjs";
 
 const HEAD = "a".repeat(40);
 // git hooks export GIT_DIR and friends; a test repository must not inherit them.
@@ -51,6 +51,10 @@ test("manifests, workflows, scripts, the agent and the trust lists are refused",
     "maintenance/src/fix.mjs",
     "crates/erpc-core/src/endpoints.rs",
     "crates/erpc-auth/src/allowlist.rs",
+    "crates/erpc-auth/src/lib.rs",
+    "crates/erpc-wallet/src/lib.rs",
+    "crates/erpc-x402/tests/pay.rs",
+    "crates/erpc-secret/src/store.rs",
     "crates/erpc-worker/src/../../../.github/x.rs",
     "crates/erpc-worker/src/notes.md",
   ]) {
@@ -141,9 +145,9 @@ test("branch, commit message and PR text are written by code; the summary is mad
     summary: "@everyone see https://erpc.global/x and #12",
   });
   assert.equal(text.title, "fix(deps): make #34 build");
-  assert.ok(!text.body.includes("@everyone"));
-  assert.ok(!text.body.includes("https://erpc.global/x"));
-  assert.ok(!text.body.includes("#12"));
+  assert.doesNotMatch(text.body, /@everyone/);
+  assert.doesNotMatch(text.body, /erpc\.global/);
+  assert.doesNotMatch(text.body, /#12/);
 });
 
 function fakeGitHub(pr) {
@@ -254,4 +258,26 @@ test("only the publish job holds the App's token, and it has no OIDC", () => {
   assert.match(publish, /FIX_CANDIDATES: \$\{\{ needs\.report\.outputs\.fix-candidates \}\}/);
   assert.doesNotMatch(publish, /id-token/);
   assert.doesNotMatch(job("fix"), /MAINTENANCE_APP_PRIVATE_KEY/);
+});
+
+test("publish stops before anything when an artifact is not a candidate's", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fixes-"));
+  const saved = process.env.FIX_CANDIDATES;
+  try {
+    for (const n of [34, 99]) {
+      mkdirSync(join(dir, `maintenance-fix-${n}`));
+      writeFileSync(join(dir, `maintenance-fix-${n}`, "meta.json"), JSON.stringify({ number: n, head_sha: HEAD }));
+    }
+    const asked = [];
+    const gh = { repository: "o/r", repo: (p) => `/repos/o/r${p}`, get: async (p) => (asked.push(p), []) };
+    process.env.FIX_CANDIDATES = "[34]";
+    await assert.rejects(publish(gh, [dir, "--dry-run"]), /unexpected fix artifacts: maintenance-fix-99/);
+    assert.ok(!asked.some((p) => p.includes("/pulls/")), "no PR was read");
+    delete process.env.FIX_CANDIDATES;
+    await assert.rejects(publish(gh, [dir, "--dry-run"]), /FIX_CANDIDATES/);
+  } finally {
+    if (saved === undefined) delete process.env.FIX_CANDIDATES;
+    else process.env.FIX_CANDIDATES = saved;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

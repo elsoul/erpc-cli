@@ -109,9 +109,16 @@ async function openFix(gh, { meta, check, contents, summary, dryRun, runUrl }) {
     body: { message: commitMessage(meta.number), tree: newTree.sha, parents: [meta.head_sha] },
   });
   await gh.request("POST", gh.repo("/git/refs"), { body: { ref: `refs/heads/${branch}`, sha: commit.sha } });
-  const pr = await gh.request("POST", gh.repo("/pulls"), {
-    body: { title: text.title, body: text.body, head: branch, base: "main", maintainer_can_modify: false },
-  });
+  let pr;
+  try {
+    pr = await gh.request("POST", gh.repo("/pulls"), {
+      body: { title: text.title, body: text.body, head: branch, base: "main", maintainer_can_modify: false },
+    });
+  } catch (error) {
+    // A branch with no PR would make every later run skip this one.
+    await gh.request("DELETE", gh.repo(`/git/refs/heads/${branch}`)).catch(() => {});
+    throw error;
+  }
   console.log(`opened #${pr.number} from ${branch}`);
 }
 
@@ -134,7 +141,7 @@ export function unexpectedArtifacts(names, candidates) {
   return names.filter((name) => !candidates.has(Number(/^maintenance-fix-([1-9]\d*)$/.exec(name)?.[1])));
 }
 
-async function publish(gh, [dir, ...flags]) {
+export async function publish(gh, [dir, ...flags]) {
   const dryRun = flags.includes("--dry-run");
   const serverUrl = process.env.GITHUB_SERVER_URL || "https://github.com";
   const runUrl = process.env.GITHUB_RUN_ID

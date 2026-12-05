@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { APP_LOGIN, ciState, commentBody, due, fixedPr, marker, ready, reviewNotice } from "../src/review.mjs";
+import { APP_LOGIN, ciState, commentBody, due, fixDiff, fixedPr, marker, postOne, ready, reviewNotice } from "../src/review.mjs";
 
 const HEAD = "c".repeat(40);
 const ci = (name, status, conclusion, slug = "github-actions") => ({ name, status, conclusion, app: { slug } });
@@ -27,29 +27,91 @@ test("ci result is read from GitHub Actions only, and pending until it finished"
 
 const item = { number: 160, fixed: 34, head_sha: HEAD, ci: "success", node_id: "PR_x" };
 
-test("auto-merge only when CI passed and Claude raised no concerns", () => {
-  assert.equal(ready(item, { verdict: "pass" }), true);
-  assert.equal(ready(item, { verdict: "concerns" }), false);
-  assert.equal(ready({ ...item, ci: "failure" }, { verdict: "pass" }), false);
+test("auto-merge only when CI passed, Claude raised no concerns and saw the whole fix", () => {
+  assert.equal(ready(item, { verdict: "pass", whole: true }), true);
+  assert.equal(ready(item, { verdict: "pass", whole: false }), false);
+  assert.equal(ready(item, { verdict: "pass" }), false);
+  assert.equal(ready(item, { verdict: "concerns", whole: true }), false);
+  assert.equal(ready({ ...item, ci: "failure" }, { verdict: "pass", whole: true }), false);
 });
 
 test("the comment carries the head's marker and Claude's words made inert", () => {
   const body = commentBody(item, { verdict: "pass", summary: "@everyone https://erpc.global/x #12" });
   assert.ok(body.startsWith(marker(HEAD)));
-  assert.ok(!body.includes("@everyone"));
-  assert.ok(!body.includes("https://erpc.global"));
+  assert.doesNotMatch(body, /@everyone/);
+  assert.doesNotMatch(body, /erpc\.global/);
   assert.throws(() => marker("main"));
 });
 
 test("the notice links the diff when ready and the PR otherwise, with no model words", () => {
-  const readyNotice = reviewNotice("o/r", item, { verdict: "pass", summary: "MODEL-WORDS" });
+  const readyNotice = reviewNotice("o/r", item, { verdict: "pass", summary: "MODEL-WORDS", whole: true }, true);
   assert.equal(readyNotice.embeds[0].url, "https://github.com/o/r/pull/160/files");
   assert.match(readyNotice.embeds[0].title, /ready: approve/);
-  const person = reviewNotice("o/r", item, { verdict: "concerns", summary: "MODEL-WORDS" });
+  const person = reviewNotice("o/r", item, { verdict: "concerns", summary: "MODEL-WORDS", whole: true }, false);
   assert.equal(person.embeds[0].url, "https://github.com/o/r/pull/160");
   assert.match(person.embeds[0].title, /needs a person/);
   assert.ok(!JSON.stringify([readyNotice, person]).includes("MODEL-WORDS"));
   assert.deepEqual(readyNotice.allowed_mentions, { parse: [] });
+  const refused = reviewNotice("o/r", item, { verdict: "pass", summary: "x", whole: true }, false);
+  assert.match(refused.embeds[0].title, /needs a person/);
+  assert.match(JSON.stringify(refused), /refused to turn on auto-merge/);
+  const partial = reviewNotice("o/r", item, { verdict: "pass", summary: "x", whole: false }, false);
+  assert.match(JSON.stringify(partial), /did not see the whole fix/);
+});
+
+test("Claude sees the App's commit alone, and only when it sits on Dependabot's head", async () => {
+  const D = "d".repeat(40);
+  const make = (parents, dependabotHead, diff = "diff --git a/x b/x") => ({
+    repository: "o/r",
+    repo: (p) => `/repos/o/r${p}`,
+    get: async (path, opts) => {
+      if (path === `/repos/o/r/commits/${HEAD}`) return { parents: parents.map((sha) => ({ sha })) };
+      if (path === "/repos/o/r/pulls/34") return { head: { sha: dependabotHead } };
+      if (path === `/repos/o/r/compare/${D}...${HEAD}` && opts?.raw) return diff;
+      throw new Error(`unexpected ${path}`);
+    },
+  });
+  assert.deepEqual(await fixDiff(make([D], D), item), { diff: "diff --git a/x b/x", whole: true });
+  assert.equal((await fixDiff(make([D], "e".repeat(40)), item)).whole, false);
+  assert.equal((await fixDiff(make([D, "e".repeat(40)], D), item)).whole, false);
+  assert.equal((await fixDiff(make([D], D, "x".repeat(60_001)), item)).whole, false);
+});
+
+function postingGitHub(pr, { refuse = false } = {}) {
+  const calls = [];
+  return {
+    calls,
+    repository: "o/r",
+    repo: (p) => `/repos/o/r${p}`,
+    get: async () => pr,
+    request: async (method, path, { body }) => {
+      calls.push(path === "/graphql" ? `graphql:${body.variables.head}` : `${method} ${path}`);
+      if (path === "/graphql" && refuse) return { errors: [{ message: "auto-merge is not allowed" }] };
+      return {};
+    },
+  };
+}
+
+test("posting turns on auto-merge for the head, notifies, and comments last", async () => {
+  const pr = { state: "open", node_id: "PR_x", head: { sha: HEAD }, user: { login: APP_LOGIN } };
+  const notices = [];
+  const notify = async (_hook, notice) => notices.push(notice.embeds[0].title);
+  const options = { webhook: "w", serverUrl: "https://github.com", dryRun: false, notify };
+  const result = { item, review: { verdict: "pass", summary: "s", whole: true } };
+
+  const gh = postingGitHub(pr);
+  assert.match(await postOne(gh, result, options), /auto-merge on, notified/);
+  assert.deepEqual(gh.calls, [`graphql:${HEAD}`, "POST /repos/o/r/issues/160/comments"]);
+  assert.match(notices.pop(), /ready/);
+
+  const refusing = postingGitHub(pr, { refuse: true });
+  assert.match(await postOne(refusing, result, options), /^commented, notified$/);
+  assert.match(notices.pop(), /needs a person/);
+  assert.equal(refusing.calls.at(-1), "POST /repos/o/r/issues/160/comments");
+
+  const moved = postingGitHub({ ...pr, head: { sha: "b".repeat(40) } });
+  assert.match(await postOne(moved, result, options), /changed since the review/);
+  assert.deepEqual(moved.calls, []);
 });
 
 test("due: the App's open fix PRs with CI finished and no review for the head", async () => {

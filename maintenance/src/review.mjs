@@ -4,10 +4,11 @@
 
 /**
  * The review stage: for each open fix pull request the App opened, once
- * `ci result` has finished on its head, Claude reads the diff with no tools
- * and answers pass or concerns. The App posts one plain comment, a notice
- * goes to Discord, and when CI passed and Claude raised no concerns,
- * auto-merge is turned on, so a maintainer's approval is the last step.
+ * `ci result` has finished on its head, Claude reads the App's fix commit
+ * with no tools and answers pass or concerns. When CI passed, Claude raised
+ * no concerns and saw the whole fix, auto-merge is turned on for that head,
+ * so a maintainer's approval is the last step. A notice goes to Discord, and
+ * the App's plain comment, posted last, marks the head as reviewed.
  * Claude's review is advice: the approval is the control.
  *
  *   node src/review.mjs assess <out.json> [--dry-run]
@@ -98,26 +99,47 @@ export function commentBody(item, review) {
   ].join("\n");
 }
 
-/** Ready when CI passed and Claude raised no concerns. */
+/**
+ * Ready when CI passed, Claude raised no concerns, and Claude saw the whole
+ * fix: the App's one commit on top of Dependabot's head, not cut short.
+ */
 export function ready(item, review) {
-  return item.ci === "success" && review.verdict === "pass";
+  return item.ci === "success" && review.verdict === "pass" && review.whole === true;
 }
 
 /** The Discord notice, built by code from the CI state and the verdict enum. */
-export function reviewNotice(repository, item, review, serverUrl = "https://github.com") {
+export function reviewNotice(repository, item, review, autoMerge, serverUrl = "https://github.com") {
   const url = `${serverUrl}/${repository}/pull/${item.number}`;
-  return ready(item, review)
-    ? payload({
-        title: `Fix for #${item.fixed} is ready: approve to merge`,
-        url: `${url}/files`,
-        lines: [`${repository} #${item.number}`, "CI passed. Claude's review raised no concerns.", "Approving it merges it through the merge queue."],
-        footer: "Read the diff before approving: the review is a model's advice.",
-      })
-    : payload({
-        title: `Fix for #${item.fixed} needs a person`,
-        url,
-        lines: [`${repository} #${item.number}`, `CI ${item.ci === "success" ? "passed" : "failed"}. Claude's review ${review.verdict === "pass" ? "raised no concerns" : "raised concerns"}.`, "Auto-merge is not on."],
-      });
+  if (autoMerge) {
+    return payload({
+      title: `Fix for #${item.fixed} is ready: approve to merge`,
+      url: `${url}/files`,
+      lines: [`${repository} #${item.number}`, "CI passed. Claude's review raised no concerns.", "Approving it merges it once it is up to date with main."],
+      footer: "Read the diff before approving: the review is a model's advice.",
+    });
+  }
+  const why = [`CI ${item.ci === "success" ? "passed" : "failed"}. Claude's review ${review.verdict === "pass" ? "raised no concerns" : "raised concerns"}.`];
+  if (review.whole !== true) why.push("Claude did not see the whole fix on its own.");
+  else if (ready(item, review)) why.push("GitHub refused to turn on auto-merge.");
+  return payload({
+    title: `Fix for #${item.fixed} needs a person`,
+    url,
+    lines: [`${repository} #${item.number}`, ...why, "This run did not turn on auto-merge."],
+  });
+}
+
+/**
+ * The diff Claude reviews: the App's fix commit alone, when the head is one
+ * commit on top of Dependabot's current head. `whole` is false otherwise.
+ */
+export async function fixDiff(gh, item) {
+  const head = await gh.get(gh.repo(`/commits/${item.head_sha}`));
+  const dependabot = await gh.get(gh.repo(`/pulls/${item.fixed}`));
+  const parent = head.parents?.length === 1 ? head.parents[0].sha : null;
+  if (!parent || parent !== dependabot.head?.sha) return { diff: "", whole: false };
+  const diff = await gh.get(gh.repo(`/compare/${parent}...${item.head_sha}`), { accept: "application/vnd.github.diff", raw: true });
+  const text = String(diff);
+  return { diff: text, whole: text.length > 0 && text.length <= MAX_DIFF_CHARS };
 }
 
 async function assess(gh, [out, ...flags]) {
@@ -127,61 +149,94 @@ async function assess(gh, [out, ...flags]) {
   if (items.length) {
     await prepareFederation();
     for (const item of items) {
-      const diff = await gh.get(gh.repo(`/pulls/${item.number}`), { accept: "application/vnd.github.diff", raw: true });
+      const { diff, whole } = await fixDiff(gh, item);
+      if (!diff) {
+        results.push({ item, review: { verdict: "concerns", summary: "The head is not one fix commit on Dependabot's head.", whole } });
+        console.log(`#${item.number}: not one fix commit, needs a person`);
+        continue;
+      }
       const answer = await askForJson({
         system: SYSTEM,
         data: JSON.stringify({ ci_result: item.ci, diff: boundInput(diff, MAX_DIFF_CHARS) }),
         schema: SCHEMA,
         model: process.env.MAINTENANCE_MODEL || DEFAULT_MODEL,
       });
-      results.push({ item, review: { verdict: answer.json.verdict, summary: String(answer.json.summary) } });
-      console.log(`#${item.number}: ${answer.json.verdict}`);
+      results.push({ item, review: { verdict: answer.json.verdict, summary: String(answer.json.summary), whole } });
+      console.log(`#${item.number}: ${answer.json.verdict}${whole ? "" : " (diff cut short)"}`);
     }
   }
   writeFileSync(out, JSON.stringify(results));
   if (flags.includes("--dry-run")) console.log("dry run: nothing posted");
 }
 
-async function enableAutoMerge(gh, nodeId) {
-  const response = await gh.request("POST", "/graphql", {
-    body: {
-      query: "mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) { clientMutationId } }",
-      variables: { id: nodeId },
-    },
-  });
-  if (response.errors?.length) throw new Error("GitHub refused to turn on auto-merge");
+/** Turns on auto-merge for exactly this head; false when GitHub refuses. */
+export async function enableAutoMerge(gh, nodeId, headSha) {
+  try {
+    const response = await gh.request("POST", "/graphql", {
+      body: {
+        query:
+          "mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $head}) { clientMutationId } }",
+        variables: { id: nodeId, head: headSha },
+      },
+    });
+    return !response.errors?.length;
+  } catch {
+    return false;
+  }
+}
+
+/** One review result: auto-merge first, then the notice, and the marker comment last. */
+export async function postOne(gh, { item, review }, { webhook, serverUrl, dryRun, notify = postNotice }) {
+  if (!Number.isInteger(item?.number) || !Number.isInteger(item?.fixed) || !SHA.test(item?.head_sha)) {
+    throw new Error("a review result has no PR number and head SHA");
+  }
+  if (!["pass", "concerns"].includes(review?.verdict) || !["success", "failure"].includes(item.ci)) {
+    throw new Error(`#${item.number}: the review result is malformed`);
+  }
+  // The head must not have moved since the review.
+  const pr = await gh.get(gh.repo(`/pulls/${item.number}`));
+  if (pr.state !== "open" || pr.head.sha !== item.head_sha || pr.user.login !== APP_LOGIN) {
+    return "changed since the review, skipped";
+  }
+  const body = commentBody(item, review);
+  if (dryRun) {
+    const notice = reviewNotice(gh.repository, item, review, ready(item, review), serverUrl);
+    console.log(`would comment on #${item.number}:\n${body}\nwould notify: ${notice.embeds[0].title}`);
+    return "dry run";
+  }
+  const autoMerge = ready(item, review) && (await enableAutoMerge(gh, pr.node_id, item.head_sha));
+  let notified = false;
+  if (webhook) {
+    try {
+      await notify(webhook, reviewNotice(gh.repository, item, review, autoMerge, serverUrl));
+      notified = true;
+    } catch {
+      console.error(`#${item.number}: the Discord notice failed`);
+    }
+  }
+  // Last: the marker stops the next run reviewing this head again.
+  await gh.request("POST", gh.repo(`/issues/${item.number}/comments`), { body: { body } });
+  return `commented${autoMerge ? ", auto-merge on" : ""}${notified ? ", notified" : ""}`;
 }
 
 async function post(gh, [file, ...flags]) {
-  const dryRun = flags.includes("--dry-run");
-  const webhook = webhookFrom(process.env);
-  const serverUrl = process.env.GITHUB_SERVER_URL || "https://github.com";
+  const options = {
+    dryRun: flags.includes("--dry-run"),
+    webhook: webhookFrom(process.env),
+    serverUrl: process.env.GITHUB_SERVER_URL || "https://github.com",
+  };
   const results = JSON.parse(readFileSync(file, "utf8"));
   if (!Array.isArray(results)) throw new Error("the review results are not a list");
-  for (const { item, review } of results) {
-    if (!Number.isInteger(item?.number) || !Number.isInteger(item?.fixed) || !SHA.test(item?.head_sha)) {
-      throw new Error("a review result has no PR number and head SHA");
+  let failures = 0;
+  for (const result of results) {
+    try {
+      console.log(`#${result?.item?.number}: ${await postOne(gh, result, options)}`);
+    } catch (error) {
+      failures += 1;
+      console.error(`#${result?.item?.number}: ${error.message}`);
     }
-    if (!["pass", "concerns"].includes(review?.verdict) || !["success", "failure"].includes(item.ci)) {
-      throw new Error(`#${item.number}: the review result is malformed`);
-    }
-    // The head must not have moved since the review.
-    const pr = await gh.get(gh.repo(`/pulls/${item.number}`));
-    if (pr.state !== "open" || pr.head.sha !== item.head_sha || pr.user.login !== APP_LOGIN) {
-      console.log(`#${item.number}: changed since the review, skipped`);
-      continue;
-    }
-    const body = commentBody(item, review);
-    const notice = reviewNotice(gh.repository, item, review, serverUrl);
-    if (dryRun) {
-      console.log(`would comment on #${item.number}:\n${body}\nwould notify: ${notice.embeds[0].title}`);
-      continue;
-    }
-    await gh.request("POST", gh.repo(`/issues/${item.number}/comments`), { body: { body } });
-    if (ready(item, review)) await enableAutoMerge(gh, pr.node_id);
-    if (webhook) await postNotice(webhook, notice);
-    console.log(`#${item.number}: commented${ready(item, review) ? ", auto-merge on" : ""}${webhook ? ", notified" : ""}`);
   }
+  if (failures) throw new Error(`${failures} review(s) not posted`);
 }
 
 async function main(argv) {

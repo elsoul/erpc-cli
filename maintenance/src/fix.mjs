@@ -28,6 +28,8 @@ const ALLOWED_PATH = /^crates\/[A-Za-z0-9_-]+\/(?:src|tests|benches|examples)\/[
 // Inside that, files that decide where erpc connects or which hosts it
 // trusts stay a person's change.
 const DENIED_PATHS = new Set(["crates/erpc-core/src/endpoints.rs", "crates/erpc-auth/src/allowlist.rs"]);
+// The money and secret-custody crates: a fix there is a person's change, read line by line.
+const DENIED_CRATES = new Set(["erpc-wallet", "erpc-x402", "erpc-secret", "erpc-auth"]);
 
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -89,7 +91,8 @@ export function fixPrompt(entry) {
     "with the updated dependency, by changing Rust source code.",
     "",
     "Rules:",
-    "- Change only .rs files under crates/<crate>/src, tests, benches or examples. Do not edit Cargo.toml,",
+    "- Change only .rs files under crates/<crate>/src, tests, benches or examples, never in erpc-wallet,",
+    "  erpc-x402, erpc-secret or erpc-auth (a person changes those). Do not edit Cargo.toml,",
     "  Cargo.lock, anything under .github/, scripts/, maintenance/ or docs/, and do not add dependencies.",
     "- Do not create files outside those directories, and do not delete or rename files.",
     "- Keep the change as small as the update requires. Do not refactor, reformat or rename other code,",
@@ -143,7 +146,7 @@ export function checkPatch(raw, numstat) {
     if (newMode !== "100644") problems.push(`${path}: not a regular file (mode ${newMode})`);
     if (!ALLOWED_PATH.test(path) || path.includes("..") || path.includes("//")) {
       problems.push(`${path}: outside the paths a fix may change`);
-    } else if (DENIED_PATHS.has(path)) {
+    } else if (DENIED_PATHS.has(path) || DENIED_CRATES.has(path.split("/")[1])) {
       problems.push(`${path}: a file only a person changes`);
     }
   }

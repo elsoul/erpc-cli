@@ -77,9 +77,10 @@ each patch it:
   system configuration and hooks off, and judges git's own view of the
   result (`checkPatch` in `src/fix.mjs`): only `.rs` files under a crate's
   `src`, `tests`, `benches` or `examples`, modified or added, regular
-  files, no binaries, at most 20 files and 600 lines, and never
-  `endpoints.rs` or `allowlist.rs`. Manifests and `Cargo.lock` are a
-  person's change;
+  files, no binaries, at most 20 files and 600 lines, never
+  `endpoints.rs`, and nothing in the money and secret-custody crates
+  (`erpc-wallet`, `erpc-x402`, `erpc-secret`, `erpc-auth`). Manifests and
+  `Cargo.lock` are a person's change;
 - takes only the PR numbers the report job named (`FIX_CANDIDATES`), not
   whatever artifacts exist;
 - creates the commit through the API, so GitHub signs it, on
@@ -100,13 +101,18 @@ has finished on its head and the App has not reviewed that head yet:
 
 - Claude reads the diff and the CI result, with no tools, and answers
   `pass` or `concerns`;
-- the App posts one plain comment, marked with the head SHA, never a review
-  or an approval, so no review thread waits on a resolution;
+- Claude sees only the App's fix commit, not Dependabot's manifest and
+  lockfile changes; a fix PR with more than that one commit, or a diff cut
+  short, is "needs a person" whatever Claude says;
+- when CI passed and Claude raised no concerns, the App turns on
+  auto-merge (squash) for that head; a maintainer's approval then merges
+  it once it is up to date with `main`;
 - a Discord notice, built by code: "ready: approve to merge" linking the
-  diff when CI passed and Claude raised no concerns, "needs a person"
-  otherwise;
-- when ready, the App turns on auto-merge (squash). A maintainer's
-  approval then merges it, through the merge queue where `main` has one.
+  diff when auto-merge is on, "needs a person" otherwise, including when
+  GitHub refused auto-merge;
+- last, the App posts one plain comment, marked with the head SHA, never a
+  review or an approval, so no review thread waits on a resolution. The
+  marker is what stops the next run reviewing the head again.
 
 The review is advice. The approval is the control.
 
@@ -235,7 +241,12 @@ For the fix stage: the GitHub App's ID in the repository variable
 (read and write) on the repository, and no Workflows permission. The
 ruleset on `main` must require an approving review, and "Allow GitHub
 Actions to create and approve pull requests" must be off, or a workflow
-token could approve a fix. A manual run with **fix** set to `dry-run` runs
+token could approve a fix. "Allow auto-merge" must be on for the review
+stage to turn it on. Before `open`, every self-hosted runner route must
+keep the App's PRs, `maintenance-fix/` branches and merge queue runs off
+the self-hosted machines (in this repository, the conditions in `ci.yml`,
+`release-preflight.yml` and `release-publish.yml`): a fix PR carries a
+dependency update plus model-written code. A manual run with **fix** set to `dry-run` runs
 the fix jobs and prints what it would open; `open` opens the PRs. The
 schedule follows the repository variable `MAINTENANCE_FIX_MODE` (`skip`,
 `dry-run` or `open`; unset is `skip`).
