@@ -208,7 +208,7 @@ trim_token_edges() {
 }
 
 # True if $1 names docs/plans anywhere in it, or resolves there from directory $2.
-# A token with no slash is passed over, because in prose it is a word.
+# A token with no slash is left to the link check, because in prose it is a word.
 path_names_plans_dir() {
   trim_token_edges "$1"
   case "$trimmed" in */*) ;; *) return 1;; esac
@@ -218,7 +218,8 @@ path_names_plans_dir() {
   link_names_plans_dir "$trimmed" "$2"
 }
 
-# True if path $1 resolves to docs/plans or under it from directory $2.
+# True if link destination $1 resolves to docs/plans or under it from directory $2.
+# Read with or without a slash: a destination is a path, not prose.
 link_names_plans_dir() {
   trim_token_edges "$1"
   case "$trimmed" in /*) normalize_path "$trimmed";; *) normalize_path "$2/$trimmed";; esac
@@ -476,11 +477,11 @@ for f in ${files[@]+"${files[@]}"}; do
   # which covers Markdown and HTML links and paths in prose or code. Its parts
   # between colons are read as paths, after trimming `_` and `-` from the ends,
   # and a host name with no scheme reads as a path too. A token holding `://` is
-  # read as one URL, which counts only if it is this repository's. Not read: a
-  # target that is the bare word `plans`, which cannot be told from prose;
-  # percent-encoding, backslashes and other capitalisations of a local path;
-  # symlink targets other than as link text; and the contents of a file skip_re
-  # passes over, though a file under docs/plans is refused by name above.
+  # read as one URL, which counts only if it is this repository's. A part with no
+  # slash is left to 6c: in prose it is a word. Not read: percent-encoding,
+  # backslashes and other capitalisations of a local path; symlink targets other
+  # than as link text; and the contents of a file skip_re passes over, though a
+  # file under docs/plans is refused by name above.
   case "$f" in */*) f_dir="${f%/*}";; *) f_dir=.;; esac
   matches -noE '[A-Za-z0-9_.:/%-]*plans[A-Za-z0-9_.:/%-]*'
   for line in ${match_lines[@]+"${match_lines[@]}"}; do
@@ -505,6 +506,21 @@ for f in ${files[@]+"${files[@]}"}; do
         break
       fi
     done
+  done
+
+  # 6c. Link destinations with no slash, which 6b leaves alone. In a file directly
+  # under docs/, `[Plans](plans)`, `[R1]: plans` and `href="plans"` reach docs/plans
+  # as surely as a longer path. A destination is what follows `](`, `]:` or `href=`
+  # or `src=`, with an optional `<` or quote. One with a slash is 6b's.
+  matches -noE '(\]\(<?|\]:[[:space:]]*<?|(href|src)[[:space:]]*=[[:space:]]*["'"'"']?)[A-Za-z0-9_.%/-]*plans[A-Za-z0-9_.%/-]*'
+  for line in ${match_lines[@]+"${match_lines[@]}"}; do
+    ln="${line%%:*}"
+    tok="${line#*:}"
+    dest="${tok##*[](:=<\"\'[:space:]]}"
+    case "$dest" in */*) continue;; esac
+    if link_names_plans_dir "$dest" "$f_dir"; then
+      report "$f" "$ln" "path into docs/plans, which this repository does not contain: $dest"
+    fi
   done
 
   # 7. Committed .env files.

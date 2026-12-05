@@ -325,8 +325,50 @@ check "a sibling sharing the directory's prefix" allow "docs/chains/tmp-hygiene-
 check "the word plans in prose" allow "$sample_dir/u.md" \
   'Storage plans and pricing/plans are described elsewhere.'
 
-check "a link whose whole target is the bare word" allow "docs/tmp-hygiene-m.md" \
+check "a bare link destination directly under docs" block "docs/tmp-hygiene-m.md" \
   'See [the list](plans) for the steps.'
+
+check "a bare reference definition directly under docs" block "docs/tmp-hygiene-m2.md" \
+  '[list]: plans "The list"'
+
+check "a bare reference definition after a tab directly under docs" block "docs/tmp-hygiene-m15.md" \
+  "$(printf '[list]:\tplans')"
+
+check "a bare reference definition with no space directly under docs" block "docs/tmp-hygiene-m3.md" \
+  '[list]:plans'
+
+check "a bare link destination in angle brackets" block "docs/tmp-hygiene-m4.md" \
+  'See [the list](<plans>) for the steps.'
+
+check "a bare link destination with a fragment" block "docs/tmp-hygiene-m5.md" \
+  'See [the list](plans#steps) for the steps.'
+
+check "a bare html link directly under docs" block "docs/tmp-hygiene-m6.md" \
+  '<a href="plans">the list</a>'
+
+check "a bare html link in single quotes" block "docs/tmp-hygiene-m7.md" \
+  "<a href='plans'>the list</a>"
+
+check "a bare link destination at the end of a sentence" block "docs/tmp-hygiene-m8.md" \
+  'See [the list](plans.) for the steps.'
+
+check "a bare link destination from a nested directory stays there" allow "docs/chains/tmp-hygiene-m9.md" \
+  'See [the list](plans) for the steps.'
+
+check "a bare link destination from the repository root stays there" allow "tmp-hygiene-m10.md" \
+  'See [the list](plans) for the steps.'
+
+check "the word plans in prose directly under docs" allow "docs/tmp-hygiene-m11.md" \
+  'Storage plans are listed in [pricing](pricing.md) and on the plans page.'
+
+check "link text saying plans directly under docs" allow "docs/tmp-hygiene-m12.md" \
+  'See [plans](pricing.md) for the steps.'
+
+check "a bare link to a file named plans.md directly under docs" allow "docs/tmp-hygiene-m13.md" \
+  'See [the list](plans.md) for the steps.'
+
+check "a bare link to a sibling sharing the prefix directly under docs" allow "docs/tmp-hygiene-m14.md" \
+  'See [the list](plans-public) for the steps.'
 
 # --- must allow -------------------------------------------------------------
 
@@ -536,7 +578,8 @@ for failing in \
   'private key|*seed*|clean' \
   'PEM|*BEGIN*|-----BEGIN EC PRIVATE KEY-----' \
   'internal reference|*elsoul*|See elsoul/internal-ops for the runbook.' \
-  'docs/plans path|*:/%-]\*plans*|See docs/plans/example.md for the steps.''; do
+  'docs/plans path|*:/%-]\*plans*|See docs/plans/example.md for the steps.' \
+  'docs/plans link destination|*href*|[the list](plans)'; do
   failing_name="${failing%%|*}"
   failing_rest="${failing#*|}"
   # The pattern holds a | only as an escaped one, which the case above reads literally.
@@ -576,7 +619,8 @@ for no_pipe_at in \
   '    run_on "$captured" grep' \
   '      run_on "$tok" grep' \
   '  # 6. References' \
-  '  # 6b. Paths into docs/plans''; do
+  '  # 6b. Paths into docs/plans' \
+  '  # 6c. Link destinations'; do
   in_scratch_repo no_pipe_from "$no_pipe_at" --staged
   expect_refusal "staged: no pipe at [$no_pipe_at] is refused" ""
   in_scratch_repo no_pipe_from "$no_pipe_at"
@@ -617,6 +661,7 @@ check_staged "staged: a dotenv file is blocked by name" block .env 'Nothing to r
 
 check_staged "staged: a file under docs/plans is blocked by name" block docs/plans/a.md 'Nothing to report.'
 check_staged "staged: a docs/plans link is read" block docs/chains/a.md '[R1]: ../plans/example.md'
+check_staged "staged: a bare link destination directly under docs is read" block docs/a.md '[the list](plans)'
 
 check_staged "staged: a clean file passes" allow docs/a.md 'Nothing to report.'
 check_staged "staged: a published host passes" allow a.rs 'const AUTH: &str = "https://auth-api.erpc.global/oauth/token";'
@@ -1015,6 +1060,8 @@ check_tracked "tracked: a non-ASCII name is read for docs/plans links" block "do
   'See the [plan](plans/example.md).'
 check_tracked "tracked: a name starting with a dash is read for docs/plans links" block -tmp-hygiene.md \
   'See docs/plans/example.md for the steps.'
+check_tracked "tracked: a bare link destination directly under docs" block "docs/a.md" \
+  'See [the list](plans) for the steps.'
 in_scratch_repo tracked_symlink docs/plans chains
 expect_outcome "tracked: a symlink named docs/plans" block
 in_scratch_repo tracked_symlink docs/plans/d.md missing.md
