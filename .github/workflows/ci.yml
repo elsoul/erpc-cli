@@ -27,10 +27,16 @@ env:
 # clippy and test (ubuntu-latest) run on the repository's self-hosted Linux
 # runners when the repository variable CI_SELF_HOSTED_LINUX names their label,
 # and only for code from this repository. A pull request from a fork stays on
-# ubuntu-latest, and so does any run of a dependency-update bot: Dependabot or
-# Renovate as the actor, the triggering actor, the sender or the pull
-# request's author, or a dependabot/ or renovate/ branch. The runners refuse
-# the same jobs themselves and end them before their first step.
+# ubuntu-latest, and so does any run of a dependency-update bot: Dependabot,
+# Renovate or the maintenance agent's App (elsoul-maintenance-bot) as the
+# actor, the triggering actor, the sender or the pull request's author, or a
+# dependabot/, renovate/ or maintenance-fix/ branch. The App's fix branches
+# carry a dependency update plus model-written code. A merge queue run
+# (merge_group) stays there too: it tests what an approved pull request
+# brings, whoever wrote it. The runners themselves refuse a fork's jobs and
+# Dependabot's and Renovate's, and end them before their first step; they do
+# not refuse the maintenance App's jobs or merge queue runs, which only this
+# routing keeps off them.
 #
 # This routing is not a guard: a fork's pull request can rewrite runs-on. A
 # run from an outside contributor's fork waits for a maintainer's approval,
@@ -47,8 +53,9 @@ env:
 #
 # Every macOS job runs on the elsoul self-hosted macOS runner (Mac mini,
 # labels self-hosted, macOS, ARM64) under the same conditions: code from this
-# repository, no dependency-update bot. Everything else, a fork's pull request
-# included, stays on the GitHub-hosted image the job names. Setting the
+# repository, no dependency-update bot, no merge queue run. Everything
+# else, a fork's pull request included, stays on the GitHub-hosted image the
+# job names. Setting the
 # repository variable CI_MACOS_GITHUB_HOSTED to `true` sends them all back
 # (the machine is on site only; use it when the runner is down). The release
 # build itself (release.yml, generated) cannot read a variable: see
@@ -134,12 +141,15 @@ jobs:
       ${{
         vars.CI_SELF_HOSTED_LINUX != ''
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && github.event_name != 'merge_group'
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.pull_request.user.login)
         && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.head_ref, 'maintenance-fix/')
         && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && !contains(github.ref, 'maintenance-fix/')
         && vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'
       }}
     needs: changes
@@ -167,22 +177,28 @@ jobs:
         matrix.os == 'ubuntu-latest'
         && vars.CI_SELF_HOSTED_LINUX != ''
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && github.event_name != 'merge_group'
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.pull_request.user.login)
         && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.head_ref, 'maintenance-fix/')
         && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && !contains(github.ref, 'maintenance-fix/')
         && vars.CI_SELF_HOSTED_LINUX
         || matrix.os == 'macos-latest'
         && vars.CI_MACOS_GITHUB_HOSTED != 'true'
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && github.event_name != 'merge_group'
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.pull_request.user.login)
         && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.head_ref, 'maintenance-fix/')
         && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && !contains(github.ref, 'maintenance-fix/')
         && fromJSON('["self-hosted","macOS","ARM64"]')
         || matrix.os
       }}
@@ -288,12 +304,15 @@ jobs:
         matrix.runner == 'macos-15'
         && vars.CI_MACOS_GITHUB_HOSTED != 'true'
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && github.event_name != 'merge_group'
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.pull_request.user.login)
         && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.head_ref, 'maintenance-fix/')
         && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && !contains(github.ref, 'maintenance-fix/')
         && fromJSON('["self-hosted","macOS","ARM64"]')
         || matrix.runner
       }}
@@ -595,12 +614,15 @@ jobs:
       ${{
         vars.CI_MACOS_GITHUB_HOSTED != 'true'
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && github.event_name != 'merge_group'
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]","elsoul-maintenance-bot[bot]"]'), github.event.pull_request.user.login)
         && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.head_ref, 'maintenance-fix/')
         && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
+        && !contains(github.ref, 'maintenance-fix/')
         && fromJSON('["self-hosted","macOS","ARM64"]')
         || 'macos-latest'
       }}
