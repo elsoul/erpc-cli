@@ -352,6 +352,24 @@ check "a bare html link in single quotes" block "docs/tmp-hygiene-m7.md" \
 check "a bare link destination at the end of a sentence" block "docs/tmp-hygiene-m8.md" \
   'See [the list](plans.) for the steps.'
 
+check "a bare link destination with space inside the parentheses" block "docs/tmp-hygiene-w1.md" \
+  'See [P]( plans ) for the steps.'
+
+check "a bare link destination in angle brackets with space around them" block "docs/tmp-hygiene-w2.md" \
+  'See [P]( <plans> ) for the steps.'
+
+check "a bare link destination after a tab inside the parentheses" block "docs/tmp-hygiene-w3.md" \
+  "$(printf 'See [P](\tplans) for the steps.')"
+
+check "a bare html link with space inside the quotes" block "docs/tmp-hygiene-w4.md" \
+  '<a href=" plans ">the list</a>'
+
+check "a bare html link with space around the equals sign and quotes" block "docs/tmp-hygiene-w5.md" \
+  "<a href = ' plans'>the list</a>"
+
+check "the word plans after an opening parenthesis is prose" allow "docs/tmp-hygiene-w6.md" \
+  'Storage (plans and pricing) are described elsewhere.'
+
 check "a bare link destination from a nested directory stays there" allow "docs/chains/tmp-hygiene-m9.md" \
   'See [the list](plans) for the steps.'
 
@@ -369,6 +387,22 @@ check "a bare link to a file named plans.md directly under docs" allow "docs/tmp
 
 check "a bare link to a sibling sharing the prefix directly under docs" allow "docs/tmp-hygiene-m14.md" \
   'See [the list](plans-public) for the steps.'
+
+# The checks that ignore case sit behind guards that fold it by hand.
+check "a non-public host in capitals" block "$sample_dir/g1.rs" \
+  'const U: &str = "https://HIDDEN-HOST.ERPC.GLOBAL/";'
+
+check "an identifier label in capitals" block "$sample_dir/g2.toml" \
+  'ZONE_ID = "abcdefabcdefabcdefabcdefabcdefab"'
+
+check "a 1Password label in capitals" block "$sample_dir/g3.md" \
+  'Rotate ITEM exampleidbbbbbbbbbbbbbbbbb after use.'
+
+check "a private key label in capitals" block "$sample_dir/g4.env.example" \
+  'SIGNING_KEY=0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+
+check "a mnemonic label in mixed case" block "$sample_dir/g5.toml" \
+  'Mnemonic = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"'
 
 # --- must allow -------------------------------------------------------------
 
@@ -574,8 +608,8 @@ for failing in \
   'inner 1Password match|*{26}\$\|*|Rotate item exampleitemidbbbbbbbbbbbbb after use.' \
   'bearer|*Bearer*|Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9abcdef' \
   'credential|*OP_SERVICE*|export OP_SERVICE_ACCOUNT_TOKEN=ops_abcdefghijklmnopqrstuvwxyz0123456789' \
-  'keypair|*{63}*|clean' \
-  'private key|*seed*|clean' \
+  'keypair|*{63}*|[1, 2]' \
+  'private key|*seed*|seed phrase' \
   'PEM|*BEGIN*|-----BEGIN EC PRIVATE KEY-----' \
   'internal reference|*elsoul*|See elsoul/internal-ops for the runbook.' \
   'docs/plans path|*:/%-]\*plans*|See docs/plans/example.md for the steps.' \
@@ -600,7 +634,7 @@ no_pipe_from() {
   shift
   awk -v at="$at" -v limit="${no_pipe_limit:-3}" 'index($0, at) == 1 { print "ulimit -Sn " limit } { print }' "$gate" > .git/gate-copy
   grep -q '^ulimit -Sn ' .git/gate-copy || { echo "no line starts with $at"; return 9; }
-  printf 'Rotate item exampleitemidbbbbbbbbbbbbb after use. See elsoul/internal-ops\n' > zz.md
+  printf 'Rotate item exampleitemidbbbbbbbbbbbbb after use. See elsoul/internal-ops and [x](plans)\n' > zz.md
   git add -A -f
   "$sh" .git/gate-copy "$@" 2>&1 </dev/null
 }
