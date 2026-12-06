@@ -17,7 +17,10 @@ import erpc_hl_units as units
 NATIVE = 'erpc-hyperliquid'
 GATEWAY = 'erpc-hyperliquid-rpc'
 HOME = ROOT / 'home'
-MOUNTINFO = Path('/proc/self/mountinfo')
+# The host's mount table. Unit guards run as ExecStartPre=+, which on systemd 255 still share the
+# unit's mount namespace; there ReadWritePaths= and BindReadOnlyPaths= under HOME show up as nested
+# mounts and would be refused. PID 1's table is the host's in every caller.
+MOUNTINFO = Path('/proc/1/mountinfo')
 ROOT_UID = 0
 
 
