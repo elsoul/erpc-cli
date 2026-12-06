@@ -76,6 +76,21 @@ whose version has no entry below.
   for a line that names no sending address (the account names none;
   `deploy --udp-any-source` opens it), and `--udp-any-source`'s help.
 
+### Fixed
+
+- An app made from the `solana/pumpfun` template exits with status 1, with
+  the server's message in its log, when the gRPC server ends its Geyser
+  subscription with `RESOURCE_EXHAUSTED` (for example a request over
+  Yellowstone gRPC 17's `max_decoding_message_size`), instead of
+  reconnecting and sending the same request again in silence. Under
+  `erpc worker`, the agent restarts it as it restarts any app that exits,
+  at most 60 s apart, and `erpc worker status` shows the restarts and the
+  last exit; each restart reads the wallet's positions again and, when
+  trading was on, sends the `trading_resumed` notification again. The
+  template's Geyser runner is vendored again from solana-stream's
+  `trade-app`, at `39491c96`, which is on `solana-stream-sdk` 5.0.0 like
+  the template.
+
 ## [0.1.0-rc.10] - 2026-12-02
 
 ### Changed
