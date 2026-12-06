@@ -102,6 +102,11 @@ class Setup(unittest.TestCase):
                 mounts.write_text('ambiguous kernel metadata')
                 with self.assertRaises(ValueError):s.storage_mounts()
 
+    def test_storage_mounts_read_the_host_table_not_the_unit_namespace(self):
+        # Guards run as ExecStartPre=+ inside the unit's mount namespace, where the
+        # unit's ReadWritePaths= and bind paths sit under ROOT; only PID 1's table is the host's.
+        self.assertEqual(s.MOUNTINFO, Path('/proc/1/mountinfo'))
+
     def test_capacity_uses_opened_native_device_and_rejects_indirect_or_changed_ancestors(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);home=root/'home';data=home/'hl/data';data.mkdir(parents=True)
