@@ -65,4 +65,12 @@ class Capacity(unittest.TestCase):
         self.assertEqual((outside/'sentinel').read_bytes(),b'unchanged')
 
 
+
+class HostMountTable(unittest.TestCase):
+    def test_topology_reads_the_host_table_not_the_unit_namespace(self):
+        # The guard runs as ExecStartPre=+ inside the unit's mount namespace, where
+        # ReadWritePaths= binds the data directory; only PID 1's table is the host's.
+        self.assertEqual(layout.MOUNTS,Path('/proc/1/mountinfo'))
+
+
 if __name__=='__main__':unittest.main()
