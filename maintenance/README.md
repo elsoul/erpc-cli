@@ -247,8 +247,10 @@ model-written code, so before `open` each repository decides whether its
 self-hosted runners may run the App's PRs, `maintenance-fix/` branches and
 merge queue runs, and routes its jobs to match. This repository decided on
 2026-12-06 that they may: its pull requests come only from its maintainers
-and the agents they run, and only a fork's pull request is kept off its
-self-hosted runners (`ci.yml`). A manual run with **fix** set to `dry-run` runs
+and the agents they run, so only a fork's pull request, and on the Linux
+runners Dependabot's and Renovate's pull request runs, are kept off its
+self-hosted runners (`ci.yml`, `release-preflight.yml` and
+`release-publish.yml`). A manual run with **fix** set to `dry-run` runs
 the fix jobs and prints what it would open; `open` opens the PRs. The
 schedule follows the repository variable `MAINTENANCE_FIX_MODE` (`skip`,
 `dry-run` or `open`; unset is `skip`).

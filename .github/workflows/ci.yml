@@ -76,10 +76,10 @@ env:
 # The test job's windows-latest leg runs on the self-hosted Windows runners
 # when the repository variable CI_SELF_HOSTED_WINDOWS names their label,
 # for code from this repository: the merge queue and every bot's run
-# included, a fork's pull request not until it is enqueued. Like the Linux routing this is not a
-# guard, and it holds only this repository's jobs. Set the variable only for
-# runners that refuse a fork's jobs themselves, in a job-started hook before
-# the first step, as the Linux runners do.
+# included, a fork's pull request not until it is enqueued. Like the Linux
+# routing this is not a guard, and it holds only this repository's jobs.
+# Set the variable only for runners that refuse a fork's jobs themselves,
+# in a job-started hook before the first step, as the Linux runners do.
 # Set it only for runners that each run one job at a time, in a runner
 # group open to no repository but elsoul's own, every one of which routes
 # its jobs to them under these same conditions: the toolchain and the

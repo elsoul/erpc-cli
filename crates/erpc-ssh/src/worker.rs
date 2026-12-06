@@ -627,7 +627,13 @@ mod tests {
                     .replace("/opt/erpc/uploads", &format!("{moved}/uploads"))
                     .replace("/usr/local/lib/erpc", &format!("{moved}/lib"));
                 // Nothing on the line may reach this machine's own paths.
-                assert!(!line.contains("/opt/") && !line.contains("/usr/"), "{line}");
+                // The temporary directory itself may sit under one (a
+                // self-hosted runner's work directory is under /opt).
+                let outside = line.replace(moved, "");
+                assert!(
+                    !outside.contains("/opt/") && !outside.contains("/usr/"),
+                    "{line}"
+                );
                 let path = std::env::var("PATH").unwrap_or_default();
                 let output = std::process::Command::new(self.shell)
                     .args(["-c", &line])
