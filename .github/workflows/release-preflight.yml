@@ -43,7 +43,8 @@ jobs:
       # run on the elsoul self-hosted Mac (Apple Silicon) when the code is this
       # repository's, as the tagged build does: the Intel archive is
       # cross-compiled there and smoked under Rosetta 2. A fork's pull request
-      # or CI_MACOS_GITHUB_HOSTED=true keeps the named runner.
+      # (until it is enqueued) or CI_MACOS_GITHUB_HOSTED=true keeps the named
+      # runner.
       matrix:
         include:
           - target: x86_64-unknown-linux-musl

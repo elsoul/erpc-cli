@@ -356,6 +356,24 @@ bad = {
     "setup-zig on the Mac with the tool cache": mutated(CI, "          use-tool-cache: false\n", "", 1),
     "a startsWith guard on a non-macOS prefix": mutated(
         PREFLIGHT, "        startsWith(matrix.runner, 'macos-')\n", "        startsWith(matrix.runner, 'ubuntu-')\n"),
+    "preflight builds without the fork condition": mutated(
+        PREFLIGHT, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n", ""),
+    "play harnesses without the fork condition": mutated(
+        CI, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.triggering_actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.sender.login)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.pull_request.user.login)\n"
+            "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
+            "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
+            "        && vars.CI_SELF_HOSTED_LINUX || 'ubuntu-24.04'",
+        "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.triggering_actor)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.sender.login)\n"
+            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.pull_request.user.login)\n"
+            "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
+            "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
+            "        && vars.CI_SELF_HOSTED_LINUX || 'ubuntu-24.04'"),
     "smoke archives without the fork condition": mutated(
         PUBLISH, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n", ""),
     "install-action runs on the Mac": mutated(

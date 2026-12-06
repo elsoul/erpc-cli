@@ -242,11 +242,13 @@ For the fix stage: the GitHub App's ID in the repository variable
 ruleset on `main` must require an approving review, and "Allow GitHub
 Actions to create and approve pull requests" must be off, or a workflow
 token could approve a fix. "Allow auto-merge" must be on for the review
-stage to turn it on. Before `open`, every self-hosted runner route must
-keep the App's PRs, `maintenance-fix/` branches and merge queue runs off
-the self-hosted machines (in this repository, the conditions in `ci.yml`,
-`release-preflight.yml` and `release-publish.yml`): a fix PR carries a
-dependency update plus model-written code. A manual run with **fix** set to `dry-run` runs
+stage to turn it on. A fix PR carries a dependency update plus
+model-written code, so before `open` each repository decides whether its
+self-hosted runners may run the App's PRs, `maintenance-fix/` branches and
+merge queue runs, and routes its jobs to match. This repository decided on
+2026-12-06 that they may: its pull requests come only from its maintainers
+and the agents they run, and only a fork's pull request is kept off its
+self-hosted runners (`ci.yml`). A manual run with **fix** set to `dry-run` runs
 the fix jobs and prints what it would open; `open` opens the PRs. The
 schedule follows the repository variable `MAINTENANCE_FIX_MODE` (`skip`,
 `dry-run` or `open`; unset is `skip`).
