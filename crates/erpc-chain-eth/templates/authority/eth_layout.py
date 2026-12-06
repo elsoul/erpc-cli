@@ -11,7 +11,10 @@ ROOTS={'rpc':Path('/var/lib/ethereum'),'validator':Path('/var/lib/erpc-eth-valid
 USERS={'rpc':{'reth':'reth','lighthouse':'lighthouse'},
        'validator':{'reth':'ev-reth','beacon':'ev-beacon','vc':'ev-validator'}}
 FLAGS=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
-MOUNTS=Path('/proc/self/mountinfo')
+# The host's mount table. The unit guard runs as ExecStartPre=+, which on systemd 255 still
+# shares the unit's mount namespace; there ReadWritePaths= shows up as a bind under the data
+# root and would be refused as a nested mount. PID 1's table is the host's in every caller.
+MOUNTS=Path('/proc/1/mountinfo')
 
 
 def binding(info):return {'device':info.st_dev,'inode':info.st_ino}
