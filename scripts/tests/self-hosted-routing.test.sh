@@ -49,12 +49,14 @@ HOSTED_LABELS = {
     "windows-latest", "windows-2022", "windows-2025",
 }
 
-BOTS = "fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]')"
+BOTS = "fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]')"
+FORK = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
+# The Linux route: no fork, and no Dependabot or Renovate run, which the Linux
+# runners' job-started hook refuses.
 REQUIRED = sorted(
     [
         "vars.CI_SELF_HOSTED_LINUX != ''",
-        "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)",
-        "github.event_name != 'merge_group'",
+        FORK,
     ]
     + [
         f"!contains({BOTS}, {who})"
@@ -68,21 +70,15 @@ REQUIRED = sorted(
     + [
         f"!contains({ref}, '{prefix}')"
         for ref in ("github.head_ref", "github.ref")
-        for prefix in ("dependabot/", "renovate/", "maintenance-fix/")
+        for prefix in ("dependabot/", "renovate/")
     ]
 )
-# The Windows route: the same conditions with the Windows variable.
-REQUIRED_WINDOWS = sorted(
-    [c for c in REQUIRED if c != "vars.CI_SELF_HOSTED_LINUX != ''"]
-    + ["vars.CI_SELF_HOSTED_WINDOWS != ''"]
-)
-# The macOS route: the same conditions without the Linux variable, plus a
-# switch that sends the jobs back to GitHub-hosted runners.
+# The Windows route: no fork, with the Windows variable.
+REQUIRED_WINDOWS = sorted([FORK, "vars.CI_SELF_HOSTED_WINDOWS != ''"])
+# The macOS route: no fork, plus a switch that sends the jobs back to
+# GitHub-hosted runners.
 MACOS_LABELS = "fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')"
-REQUIRED_MACOS = sorted(
-    [c for c in REQUIRED if c != "vars.CI_SELF_HOSTED_LINUX != ''"]
-    + ["vars.CI_MACOS_GITHUB_HOSTED != 'true'"]
-)
+REQUIRED_MACOS = sorted([FORK, "vars.CI_MACOS_GITHUB_HOSTED != 'true'"])
 NOT_ON_MACOS = ("dtolnay/rust-toolchain", "taiki-e/install-action")
 TEMP_HOME = re.compile(r"^\s+HOME:[ \t]*\$\{\{ runner\.temp \}\}/[A-Za-z0-9._-]+[ \t]*$", re.M)
 OFF_MACOS_SELF_HOSTED = (
@@ -329,6 +325,8 @@ bad = {
         CI, "&& vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'", "|| true && vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'"),
     "an extra condition": mutated(
         CI, "&& !contains(github.ref, 'renovate/')", "&& !contains(github.ref, 'renovate/') && github.run_attempt == 1", 1),
+    "merge queue runs kept off the Linux runners again": mutated(
+        CI, "&& !contains(github.ref, 'renovate/')", "&& !contains(github.ref, 'renovate/') && github.event_name != 'merge_group'", 1),
     "a condition negated twice": mutated(CI, f"&& !contains({BOTS}, github.actor)", f"&& !!contains({BOTS}, github.actor)", 1),
     "clippy falls back to the runners": mutated(
         CI, "&& vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'", "&& vars.CI_SELF_HOSTED_LINUX || vars.CI_SELF_HOSTED_LINUX"),
@@ -337,26 +335,11 @@ bad = {
     "macOS kill switch dropped": mutated(CI, "        && vars.CI_MACOS_GITHUB_HOSTED != 'true'\n", "", 1),
     "macOS fork condition dropped": mutated(
         CI, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
-            "        && github.event_name != 'merge_group'\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.triggering_actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.event.sender.login)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.event.pull_request.user.login)\n"
-            "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
-            "        && !contains(github.head_ref, 'maintenance-fix/')\n"
-            "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
-            "        && !contains(github.ref, 'maintenance-fix/')\n"
             "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'",
-        "        && github.event_name != 'merge_group'\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.triggering_actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.event.sender.login)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.event.pull_request.user.login)\n"
-            "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
-            "        && !contains(github.head_ref, 'maintenance-fix/')\n"
-            "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
-            "        && !contains(github.ref, 'maintenance-fix/')\n"
-            "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'"),
+        "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'"),
+    "macOS route with an extra condition": mutated(
+        CI, "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'",
+        "        && github.run_attempt == 1\n        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'"),
     "macOS job falls back to the runner": mutated(
         CI, "        || 'macos-latest'\n", "        || fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n"),
     "macOS route sends Windows to the Mac": mutated(
@@ -448,31 +431,17 @@ bad.update({
         CI, "&& vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'",
         "&& vars.CI_SELF_HOSTED_LINUX || vars.CI_SELF_HOSTED_WINDOWS != ''\n"
             "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
-            "        && github.event_name != 'merge_group'\n"
-            + "".join(f"        && !contains({BOTS}, {who})\n" for who in (
-                "github.actor", "github.triggering_actor", "github.event.sender.login", "github.event.pull_request.user.login"))
-            + "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
-            "        && !contains(github.head_ref, 'maintenance-fix/')\n"
-            "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
-            "        && !contains(github.ref, 'maintenance-fix/')\n"
             "        && vars.CI_SELF_HOSTED_WINDOWS || 'ubuntu-latest'", 1),
-    **{f"Windows route without {what}": win_mutated(old, new) for what, old, new in (
-        ("the merge queue condition", "        && github.event_name != 'merge_group'\n", ""),
-        ("the maintenance App as actor",
-         "\"renovate[bot]\",\"elsoul-maintenance-bot[bot]\"]'), github.actor)",
-         "\"renovate[bot]\"]'), github.actor)"),
-        ("the maintenance-fix/ head_ref condition", "        && !contains(github.head_ref, 'maintenance-fix/')\n", ""),
-        ("the maintenance-fix/ ref condition", "        && !contains(github.ref, 'maintenance-fix/')\n", ""),
-    )},
+    "Windows route with an extra condition": win_mutated(
+        "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n",
+        "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n        && github.run_attempt == 1\n"),
     "Windows variable read outside runs-on": mutated(
         CI, "      - run: cargo clippy", "      - run: echo ${{ vars.CI_SELF_HOSTED_WINDOWS }}\n      - run: cargo clippy"),
 })
 for who in ("github.actor", "github.triggering_actor", "github.event.sender.login", "github.event.pull_request.user.login"):
     bad[f"bot check on {who} dropped"] = mutated(CI, f"&& !contains({BOTS}, {who})\n", "")
-bad["merge_group condition dropped"] = mutated(CI, "        && github.event_name != 'merge_group'\n", "", 1)
-bad["maintenance bot left out of the bot list"] = mutated(CI, ',"elsoul-maintenance-bot[bot]"', "", 1)
 for ref in ("github.head_ref", "github.ref"):
-    for prefix in ("dependabot/", "renovate/", "maintenance-fix/"):
+    for prefix in ("dependabot/", "renovate/"):
         bad[f"{prefix} check on {ref} dropped"] = mutated(CI, f"!contains({ref}, '{prefix}')", "true")
 
 accepted = [name for name, files in bad.items() if not problems(files)]
