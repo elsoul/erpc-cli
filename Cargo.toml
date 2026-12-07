@@ -110,7 +110,7 @@ futures-util = { version = "0.3.31", default-features = false }
 # EURC credit top-ups: an EIP-712 TransferWithAuthorization signed with the
 # operator's Base wallet key, in memory (secp256k1 and keccak-256, RustCrypto).
 k256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
-sha3 = { version = "0.10.8", default-features = false }
+sha3 = { version = "0.12.0", default-features = false }
 # Ending erpc by the signal that asked it to stop, once no session rotation
 # is lost by it, so a shell sees what the default action would have shown.
 signal-hook = { version = "0.3.18", default-features = false }
