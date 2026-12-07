@@ -249,7 +249,7 @@ jobs:
       # fallback: none, so that a version install-action does not list fails
       # here instead of being fetched without the listed SHA-256 check.
       - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.148
           fallback: none
@@ -435,7 +435,7 @@ jobs:
           use-cache: false
           use-tool-cache: false
       - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-zigbuild@0.24.0
       # The same install under $RUNNER_TEMP on the self-hosted Mac: with HOME
@@ -443,7 +443,7 @@ jobs:
       # machine's ~/.cargo/bin.
       - name: install cargo-zigbuild under RUNNER_TEMP (self-hosted macOS)
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
-        uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         env:
           HOME: ${{ runner.temp }}/tools-home
         with:
@@ -557,7 +557,7 @@ jobs:
       # template is no member of the workspace. Its exceptions, each with
       # its date and reason, are in
       # crates/erpc-worker/template-checks/solana/pumpfun/.
-      - uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-audit,cargo-deny
       - name: cargo-audit on the template's lock
@@ -634,7 +634,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: 1.98.0
-      - uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-audit
       - run: cargo audit --deny warnings
@@ -813,7 +813,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: 1.98.0
-      - uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-dist@0.32.0
       - run: dist plan
