@@ -113,7 +113,7 @@ k256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std
 sha3 = { version = "0.10.8", default-features = false }
 # Ending erpc by the signal that asked it to stop, once no session rotation
 # is lost by it, so a shell sees what the default action would have shown.
-signal-hook = { version = "0.3.18", default-features = false }
+signal-hook = { version = "0.4.6", default-features = false }
 # Already in the lock through tempfile; safe wrappers for what the worker
 # agent asks of Linux (prctl, mlockall, socket peer credentials, kill).
 rustix = { version = "1.1", default-features = false }
