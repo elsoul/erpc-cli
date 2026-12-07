@@ -79,6 +79,10 @@ pub const CI_HOSTS: &[&str] = &[
     // The Discord incoming webhook the maintenance workflow posts its
     // report notice to.
     "discord.com",
+    // ERPC AI, called by the maintenance workflows' report and review jobs
+    // with a federated token when an ERPC rule is set; also the audience of
+    // their GitHub OIDC token.
+    "ai.erpc.global",
 ];
 
 /// Solana public observations. The legacy native transaction helper uses only

@@ -8,7 +8,8 @@
  *   node src/run.mjs collect <task> <out.json>
  *       GITHUB_TOKEN with read permissions. No Anthropic access.
  *   node src/run.mjs report <task> <in.json> [--dry-run]
- *       Claude via Workload Identity Federation, then the one report issue
+ *       Claude via Workload Identity Federation (ERPC AI or Anthropic, by
+ *       the federation rule; src/claude.mjs), then the one report issue
  *       is created or updated with GITHUB_TOKEN (issues: write). If
  *       DISCORD_WEBHOOK_URL is set and the task has noticeLines, a notice
  *       linking the issue is posted to that Discord webhook. With
@@ -25,7 +26,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 
-import { askForJson, DEFAULT_MODEL, prepareFederation } from "./claude.mjs";
+import { askForJson, connect, DEFAULT_MODEL } from "./claude.mjs";
 import { fixPlan } from "./fix.mjs";
 import { GitHub } from "./github.mjs";
 import { publishReport, webhookFrom } from "./publish.mjs";
@@ -65,14 +66,15 @@ async function main(argv) {
   if (collected.task !== task.name || collected.repository !== repository) {
     throw new Error("the collected data is for another task or repository");
   }
-  const auth = await prepareFederation();
+  const { auth, apiUrl, client } = await connect();
   const model = process.env.MAINTENANCE_MODEL || DEFAULT_MODEL;
-  console.log(`asking ${model} (${auth} credentials)`);
+  console.log(`asking ${model} at ${apiUrl} (${auth} credentials)`);
   const answer = await askForJson({
     system: task.system,
     data: JSON.stringify(collected, null, 1),
     schema: task.schema,
     model,
+    client,
   });
   console.log(
     `usage: ${answer.usage.input_tokens} input, ${answer.usage.output_tokens} output tokens`,

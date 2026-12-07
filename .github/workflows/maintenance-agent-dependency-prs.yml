@@ -8,11 +8,13 @@
 # approves, comments on a PR, pushes, or runs pull request code. See
 # maintenance/README.md.
 #
-# Anthropic access is Workload Identity Federation, with no stored key: the
-# report job's GitHub OIDC token is exchanged for a short-lived Anthropic
-# token under a federation rule that matches only this repository's main
-# branch, workflow files named maintenance-agent-*.yml, and the schedule and
-# workflow_dispatch events.
+# Claude access is Workload Identity Federation, with no stored key: the
+# report job's GitHub OIDC token is exchanged for a short-lived token under
+# a federation rule that this repository sets to match only its main branch,
+# its maintenance-agent-*.yml workflow files, and the schedule and
+# workflow_dispatch events. The report job uses ERPC AI when the repository
+# variable ERPC_MAINTENANCE_FEDERATION_RULE_ID is set, and Anthropic
+# otherwise; the fix stage's Claude Code always uses Anthropic.
 # The rule and organization IDs are repository variables, not secrets.
 #
 # Fix stage. For the PRs the report's code picks as fix candidates, a fix
@@ -100,8 +102,11 @@ jobs:
         with:
           phase: report
           task: dependency-prs
-          federation-rule-id: ${{ vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}
-          organization-id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          # ERPC's rule when it is set, else Anthropic's. The organization
+          # comes from the same side as the rule: an ERPC rule without
+          # ERPC_ORGANIZATION_ID gets none and stops, rather than Anthropic's.
+          federation-rule-id: ${{ vars.ERPC_MAINTENANCE_FEDERATION_RULE_ID || vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}
+          organization-id: ${{ vars.ERPC_MAINTENANCE_FEDERATION_RULE_ID != '' && vars.ERPC_ORGANIZATION_ID || vars.ERPC_MAINTENANCE_FEDERATION_RULE_ID == '' && vars.ANTHROPIC_ORGANIZATION_ID || '' }}
           discord-webhook: ${{ secrets.DISCORD_MAINTENANCE_WEBHOOK }}
           dry-run: ${{ inputs.dry-run == true }}
           fix-plan: ${{ env.FIX_MODE == 'dry-run' || env.FIX_MODE == 'open' }}
@@ -159,6 +164,8 @@ jobs:
       # Actions runtime or OIDC request tokens, not the runner's sudo. All it
       # holds is the Anthropic identity token file, which oidc-refresh.mjs
       # renews from outside for the federation exchange.
+      # Anthropic's rule, whatever the ERPC variables say: the fix stage
+      # keeps Claude Code on Anthropic.
       - name: Let Claude Code try a fix, in a container
         env:
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}

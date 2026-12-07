@@ -12,13 +12,13 @@
  *   node src/oidc-refresh.mjs &
  */
 
-import { prepareFederation } from "./claude.mjs";
+import { writeIdentityTokenFile } from "./claude.mjs";
 
 const EVERY_MS = 4 * 60 * 1000;
 
 for (;;) {
   try {
-    await prepareFederation(process.env);
+    await writeIdentityTokenFile(process.env);
   } catch (error) {
     console.error(`maintenance: could not refresh the OIDC token: ${error.message}`);
   }
