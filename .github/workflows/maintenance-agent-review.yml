@@ -13,7 +13,9 @@
 # token may not approve pull requests.
 #
 # Claude runs through the same federation rule as the weekly report
-# (scheduled or dispatched maintenance-agent-*.yml runs on main).
+# (scheduled or dispatched maintenance-agent-*.yml runs on main): ERPC AI
+# when the repository variable ERPC_MAINTENANCE_FEDERATION_RULE_ID is set,
+# Anthropic otherwise.
 
 name: Maintenance agent - review fixes
 
@@ -55,8 +57,10 @@ jobs:
       - name: Review the fix pull requests that are due
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}
-          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          # As in the report job: ERPC's rule when it is set, else
+          # Anthropic's, with the organization from the same side.
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ERPC_MAINTENANCE_FEDERATION_RULE_ID || vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ERPC_MAINTENANCE_FEDERATION_RULE_ID != '' && vars.ERPC_ORGANIZATION_ID || vars.ERPC_MAINTENANCE_FEDERATION_RULE_ID == '' && vars.ANTHROPIC_ORGANIZATION_ID || '' }}
           DRY_RUN: ${{ inputs.dry-run == true }}
         run: |
           flag=""

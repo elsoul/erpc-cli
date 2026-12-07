@@ -47,8 +47,10 @@ The fix job (`maintenance/src/fixrun.mjs prepare`, then Claude Code):
   user, unprivileged, and sees only the work directory, the read-only
   binary, the prompt and the Anthropic identity token file: not the PR's
   `.git`, not the Actions runtime or OIDC request tokens, no GitHub
-  token, no secret. Claude Code authenticates through the same federation
-  rule; `src/oidc-refresh.mjs`, outside the container, renews the token
+  token, no secret. Claude Code authenticates through the Anthropic
+  federation rule, whichever provider the report job used (see
+  [What a repository needs](#what-a-repository-needs));
+  `src/oidc-refresh.mjs`, outside the container, renews the token
   file while it runs. Settings come from the user scope only
   (`--setting-sources user`, an empty `HOME`), so the PR's
   `.claude/settings.json` is not read; a local run with a planted
@@ -123,13 +125,14 @@ Each task is two jobs in its caller's workflow
 both through the composite action
 [`.github/actions/maintenance`](../.github/actions/maintenance/action.yml):
 
-1. **collect**: `GITHUB_TOKEN` with read permissions only, no Anthropic
+1. **collect**: `GITHUB_TOKEN` with read permissions only, no Claude
    access. It reads pull requests, their check results and the tail of
    each failed job's log, and uploads them as an artifact.
 2. **report**: `contents: read`, `id-token: write` and `issues: write`,
    nothing else. It
-   exchanges the job's GitHub OIDC token for a short-lived Anthropic token
-   (Workload Identity Federation), sends the collected data to Claude with a
+   exchanges the job's GitHub OIDC token for a short-lived ERPC AI or
+   Anthropic token (Workload Identity Federation; the rule decides which),
+   sends the collected data to Claude with a
    fixed JSON schema, and creates or rewrites one issue that carries the
    task's marker and was opened by `github-actions[bot]`. If the caller
    passes a Discord webhook, it then posts a notice that links the issue,
@@ -137,17 +140,16 @@ both through the composite action
 
 What bounds a run:
 
-- **No stored Anthropic or GitHub secret.** No Anthropic API key and no
-  personal access token exist anywhere. The one optional secret is the
+- **No stored API key or GitHub secret.** No ERPC or Anthropic API key
+  and no personal access token exist anywhere. The one optional secret is the
   Discord webhook URL: whoever holds it can post to one channel, edit or
   delete the messages that webhook posted (past notices included), and
   edit or delete the webhook itself, and nothing else. It is checked before
   Claude is asked, so a malformed value fails the run before it costs or
-  writes anything. The Anthropic token is minted per run under a federation
-  rule that matches one repository's `main`, the `schedule` and
-  `workflow_dispatch` events, and workflow files named
-  `maintenance-agent-*.yml`. The GitHub token is the job's own, limited by
-  the workflow's `permissions:`.
+  writes anything. The ERPC or Anthropic token is minted per run under a
+  federation rule that matches one repository's `main`, the `schedule` and
+  `workflow_dispatch` events, and its maintenance workflow files. The
+  GitHub token is the job's own, limited by the workflow's `permissions:`.
 - **The model has no tools.** It answers in a JSON schema; the task's code
   decides what is written. A pull request body or log that tries to steer it
   can at worst produce a wrong report.
@@ -170,7 +172,55 @@ What bounds a run:
 
 ## What a repository needs
 
-Anthropic side (an organization admin, with an `org:admin` login):
+Claude is reached through one of two providers, chosen by the federation
+rule's ID: an ERPC rule (`erpcfr_...`) sends the call to ERPC AI at
+`ai.erpc.global`, an Anthropic rule (`fdrl_...`) to Anthropic. The host is
+also the GitHub OIDC token's audience. Both hosts are declared in
+[`src/claude.mjs`](src/claude.mjs), nothing in the environment changes
+them, and any other form of rule ID stops the run before an exchange. Each
+exchange takes a new GitHub OIDC token, so a run that outlives its
+short-lived token exchanges again.
+
+| Stage | Job | Provider |
+| --- | --- | --- |
+| Report | `report` in `maintenance-agent-dependency-prs.yml` | ERPC AI when `ERPC_MAINTENANCE_FEDERATION_RULE_ID` is set, Anthropic otherwise |
+| Review | `review` in `maintenance-agent-review.yml` | the same as the report |
+| Fix | `fix` in `maintenance-agent-dependency-prs.yml` | Anthropic always: ERPC AI does not serve Claude Code |
+
+So the Anthropic side below is needed in any case while the fix stage
+runs, and the ERPC side is optional.
+
+### ERPC side
+
+An ERPC federation rule lets one repository's workflow runs use one ERPC
+account's AI. Creating rules is a feature of the ERPC account, not yet open
+to every account; this repository's own rule is made by its maintainers.
+The rule must match:
+
+- this repository;
+- the branch `main`;
+- the two workflow files `.github/workflows/maintenance-agent-dependency-prs.yml`
+  and `.github/workflows/maintenance-agent-review.yml`;
+- the events `schedule` and `workflow_dispatch`;
+- GitHub-hosted runners.
+
+A rule also carries two usage caps, one for a single run and one for a
+month; past either, ERPC refuses further calls under that rule.
+
+GitHub side: two repository variables, which are identifiers, not secrets:
+`ERPC_MAINTENANCE_FEDERATION_RULE_ID` (the rule's ID, `erpcfr_...`) and
+`ERPC_ORGANIZATION_ID` (the ERPC account ID the rule belongs to, a number).
+Setting them moves the report and review jobs to ERPC AI from their next
+run; deleting `ERPC_MAINTENANCE_FEDERATION_RULE_ID` moves them back to
+Anthropic, so keep the Anthropic variables in place. The organization is
+always taken from the same side as the rule: an ERPC rule without
+`ERPC_ORGANIZATION_ID` stops the run instead of falling back. Then one
+manual run with **dry-run** ticked shows the provider in the job log
+(`asking <model> at <host>`).
+
+### Anthropic side
+
+An organization admin, with an `org:admin` login:
 
 1. A service account for the runs to act as, with the `developer` role.
    It is a member of the organization's default workspace from the start;
@@ -229,6 +279,9 @@ Anthropic side (an organization admin, with an `org:admin` login):
 
 GitHub side: two repository variables, which are identifiers, not secrets:
 `ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`.
+
+### Notices and the fix stage
+
 For the Discord notice, an Actions secret `DISCORD_MAINTENANCE_WEBHOOK`
 holding the channel's incoming-webhook URL (Channel settings, Integrations,
 Webhooks); without it the report is written and no notice is sent. Then one
@@ -320,7 +373,8 @@ node src/run.mjs report dependency-prs /tmp/collected.json --dry-run
 ```
 
 A dry run calls Claude (about 80k input tokens for 14 PRs) and prints the
-report; it writes nothing to GitHub. Unit tests: `npm test`.
+report; it writes nothing to GitHub. Off Actions it always uses Anthropic,
+with the SDK's usual credentials. Unit tests: `npm test`.
 
 Dependencies follow the project's 14-day rule; refresh the lockfile with
 `npm install --before=<date 14 days ago>`.

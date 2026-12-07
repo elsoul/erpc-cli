@@ -19,7 +19,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 
-import { askForJson, DEFAULT_MODEL, prepareFederation } from "./claude.mjs";
+import { askForJson, connect, DEFAULT_MODEL } from "./claude.mjs";
 import { payload, postNotice } from "./discord.mjs";
 import { GitHub } from "./github.mjs";
 import { webhookFrom } from "./publish.mjs";
@@ -160,8 +160,9 @@ export async function fixDiff(gh, item) {
 /**
  * Reviews each due PR on its own. A PR that throws is left out of the
  * results, so no marker is posted for it and the next run tries it again.
+ * `ask` is askForJson bound to the run's client.
  */
-export async function assessItems(gh, items, { ask = askForJson } = {}) {
+export async function assessItems(gh, items, { ask }) {
   const results = [];
   let failures = 0;
   for (const item of items) {
@@ -201,8 +202,8 @@ async function assess(gh, [out, ...flags]) {
   console.log(`${items.length} fix pull request(s) to review`);
   let outcome = { results: [], failures: 0 };
   if (items.length) {
-    await prepareFederation();
-    outcome = await assessItems(gh, items);
+    const { client } = await connect();
+    outcome = await assessItems(gh, items, { ask: (args) => askForJson({ ...args, client }) });
   }
   writeFileSync(out, JSON.stringify(outcome.results));
   if (process.env.GITHUB_OUTPUT) writeFileSync(process.env.GITHUB_OUTPUT, `failed=${outcome.failures}\n`, { flag: "a" });

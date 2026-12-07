@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # One phase of a scheduled maintenance task (maintenance/README.md). A task
-# runs as two jobs: `collect` with a read-only GITHUB_TOKEN and no Anthropic
+# runs as two jobs: `collect` with a read-only GITHUB_TOKEN and no Claude
 # access, then `report` with `id-token: write` for Workload Identity
-# Federation and `issues: write` for its one report issue, and optionally a
-# Discord webhook to announce the report. With fix-plan, the report phase
+# Federation (ERPC AI or Anthropic, by the rule's form) and `issues: write`
+# for its one report issue, and optionally a Discord webhook to announce the
+# report. With fix-plan, the report phase
 # also hands the fix stage its candidates (fix-candidates, and an artifact).
 # The runner code
 # is this repository's maintenance/ directory at the same commit as this
@@ -29,11 +30,11 @@ inputs:
     required: false
     default: ""
   federation-rule-id:
-    description: (report) Anthropic federation rule, fdrl_...
+    description: (report) Federation rule; its form picks the API, erpcfr_... for ERPC AI or fdrl_... for Anthropic
     required: false
     default: ""
   organization-id:
-    description: (report) Anthropic organization UUID
+    description: (report) The rule's organization, an ERPC account ID or an Anthropic organization UUID
     required: false
     default: ""
   discord-webhook:
@@ -58,8 +59,8 @@ runs:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: "24"
-    # Only the report phase uses a dependency (the Anthropic SDK); collect
-    # runs on Node's standard library alone.
+    # Only the report phase uses a dependency (the Anthropic SDK, which also
+    # talks to ERPC AI); collect runs on Node's standard library alone.
     - name: Install the runner's locked dependencies
       if: inputs.phase == 'report'
       shell: bash
