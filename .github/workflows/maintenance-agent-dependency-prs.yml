@@ -10,8 +10,8 @@
 #
 # Claude access is Workload Identity Federation, with no stored key: the
 # report job's GitHub OIDC token is exchanged for a short-lived token under
-# a federation rule that matches only this repository's main branch, its
-# maintenance-agent-*.yml workflow files, and the schedule and
+# a federation rule that this repository sets to match only its main branch,
+# its maintenance-agent-*.yml workflow files, and the schedule and
 # workflow_dispatch events. The report job uses ERPC AI when the repository
 # variable ERPC_MAINTENANCE_FEDERATION_RULE_ID is set, and Anthropic
 # otherwise; the fix stage's Claude Code always uses Anthropic.

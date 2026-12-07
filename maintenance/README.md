@@ -146,10 +146,11 @@ What bounds a run:
   delete the messages that webhook posted (past notices included), and
   edit or delete the webhook itself, and nothing else. It is checked before
   Claude is asked, so a malformed value fails the run before it costs or
-  writes anything. The ERPC or Anthropic token is minted per run under a
-  federation rule that matches one repository's `main`, the `schedule` and
-  `workflow_dispatch` events, and its maintenance workflow files. The
-  GitHub token is the job's own, limited by the workflow's `permissions:`.
+  writes anything. The ERPC or Anthropic token is minted per run under
+  the repository's federation rule, which this repository sets to match
+  its `main`, the `schedule` and `workflow_dispatch` events, and its
+  maintenance workflow files. The GitHub token is the job's own, limited
+  by the workflow's `permissions:`.
 - **The model has no tools.** It answers in a JSON schema; the task's code
   decides what is written. A pull request body or log that tries to steer it
   can at worst produce a wrong report.
@@ -185,27 +186,23 @@ short-lived token exchanges again.
 | --- | --- | --- |
 | Report | `report` in `maintenance-agent-dependency-prs.yml` | ERPC AI when `ERPC_MAINTENANCE_FEDERATION_RULE_ID` is set, Anthropic otherwise |
 | Review | `review` in `maintenance-agent-review.yml` | the same as the report |
-| Fix | `fix` in `maintenance-agent-dependency-prs.yml` | Anthropic always: the fix stage keeps Claude Code on Anthropic |
+| Fix | `fix` in `maintenance-agent-dependency-prs.yml` | Anthropic always, by this repository's choice: the fix stage keeps Claude Code on Anthropic |
 
 So the Anthropic side below is needed in any case while the fix stage
 runs, and the ERPC side is optional.
 
 ### ERPC side
 
-An ERPC federation rule lets one repository's workflow runs use one ERPC
-account's AI. Creating rules is a feature of the ERPC account, not yet open
-to every account; this repository's own rule is made by its maintainers.
-The rule must match:
+This repository's ERPC federation rule, which its maintainers manage, is
+set as follows:
 
-- this repository;
-- the branch `main`;
-- the two workflow files `.github/workflows/maintenance-agent-dependency-prs.yml`
+- repository: this one;
+- branch: `main`;
+- workflow files: `.github/workflows/maintenance-agent-dependency-prs.yml`
   and `.github/workflows/maintenance-agent-review.yml`;
-- the events `schedule` and `workflow_dispatch`;
-- GitHub-hosted runners.
-
-A rule also carries two usage caps, one for a single run and one for a
-month; past either, ERPC refuses further calls under that rule.
+- events: `schedule` and `workflow_dispatch`;
+- runners: GitHub-hosted;
+- usage caps: one for a single run and one for a month.
 
 GitHub side: two repository variables, which are identifiers, not secrets:
 `ERPC_MAINTENANCE_FEDERATION_RULE_ID` (the rule's ID, `erpcfr_...`) and
