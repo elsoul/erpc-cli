@@ -91,6 +91,12 @@ whose version has no entry below.
   `trade-app`, at `39491c96`, which is on `solana-stream-sdk` 5.0.0 like
   the template.
 
+### Security
+
+- url is 2.5.9 (RUSTSEC-2026-0592), in the workspace and in the pumpfun
+  template's lock, now that the fix is past the 14-day age rule; the
+  advisory is no longer ignored.
+
 ## [0.1.0-rc.10] - 2026-12-02
 
 ### Changed
