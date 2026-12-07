@@ -88,7 +88,7 @@ async function erpcRun(expiresIn) {
   return { ask, at };
 }
 
-test("the pinned SDK sends ERPC the exchange and the Messages call in the contract's shape", async () => {
+test("what the pinned SDK sends ERPC for the exchange and the Messages call", async () => {
   const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
   const pinned = read("../package.json").dependencies["@anthropic-ai/sdk"];
   assert.equal(read("../node_modules/@anthropic-ai/sdk/package.json").version, pinned);
@@ -106,7 +106,7 @@ test("the pinned SDK sends ERPC the exchange and the Messages call in the contra
   const [exchange] = exchanges;
   assert.equal(exchange.method, "POST");
   assert.match(exchange.headers["content-type"], /^application\/json/);
-  // Exactly the four keys ERPC takes, with the run's rule and organization.
+  // Exactly these four keys (no service account or workspace), with the run's rule and organization.
   assert.deepEqual(exchange.body, {
     grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
     assertion: "header.assertion1.signature",

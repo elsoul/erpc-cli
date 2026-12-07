@@ -164,8 +164,8 @@ jobs:
       # Actions runtime or OIDC request tokens, not the runner's sudo. All it
       # holds is the Anthropic identity token file, which oidc-refresh.mjs
       # renews from outside for the federation exchange.
-      # Anthropic's rule, whatever the ERPC variables say: ERPC AI does not
-      # serve Claude Code.
+      # Anthropic's rule, whatever the ERPC variables say: the fix stage
+      # keeps Claude Code on Anthropic.
       - name: Let Claude Code try a fix, in a container
         env:
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_MAINTENANCE_FEDERATION_RULE_ID }}

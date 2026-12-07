@@ -117,6 +117,18 @@ test("the fix stage's token file is never written for an ERPC rule", async () =>
   assert.deepEqual(readdirSync(dir), []);
 });
 
+test("a rule without its organization stops before anything is fetched, whichever the host", async () => {
+  for (const ruleId of [ERPC_RULE, ANTHROPIC_RULE]) {
+    const net = fakeNetwork();
+    const dir = mkdtempSync(join(tmpdir(), "fed-"));
+    const env = actionsEnv(ruleId, { ANTHROPIC_ORGANIZATION_ID: "", RUNNER_TEMP: dir });
+    await assert.rejects(connect(env, net.fetch), /ANTHROPIC_ORGANIZATION_ID is not set/);
+    await assert.rejects(writeIdentityTokenFile(env, net.fetch), /ANTHROPIC_ORGANIZATION_ID is not set/);
+    assert.equal(net.calls.length, 0);
+    assert.deepEqual(readdirSync(dir), []);
+  }
+});
+
 test("in Actions without a rule, the run stops instead of looking for other credentials", async () => {
   await assert.rejects(connect({ GITHUB_ACTIONS: "true" }, fetch), /ANTHROPIC_FEDERATION_RULE_ID is not set/);
   await assert.rejects(writeIdentityTokenFile({ GITHUB_ACTIONS: "true" }, fetch), /ANTHROPIC_FEDERATION_RULE_ID is not set/);

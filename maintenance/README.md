@@ -185,7 +185,7 @@ short-lived token exchanges again.
 | --- | --- | --- |
 | Report | `report` in `maintenance-agent-dependency-prs.yml` | ERPC AI when `ERPC_MAINTENANCE_FEDERATION_RULE_ID` is set, Anthropic otherwise |
 | Review | `review` in `maintenance-agent-review.yml` | the same as the report |
-| Fix | `fix` in `maintenance-agent-dependency-prs.yml` | Anthropic always: ERPC AI does not serve Claude Code |
+| Fix | `fix` in `maintenance-agent-dependency-prs.yml` | Anthropic always: the fix stage keeps Claude Code on Anthropic |
 
 So the Anthropic side below is needed in any case while the fix stage
 runs, and the ERPC side is optional.
