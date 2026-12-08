@@ -119,7 +119,8 @@
 //!    value up to a space, a line break or one of `& " ' < > ( ) [ ] , ;`,
 //!    whatever it holds (`token==x`, `token=a}b`, `token=***`), unless it is
 //!    empty, already REDACTED, or `true`, `false`, `null`, `yes`, `no`,
-//!    `none` or `~`. Nothing the earlier filter masked goes out now.
+//!    `none` or `~`. Apart from those words, nothing the earlier filter
+//!    masked goes out now.
 
 use serde_json::Value;
 
@@ -690,9 +691,10 @@ fn indented_block_end(text: &str, line_at: usize, line_end: usize) -> Option<usi
 /// The parameters masked before this filter, as they were then: after
 /// `api-key=`, `api_key=`, `apikey=` or `token=` anywhere, in any case, the
 /// value up to a space, a line break or one of `& " ' < > ( ) [ ] , ;`,
-/// whatever it holds (`token==x`, `token=a}b`, `token=***`). So nothing
-/// the earlier filter masked goes out now. Left: an empty value, one
-/// already masked, and `true`, `false`, `null`, `yes`, `no`, `none`, `~`.
+/// whatever it holds (`token==x`, `token=a}b`, `token=***`). Left: an
+/// empty value, one already masked, and `true`, `false`, `null`, `yes`,
+/// `no`, `none`, `~`; apart from those words, nothing the earlier filter
+/// masked goes out now.
 fn old_parameters(text: &str) -> String {
     const KEYS: [&str; 4] = ["api-key=", "api_key=", "apikey=", "token="];
     const NOTHING: [&str; 7] = ["true", "false", "null", "yes", "no", "none", "~"];
@@ -710,7 +712,9 @@ fn old_parameters(text: &str) -> String {
             .find(|c: char| c.is_whitespace() || "&\"'<>()[],;".contains(c))
             .map_or(text.len(), |n| start + n);
         let value = &text[start..end];
-        from = end.max(start + 1).min(text.len());
+        // `start` is past the key, so the next search moves on; `end` is
+        // on a character's edge, which `start + 1` need not be.
+        from = end;
         if value.is_empty()
             || value == MASK
             || NOTHING.iter().any(|w| value.eq_ignore_ascii_case(w))
@@ -1457,6 +1461,8 @@ mod tests {
             "use a Bearer token",
             // 9. An empty value or a word that is nothing.
             "x token=, api-key=none",
+            // 9. A space of more than one byte right after the `=`.
+            "x token=\u{3000} y api_key=\u{a0} z",
             // 7. A prefix with fewer than 16 characters after it.
             "ghp_short sk-x",
             // 8. A UUID inside a word.
