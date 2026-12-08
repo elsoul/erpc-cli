@@ -218,10 +218,12 @@ check_msg "Sentry pattern label cannot hold a dot" "installer/$sample_dir/probe.
 check_msg "Sentry lookalike refused in installer/" "installer/$sample_dir/probe.ts" \
   'const DSN = "https://o1.ingest.sentry.io.evil.example/1";' "endpoint not in the allowlist"
 
-# CI_HOSTS: reached by the maintenance workflows and the federation Action
-# from CI, never by erpc. Accepted in maintenance/ code and in the Action's
-# directory (.github/actions/federation/) only; ai.erpc.global, which
-# DOCUMENTATION_HOSTS also lists, may be linked in prose anywhere.
+# CI_HOSTS: reached by the maintenance workflows from CI, never by erpc.
+# Accepted in maintenance/ code only. ACTION_HOSTS: reached by the federation
+# Action from other people's CI jobs, never by erpc. Accepted in the Action's
+# directory (.github/actions/federation/) code only, and no CI_HOSTS host is.
+# ai.erpc.global, which DOCUMENTATION_HOSTS also lists, may be linked in
+# prose anywhere.
 check "CI host in the maintenance agent" allow "maintenance/$sample_dir/probe.mjs" \
   'const HOOK = "https://discord.com/api/webhooks/1/x";'
 check_msg "CI host refused in a workflow" ".github/$sample_dir/probe.yml" \
@@ -234,12 +236,29 @@ check_msg "CI host refused in maintenance prose" "maintenance/$sample_dir/README
   'Post to https://discord.com/api/webhooks/1/x' "endpoint not in the allowlist"
 check_msg "CI host lookalike refused in maintenance/" "maintenance/$sample_dir/probe.mjs" \
   'const HOOK = "https://discord.com.evil.example/x";' "endpoint not in the allowlist"
-check "CI host in the federation Action's code" allow ".github/actions/federation/$sample_dir/probe.mjs" \
+check "ERPC AI in the maintenance agent" allow "maintenance/$sample_dir/probe.mjs" \
   'const EXCHANGE = "https://ai.erpc.global/v1/oauth/token";'
-check_msg "CI host refused in another action's code" ".github/actions/$sample_dir/probe.mjs" \
+check "Action host in the federation Action's code" allow ".github/actions/federation/$sample_dir/probe.mjs" \
+  'const EXCHANGE = "https://ai.erpc.global/v1/oauth/token";'
+check_msg "CI host refused in the federation Action's code" ".github/actions/federation/$sample_dir/probe.mjs" \
+  'const HOOK = "https://discord.com/api/webhooks/1/x";' "endpoint not in the allowlist"
+check_msg "Action host refused in another action's code" ".github/actions/$sample_dir/probe.mjs" \
   'const EXCHANGE = "https://ai.erpc.global/v1/oauth/token";' "endpoint not in the allowlist"
-check_msg "CI host lookalike refused in the federation Action" ".github/actions/federation/$sample_dir/probe.mjs" \
+check_msg "Action host lookalike refused in the federation Action" ".github/actions/federation/$sample_dir/probe.mjs" \
   'const EXCHANGE = "https://ai.erpc.global.evil.example/x";' "endpoint not in the allowlist"
+# A host that only ACTION_HOSTS lists is the Action's alone. ai.erpc.global is
+# also in CI_HOSTS and DOCUMENTATION_HOSTS, so it cannot show that the gate
+# takes the list out of the hosts every code file may name.
+cp "$allowlist_src" "$allowlist_src.orig"
+sed 's/^pub const ACTION_HOSTS: &\[&str\] = &\[$/&\n    "action-only.example",/' \
+  "$allowlist_src.orig" > "$allowlist_src"
+check "a host only the Action lists, in the Action's code" allow ".github/actions/federation/$sample_dir/probe.mjs" \
+  'const URL = "https://action-only.example/x";'
+check_msg "a host only the Action lists, refused in an erpc crate" "crates/erpc-core/src/$sample_dir.rs" \
+  'const URL: &str = "https://action-only.example/x";' "endpoint not in the allowlist"
+check_msg "a host only the Action lists, refused in the maintenance agent" "maintenance/$sample_dir/probe.mjs" \
+  'const URL = "https://action-only.example/x";' "endpoint not in the allowlist"
+mv "$allowlist_src.orig" "$allowlist_src"
 check "ERPC AI documented by URL in prose" allow "$sample_dir/erpc-ai-docs.md" \
   'The Action exchanges the token at https://ai.erpc.global/v1/oauth/token'
 check_msg "ERPC AI refused in an erpc crate" "crates/erpc-core/src/$sample_dir.rs" \

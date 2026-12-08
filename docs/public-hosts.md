@@ -17,10 +17,14 @@ code as authoritative if the two ever disagree.
   `DOCUMENTATION_HOSTS` are accepted in prose files only. Hosts matching
   `WORKER_REPORT_HOST_PATTERNS` are accepted only in files under `installer/`
   that are not prose, for the installer Worker's error reports. Hosts in
-  `CI_HOSTS` are accepted only in files under `maintenance/` and
-  `.github/actions/federation/` that are not prose; the scheduled
-  maintenance workflows and the federation GitHub Action reach them, erpc
-  never does. `ai.erpc.global` is in both lists, so prose may link it too.
+  `CI_HOSTS` are accepted only in files under `maintenance/` that are not
+  prose; the scheduled maintenance workflows reach them, erpc never does.
+  Hosts in `ACTION_HOSTS` are accepted only in files under
+  `.github/actions/federation/` that are not prose; the federation GitHub
+  Action reaches them from other people's CI jobs, erpc never does. Each of
+  the two lists is its own: a host in only one of them is refused in the
+  other's files. `ai.erpc.global` is in both, because both reach it, and in
+  `DOCUMENTATION_HOSTS`, so prose may link it too.
   There is no heuristic about code blocks or command verbs; earlier versions
   had one and every review round found both a bypass and a false positive in
   it.

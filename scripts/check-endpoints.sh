@@ -16,14 +16,17 @@
 #   * DOCUMENTATION_HOSTS, allowed only in prose files (.md, .txt, NOTICE,
 #     CHANGELOG, AUTHORS) — link targets, never destinations.
 #
-# Three scoped lists sit beside them: NODE_HOSTS, allowed only in the
+# Four scoped lists sit beside them: NODE_HOSTS, allowed only in the
 # templates and catalogs a node runs; WORKER_REPORT_HOST_PATTERNS, the
 # Sentry ingest hosts allowed only in installer/ files that are not prose,
-# where the installer Worker reports its errors; and CI_HOSTS, allowed only
-# in maintenance/ files and in the federation Action's directory
-# (.github/actions/federation/) that are not prose, which the scheduled
-# maintenance workflows and that Action reach and erpc never does. Only
-# HOST_PATTERNS pairs may pin a host that contains an expression.
+# where the installer Worker reports its errors; CI_HOSTS, allowed only in
+# maintenance/ files that are not prose, which the scheduled maintenance
+# workflows reach and erpc never does; and ACTION_HOSTS, allowed only in
+# the files of the federation Action's directory (.github/actions/federation/)
+# that are not prose, which that Action reaches from other people's CI jobs
+# and erpc never does. Each of the two is its own: a host in only one of them
+# is refused in the other's files. Only HOST_PATTERNS pairs may pin a host that
+# contains an expression.
 #
 # Earlier versions of this gate tried to tell a documentation link from an
 # instruction a reader might run, using fence tracking, code spans and a list
@@ -296,16 +299,18 @@ doc_hosts=$(read_consts DOCUMENTATION_HOSTS | extract_hosts)
 # Hosts the node reaches, accepted only in the templates erpc carries for it.
 node_hosts=$(read_consts NODE_HOSTS | extract_hosts)
 eth_validator_hosts=$(read_consts ETH_VALIDATOR_LOCAL_HOSTS | extract_hosts)
-# Hosts the maintenance workflows and the federation Action reach from CI,
-# accepted only in their files.
+# Hosts the maintenance workflows reach from CI, accepted only in maintenance/
+# files.
 ci_hosts=$(read_consts CI_HOSTS | extract_hosts)
+# Hosts the federation Action reaches, accepted only in its directory's files.
+action_hosts=$(read_consts ACTION_HOSTS | extract_hosts)
 all_consts=$(read_consts ALL)
 # Service hosts exclude documentation and the separately scoped node lists.
 # No `|| <fallback>`: grep exits 1 when it selects nothing, and a fallback
 # here would quietly make every declared host, documentation hosts included,
 # allowed in code. An empty result is caught by the tripwire below instead.
 service_hosts=$(printf '%s\n' "$all_consts" | extract_hosts \
-  | grep -vxF "$(printf '%s\n%s\n%s\n%s\n' "$doc_hosts" "$node_hosts" "$eth_validator_hosts" "$ci_hosts")")
+  | grep -vxF "$(printf '%s\n%s\n%s\n%s\n%s\n' "$doc_hosts" "$node_hosts" "$eth_validator_hosts" "$ci_hosts" "$action_hosts")")
 extract_pairs() { grep -oE '\("[A-Za-z0-9.-]+",[[:space:]]*"[A-Za-z0-9.-]+"\)' \
   | sed -E 's/^\("([^"]+)",[[:space:]]*"([^"]+)"\)$/\1	\2/'; }
 # Pairs are read from their own lists, never from every const: a pair list
@@ -427,7 +432,7 @@ EOF
   return 1
 }
 
-# $1 host, $2 "prose", "code", "node", "worker" or "ci"
+# $1 host, $2 "prose", "code", "node", "worker", "ci" or "action"
 host_allowed() {
   local host="$1" kind="$2" a
   host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
@@ -456,6 +461,13 @@ EOF
       [ -n "$a" ] && [ "$host" = "$a" ] && return 0
     done <<EOF
 $ci_hosts
+EOF
+  fi
+  if [ "$kind" = action ]; then
+    while IFS= read -r a; do
+      [ -n "$a" ] && [ "$host" = "$a" ] && return 0
+    done <<EOF
+$action_hosts
 EOF
   fi
   return 1
@@ -1099,7 +1111,8 @@ for f in ${files[@]+"${files[@]}"}; do
   if [[ "$f" =~ $prose_re ]]; then kind=prose
   elif [[ "$f" =~ $node_re ]]; then kind=node
   elif [[ "$f" =~ ^installer/ ]]; then kind=worker
-  elif [[ "$f" =~ ^(maintenance/|\.github/actions/federation/) ]]; then kind=ci
+  elif [[ "$f" =~ ^maintenance/ ]]; then kind=ci
+  elif [[ "$f" =~ ^\.github/actions/federation/ ]]; then kind=action
   else kind=code; fi
 
   # A file named `-` is standard input to cat, even after `--`.

@@ -71,21 +71,31 @@ pub const TOOLING_HOSTS: &[&str] = &[
 ];
 
 /// Hosts the scheduled maintenance workflows (`maintenance/`, `.github/`)
-/// and the federation GitHub Action (`.github/actions/federation/`) contact
-/// from CI, and erpc never does. [`all_hosts`] leaves them out, so
+/// contact from CI, and erpc never does. [`all_hosts`] leaves them out, so
 /// [`ensure_service_url`] and [`is_allowed_host`] refuse them, and the
-/// endpoint gate accepts them only in `maintenance/` files and in the
-/// Action's directory that are not prose. Workflows pass such URLs as
-/// secrets, never as literals.
+/// endpoint gate accepts them only in `maintenance/` files that are not
+/// prose. Workflows pass such URLs as secrets, never as literals.
 pub const CI_HOSTS: &[&str] = &[
     // The Discord incoming webhook the maintenance workflow posts its
     // report notice to.
     "discord.com",
     // ERPC AI, called by the maintenance workflows' report and review jobs
-    // with a federated token when an ERPC rule is set, and by the federation
-    // GitHub Action (.github/actions/federation), which exchanges the job's
-    // GitHub OIDC token there and leaves the credential for the steps after
-    // it; also the audience of their GitHub OIDC token.
+    // with a federated token when an ERPC rule is set; also the audience of
+    // their GitHub OIDC token.
+    "ai.erpc.global",
+];
+
+/// Hosts the federation GitHub Action (`.github/actions/federation/`)
+/// contacts from other people's CI jobs, and erpc never does. [`all_hosts`]
+/// leaves them out, so [`ensure_service_url`] and [`is_allowed_host`] refuse
+/// them, and the endpoint gate accepts them only in that directory's files
+/// that are not prose. The Action runs in jobs that hold `id-token: write`,
+/// so this list is its own: a host in [`CI_HOSTS`] only is refused in the
+/// Action's files, as a host here only is refused in `maintenance/`.
+pub const ACTION_HOSTS: &[&str] = &[
+    // ERPC AI: the Action exchanges the job's GitHub OIDC token there and
+    // leaves the credential for the steps after it; also the audience of
+    // that token.
     "ai.erpc.global",
 ];
 
@@ -125,8 +135,8 @@ pub const WORKER_REPORT_HOST_PATTERNS: &[(&str, &str)] = &[
 pub const HOST_PATTERNS: &[(&str, &str)] = &[("solana-snapshot-", ".erpc.global")];
 
 /// Hosts that may be *linked from documentation* and from nowhere else,
-/// except that a host also in [`CI_HOSTS`] may be called from the CI code
-/// that list names.
+/// except that a host also in [`CI_HOSTS`] or [`ACTION_HOSTS`] may be named
+/// by the code that list is for.
 ///
 /// `erpc` never contacts these; they exist so that the egress gate can apply
 /// one rule to the whole repository ("every URL names a declared host")
@@ -138,8 +148,9 @@ pub const HOST_PATTERNS: &[(&str, &str)] = &[("solana-snapshot-", ".erpc.global"
 /// Keep this list to hosts something actually links today. A grant held "in
 /// case" is a standing permission nobody is reviewing.
 pub const DOCUMENTATION_HOSTS: &[&str] = &[
-    // Also in CI_HOSTS (the federation Action calls it); listed here for the
-    // links in the Action's README and in SECURITY.md.
+    // Also in CI_HOSTS and ACTION_HOSTS (CI code calls it); listed here for
+    // the links in the Action's README, in SECURITY.md and in
+    // docs/public-hosts.md.
     "ai.erpc.global",
     "nginx.org",
     "www.rfc-editor.org",
@@ -772,6 +783,7 @@ mod tests {
             .chain(super::ETH_VALIDATOR_LOCAL_HOSTS.iter().copied())
             .chain(super::ADDRESS_ECHO_HOSTS.iter().copied())
             .chain(super::CI_HOSTS.iter().copied())
+            .chain(super::ACTION_HOSTS.iter().copied())
             .filter(|h| !doc.contains(&format!("`{h}`")))
             .collect();
         for (prefix, suffix) in super::HOST_PATTERNS
@@ -829,6 +841,23 @@ mod tests {
             assert!(!is_allowed_host(h), "{h} is allowed for erpc");
             assert!(
                 super::ensure_service_url(&format!("https://{h}/api/webhooks/1/x")).is_err(),
+                "{h} passes as an erpc destination"
+            );
+        }
+    }
+
+    /// The federation Action's hosts are reached from other people's CI jobs,
+    /// never by erpc.
+    #[test]
+    fn action_hosts_are_not_erpc_destinations() {
+        for h in super::ACTION_HOSTS {
+            assert!(
+                !all_hosts().contains(h),
+                "{h} is both an Action host and an erpc destination"
+            );
+            assert!(!is_allowed_host(h), "{h} is allowed for erpc");
+            assert!(
+                super::ensure_service_url(&format!("https://{h}/v1/oauth/token")).is_err(),
                 "{h} passes as an erpc destination"
             );
         }
