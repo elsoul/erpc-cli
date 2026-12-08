@@ -218,8 +218,10 @@ check_msg "Sentry pattern label cannot hold a dot" "installer/$sample_dir/probe.
 check_msg "Sentry lookalike refused in installer/" "installer/$sample_dir/probe.ts" \
   'const DSN = "https://o1.ingest.sentry.io.evil.example/1";' "endpoint not in the allowlist"
 
-# CI_HOSTS: reached by the maintenance workflows from CI, never by erpc.
-# Accepted in maintenance/ and .github/ code only.
+# CI_HOSTS: reached by the maintenance workflows and the federation Action
+# from CI, never by erpc. Accepted in maintenance/ code and in the Action's
+# directory (.github/actions/federation/) only; ai.erpc.global, which
+# DOCUMENTATION_HOSTS also lists, may be linked in prose anywhere.
 check "CI host in the maintenance agent" allow "maintenance/$sample_dir/probe.mjs" \
   'const HOOK = "https://discord.com/api/webhooks/1/x";'
 check_msg "CI host refused in a workflow" ".github/$sample_dir/probe.yml" \
@@ -232,6 +234,16 @@ check_msg "CI host refused in maintenance prose" "maintenance/$sample_dir/README
   'Post to https://discord.com/api/webhooks/1/x' "endpoint not in the allowlist"
 check_msg "CI host lookalike refused in maintenance/" "maintenance/$sample_dir/probe.mjs" \
   'const HOOK = "https://discord.com.evil.example/x";' "endpoint not in the allowlist"
+check "CI host in the federation Action's code" allow ".github/actions/federation/$sample_dir/probe.mjs" \
+  'const EXCHANGE = "https://ai.erpc.global/v1/oauth/token";'
+check_msg "CI host refused in another action's code" ".github/actions/$sample_dir/probe.mjs" \
+  'const EXCHANGE = "https://ai.erpc.global/v1/oauth/token";' "endpoint not in the allowlist"
+check_msg "CI host lookalike refused in the federation Action" ".github/actions/federation/$sample_dir/probe.mjs" \
+  'const EXCHANGE = "https://ai.erpc.global.evil.example/x";' "endpoint not in the allowlist"
+check "ERPC AI documented by URL in prose" allow "$sample_dir/erpc-ai-docs.md" \
+  'The Action exchanges the token at https://ai.erpc.global/v1/oauth/token'
+check_msg "ERPC AI refused in an erpc crate" "crates/erpc-core/src/$sample_dir.rs" \
+  'const URL: &str = "https://ai.erpc.global/v1/oauth/token";' "endpoint not in the allowlist"
 
 # Native source-build compiler artifacts remain node-only destinations.
 check "Agave compiler artifact in native templates" allow "crates/erpc-chain-solana-native/templates/probe.json" \

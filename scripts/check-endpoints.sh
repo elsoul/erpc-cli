@@ -20,9 +20,10 @@
 # templates and catalogs a node runs; WORKER_REPORT_HOST_PATTERNS, the
 # Sentry ingest hosts allowed only in installer/ files that are not prose,
 # where the installer Worker reports its errors; and CI_HOSTS, allowed only
-# in maintenance/ files that are not prose, which the scheduled maintenance
-# workflows reach and erpc never does. Only HOST_PATTERNS pairs
-# may pin a host that contains an expression.
+# in maintenance/ files and in the federation Action's directory
+# (.github/actions/federation/) that are not prose, which the scheduled
+# maintenance workflows and that Action reach and erpc never does. Only
+# HOST_PATTERNS pairs may pin a host that contains an expression.
 #
 # Earlier versions of this gate tried to tell a documentation link from an
 # instruction a reader might run, using fence tracking, code spans and a list
@@ -295,7 +296,8 @@ doc_hosts=$(read_consts DOCUMENTATION_HOSTS | extract_hosts)
 # Hosts the node reaches, accepted only in the templates erpc carries for it.
 node_hosts=$(read_consts NODE_HOSTS | extract_hosts)
 eth_validator_hosts=$(read_consts ETH_VALIDATOR_LOCAL_HOSTS | extract_hosts)
-# Hosts the maintenance workflows reach from CI, accepted only in their files.
+# Hosts the maintenance workflows and the federation Action reach from CI,
+# accepted only in their files.
 ci_hosts=$(read_consts CI_HOSTS | extract_hosts)
 all_consts=$(read_consts ALL)
 # Service hosts exclude documentation and the separately scoped node lists.
@@ -1097,7 +1099,7 @@ for f in ${files[@]+"${files[@]}"}; do
   if [[ "$f" =~ $prose_re ]]; then kind=prose
   elif [[ "$f" =~ $node_re ]]; then kind=node
   elif [[ "$f" =~ ^installer/ ]]; then kind=worker
-  elif [[ "$f" =~ ^maintenance/ ]]; then kind=ci
+  elif [[ "$f" =~ ^(maintenance/|\.github/actions/federation/) ]]; then kind=ci
   else kind=code; fi
 
   # A file named `-` is standard input to cat, even after `--`.

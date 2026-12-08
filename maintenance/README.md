@@ -166,7 +166,8 @@ What bounds a run:
   against Discord's form and never printed
   ([`src/discord.mjs`](src/discord.mjs)). `discord.com` is declared in
   `CI_HOSTS` (`crates/erpc-core/src/endpoints.rs`): the endpoint gate
-  accepts it only in `maintenance/` code, and erpc never contacts it.
+  accepts it only in CI code (`maintenance/` and the federation Action's
+  directory), and erpc never contacts it.
 - **Untrusted input is bounded.** Bodies, titles and log tails are cut to
   fixed sizes and stripped of terminal escapes and invisible characters
   before Claude sees them, and are passed as data inside a delimited block.

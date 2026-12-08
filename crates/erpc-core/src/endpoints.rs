@@ -71,10 +71,12 @@ pub const TOOLING_HOSTS: &[&str] = &[
 ];
 
 /// Hosts the scheduled maintenance workflows (`maintenance/`, `.github/`)
-/// contact from CI, and erpc never does. [`all_hosts`] leaves them out, so
+/// and the federation GitHub Action (`.github/actions/federation/`) contact
+/// from CI, and erpc never does. [`all_hosts`] leaves them out, so
 /// [`ensure_service_url`] and [`is_allowed_host`] refuse them, and the
-/// endpoint gate accepts them only in `maintenance/` files that are not
-/// prose. Workflows pass such URLs as secrets, never as literals.
+/// endpoint gate accepts them only in `maintenance/` files and in the
+/// Action's directory that are not prose. Workflows pass such URLs as
+/// secrets, never as literals.
 pub const CI_HOSTS: &[&str] = &[
     // The Discord incoming webhook the maintenance workflow posts its
     // report notice to.
@@ -120,7 +122,9 @@ pub const WORKER_REPORT_HOST_PATTERNS: &[(&str, &str)] = &[
 /// `solana-snapshot-ams.erpc.global` but not `evil-solana-snapshot-x.other`.
 pub const HOST_PATTERNS: &[(&str, &str)] = &[("solana-snapshot-", ".erpc.global")];
 
-/// Hosts that may be *linked from documentation* and from nowhere else.
+/// Hosts that may be *linked from documentation* and from nowhere else,
+/// except that a host also in [`CI_HOSTS`] may be called from the CI code
+/// that list names.
 ///
 /// `erpc` never contacts these; they exist so that the egress gate can apply
 /// one rule to the whole repository ("every URL names a declared host")
@@ -132,6 +136,9 @@ pub const HOST_PATTERNS: &[(&str, &str)] = &[("solana-snapshot-", ".erpc.global"
 /// Keep this list to hosts something actually links today. A grant held "in
 /// case" is a standing permission nobody is reviewing.
 pub const DOCUMENTATION_HOSTS: &[&str] = &[
+    // Also in CI_HOSTS (the federation Action calls it); listed here for the
+    // links in the Action's README and in SECURITY.md.
+    "ai.erpc.global",
     "nginx.org",
     "www.rfc-editor.org",
     "www.1password.dev",
