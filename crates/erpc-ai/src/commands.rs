@@ -29,8 +29,8 @@
 //! public Solana cluster, the Docker daemon docker is configured for, and
 //! the resolver for a name lookup; nothing else.
 //!
-//! Whatever runs, an `api-key=` value in its output is replaced before the
-//! model sees it: an ERPC RPC URL carries the key there.
+//! Whatever runs, its output is masked before the model sees it, by the
+//! rules in `secrets.rs` that the session applies to every result.
 
 use core::fmt::Write as _;
 use core::future::Future;
@@ -474,8 +474,8 @@ pub(crate) async fn run_command(
     Ok(json!({
         "command": asked.shown,
         "exitCode": ran.status,
-        "stdout": redacted(&ran.stdout),
-        "stderr": redacted(&ran.stderr),
+        "stdout": ran.stdout,
+        "stderr": ran.stderr,
         "truncated": ran.truncated,
         "timedOut": ran.timed_out,
     }))
@@ -505,31 +505,6 @@ fn every_command() -> Confirmation {
             (t!("confirm.label.note"), t!("confirm.every_command.note")),
         ],
     }
-}
-
-/// `text` with the value of every `api-key`, `api_key`, `apikey` and
-/// `...token` parameter replaced: an RPC URL a tool prints, or puts in an
-/// error, carries the user's key there. The same names the worker's
-/// manifest refuses to carry.
-fn redacted(text: &str) -> String {
-    const KEYS: [&str; 4] = ["api-key=", "api_key=", "apikey=", "token="];
-    // Lowercasing ASCII keeps every byte where it was.
-    let lower = text.to_ascii_lowercase();
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
-    while let Some(start) = KEYS
-        .iter()
-        .filter_map(|key| lower[at..].find(key).map(|i| at + i + key.len()))
-        .min()
-    {
-        out.push_str(&text[at..start]);
-        out.push_str("REDACTED");
-        at = text[start..]
-            .find(|c: char| c.is_whitespace() || "&\"'<>()[],;".contains(c))
-            .map_or(text.len(), |end| start + end);
-    }
-    out.push_str(&text[at..]);
-    out
 }
 
 /// The command in a tool call's input as the console shows it, if it has
@@ -1342,27 +1317,6 @@ mod tests {
         assert_eq!(shown(&argv(&["a\\b"])), r"'a\\b'");
         assert_ne!(super::shown_script("a\\nb"), super::shown_script("a\nb"));
         assert_eq!(super::shown_script("a\\nb\nc"), r"a\\nb\nc");
-    }
-
-    #[test]
-    fn an_api_key_in_the_output_never_reaches_the_model() {
-        assert_eq!(
-            super::redacted("RPC URL: https://edge.erpc.global?api-key=SECRET-1 (x)\n"),
-            "RPC URL: https://edge.erpc.global?api-key=REDACTED (x)\n"
-        );
-        assert_eq!(
-            super::redacted("u?a=1&API_KEY=k2&b=2 apikey=k3"),
-            "u?a=1&API_KEY=REDACTED&b=2 apikey=REDACTED"
-        );
-        assert_eq!(
-            super::redacted("no key here, 日本語"),
-            "no key here, 日本語"
-        );
-        assert_eq!(super::redacted("api-key="), "api-key=REDACTED");
-        assert_eq!(
-            super::redacted("x/?x-token=t1&access_token=t2"),
-            "x/?x-token=REDACTED&access_token=REDACTED"
-        );
     }
 
     #[test]

@@ -370,7 +370,8 @@ impl<A: Access> Session<A> {
         (&self.history, self.settled)
     }
 
-    /// Picks up a conversation saved from [`Self::snapshot`].
+    /// Picks up a conversation saved from [`Self::snapshot`], its tool
+    /// results masked as new ones are.
     ///
     /// # Errors
     ///
@@ -391,6 +392,11 @@ impl<A: Access> Session<A> {
             return Err(t!("session.not_continuable"));
         }
         self.history = history;
+        // One saved before results were masked may hold secrets in them,
+        // and it is sent again with the next question.
+        for message in &mut self.history {
+            mask_tool_results(message);
+        }
         self.settled = settled;
         self.allowed.clear();
         Ok(())
@@ -811,7 +817,9 @@ impl<A: Access> Session<A> {
                 }
             };
             let ok = result.is_ok();
-            let content = result.unwrap_or_else(|why| why);
+            // Sent to the AI service with the conversation, so its secrets
+            // are masked first; the person is shown what is sent.
+            let content = crate::secrets::tool_result(&result.unwrap_or_else(|why| why));
             emit(SessionEvent::ToolResult {
                 id: id.clone(),
                 ok,
@@ -824,6 +832,20 @@ impl<A: Access> Session<A> {
             results.push(block);
         }
         (results, stopped)
+    }
+}
+
+/// The tool results in `message`, masked as a new one is.
+fn mask_tool_results(message: &mut Value) {
+    let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for block in blocks {
+        if block.get("type").and_then(Value::as_str) == Some("tool_result")
+            && let Some(Value::String(content)) = block.get_mut("content")
+        {
+            *content = crate::secrets::tool_result(content);
+        }
     }
 }
 
@@ -1102,6 +1124,108 @@ mod tests {
             json!({"role": "user", "content": "y"}),
         ];
         assert!(session.restore(swapped, false).is_err());
+    }
+
+    /// A shell whose every command prints `stdout`, or fails with
+    /// `failure`.
+    struct Prints {
+        stdout: String,
+        failure: Option<String>,
+    }
+
+    impl crate::commands::Shell for Prints {
+        fn folder(&self) -> String {
+            "/work".to_owned()
+        }
+
+        fn run<'a>(
+            &'a self,
+            _: &'a [String],
+            _: core::time::Duration,
+        ) -> core::pin::Pin<Box<dyn Future<Output = Result<crate::commands::Ran, String>> + 'a>>
+        {
+            Box::pin(async move {
+                match &self.failure {
+                    Some(why) => Err(why.clone()),
+                    None => Ok(crate::commands::Ran {
+                        status: Some(0),
+                        stdout: self.stdout.clone(),
+                        ..crate::commands::Ran::default()
+                    }),
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_result_or_error_is_masked_before_it_enters_the_history() {
+        let keypair = format!("[{}]", vec!["7"; 64].join(","));
+        // Put together here, so no scanner takes the test for a real key.
+        let key = ["3f2a9c1e", "7b4d", "4e8a", "9f10", "2c3d4e5f6a7b"].join("-");
+        let cases = [
+            (
+                Prints {
+                    stdout: format!("{keypair}\n"),
+                    failure: None,
+                },
+                vec![keypair.clone()],
+            ),
+            (
+                Prints {
+                    stdout: String::new(),
+                    failure: Some(format!("could not run: PASSWORD=hunter2 key {key}")),
+                },
+                vec!["hunter2".to_owned(), key.clone()],
+            ),
+        ];
+        for (shell, secrets) in cases {
+            let client = erpc_auth::AuthClient::new().expect("client");
+            let session = Session::new(NoAccess, client, Vec::new()).with_shell(Box::new(shell));
+            let calls = vec![json!({
+                "type": "tool_use", "id": "a", "name": "run_command", "input": { "argv": ["ls"] },
+            })];
+            let abort = std::future::pending::<()>();
+            tokio::pin!(abort);
+            let mut events = Vec::new();
+            let (results, _) = session
+                .call_tools(calls, &SecretString::from("t"), &mut abort, &mut |e| {
+                    events.push(e);
+                })
+                .await;
+            let content = results[0]["content"].as_str().expect("content");
+            assert!(content.contains(crate::secrets::MASK), "{content}");
+            for secret in secrets {
+                assert!(!content.contains(&secret), "{content}");
+            }
+            assert!(
+                events.iter().any(|e| matches!(
+                    e,
+                    SessionEvent::ToolResult { content: shown, .. } if shown == content
+                )),
+                "the person is shown what was sent"
+            );
+        }
+    }
+
+    #[test]
+    fn a_saved_conversation_is_masked_when_it_is_picked_up() {
+        let client = erpc_auth::AuthClient::new().expect("client");
+        let mut session = Session::new(NoAccess, client, Vec::new());
+        let saved = vec![
+            json!({"role": "user", "content": "show my env"}),
+            json!({"role": "assistant", "content": [
+                {"type": "tool_use", "id": "a", "name": "run_command", "input": {"argv": ["env"]}},
+            ]}),
+            json!({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "a", "content": "{\"stdout\":\"API_KEY=k1\\n\"}"},
+            ]}),
+            json!({"role": "assistant", "content": "done"}),
+        ];
+        session.restore(saved, false).expect("a whole turn");
+        assert_eq!(
+            session.snapshot().0[2]["content"][0]["content"],
+            format!("{{\"stdout\":\"API_KEY={}\\n\"}}", crate::secrets::MASK)
+        );
     }
 
     #[test]

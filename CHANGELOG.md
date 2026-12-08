@@ -42,6 +42,19 @@ whose version has no entry below.
 
 ### Changed
 
+- `erpc ai` masks the secrets it recognises in whatever a tool returns
+  before the conversation is sent: a command's output and the command it
+  echoes, an error, and the results of a conversation saved earlier and
+  picked up again. What it recognises, and nothing else, is listed in the
+  module doc of `crates/erpc-ai/src/secrets.rs`: private key blocks,
+  keypair arrays, a line holding only a recovery phrase, values under the
+  names listed there, `Bearer` credentials, URL passwords, tokens with a
+  known prefix and UUIDs (which is what ERPC API keys are). The `api-key`,
+  `api_key`, `apikey` and `token` parameters, the only ones masked before
+  (in a command's output), are still masked as far as they were, except
+  when the value is `true`, `false`, `null`, `yes`, `no`, `none` or `~`.
+  The model and the person see REDACTED in their place, and the model is
+  told what it means.
 - The Ansible that `erpc` installs on a node is now ansible 12.3.0
   (ansible-core 2.19.15), up from ansible 11.13.0 (ansible-core 2.18.19).
   ansible 12.2.0 and later carry the fix for CVE-2025-14010 in

@@ -29,7 +29,10 @@ The server. `init` refuses one below this floor, which is lower than mainnet's o
 - Three separate ext4 or XFS filesystems, mounted and empty (an empty `lost+found` aside):
   `/mnt/erpc-solana-accounts` and `/mnt/erpc-solana-ledger` of 900 GB or more each,
   `/mnt/erpc-solana-snapshots` of 450 GB or more. erpc does not partition, format or mount
-  disks; `init` is given each filesystem's UUID (its name under `/dev/disk/by-uuid`).
+  disks; `init` is given each filesystem's UUID (its name under `/dev/disk/by-uuid`). In erpc
+  ai, a UUID in command output reaches you as REDACTED: ask the person to read the three with
+  `lsblk -o NAME,UUID,MOUNTPOINT` on the server and send them in a message, not as an
+  `ask_choice` answer, which is masked too.
 - No `solv` user and nothing under `/etc/erpc`: the server is for this node alone.
 - A login with passwordless sudo (`--user`, `ubuntu` by default) whose key an SSH agent holds.
 

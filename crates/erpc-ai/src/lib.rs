@@ -19,6 +19,7 @@ pub mod next;
 pub mod policy;
 pub mod prompt;
 pub mod ready;
+mod secrets;
 pub mod servers;
 mod services;
 pub mod session;

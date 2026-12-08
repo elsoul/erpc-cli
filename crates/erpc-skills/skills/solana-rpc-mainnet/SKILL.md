@@ -62,6 +62,10 @@ erpc r --chain solana -n mainnet --name <name> deploy --ssh-key ~/.ssh/id_ed2551
 erpc r --chain solana -n mainnet --name <name> status --ssh-key ~/.ssh/id_ed25519.pub
 ```
 
+In erpc ai, a UUID in command output reaches you as REDACTED: ask the person to read the three
+with `lsblk -o NAME,UUID,MOUNTPOINT` on the server and send them in a message, not as an
+`ask_choice` answer, which is masked too.
+
 1. `init` asks first, then checks the platform and the three filesystems (given by UUID, the
    name under `/dev/disk/by-uuid`), records the node as one item in 1Password (the reference and
    public key, no key), and prepares the server: build tools and nginx from apt, accounts that
