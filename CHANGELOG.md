@@ -12,6 +12,15 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Fixed
+
+- `erpc ai`'s secret filter now reads tokens with a known prefix and UUIDs
+  (rules 7 and 8 of the module doc of `crates/erpc-ai/src/secrets.rs`) on
+  the same text as rules 4, 5, 6 and 9, so one next to a value another rule
+  masks is masked as well. Rule 5 also reads a `Bearer` credential that
+  starts inside another, and rule 6 a URL that starts inside another's
+  authority. The module doc gives the order the rules run in.
+
 ## [0.1.0-rc.11] - 2026-12-08
 
 ### Added
@@ -54,7 +63,8 @@ whose version has no entry below.
   known prefix and UUIDs (which is what ERPC API keys are). The `api-key`,
   `api_key`, `apikey` and `token` parameters, the only ones masked before
   (in a command's output), are still masked as far as they were, except
-  when the value is `true`, `false`, `null`, `yes`, `no`, `none` or `~`.
+  when the value is a lone `\`, `true`, `false`, `null`, `yes`, `no`,
+  `none` or `~`.
   The model and the person see REDACTED in their place, and the model is
   told what it means.
 - The Ansible that `erpc` installs on a node is now ansible 12.3.0

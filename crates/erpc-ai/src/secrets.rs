@@ -18,9 +18,10 @@
 //! form a rule's words seem to reach (an unusual separator or escape, a
 //! value shaped unlike the examples) may be masked less than described.
 //!
-//! Rules 1 and 2 run first. Rules 4, 5, 6 and 9 then read the same text,
-//! and what any of them finds is masked, so none hides from another what
-//! it needs. Rules 3, 7 and 8 run last.
+//! Rules 1 and 2 run first. Rules 4, 5, 6, 7, 8 and 9 then read the same
+//! text, and what any of them finds is masked, so none hides from another
+//! what it needs. Rules 7, 3 and 8 then read the masked text, in that
+//! order.
 //!
 //! A result that is JSON is walked first. A field whose name is a secret's
 //! (rule 4) and that holds a value (not null, a boolean, `""`, `[]` or
@@ -122,10 +123,9 @@
 //!    `api_key=`, `apikey=` or `token=`, anywhere and in any case, the
 //!    value up to a space, a line break or one of `& " ' < > ( ) [ ] , ;`,
 //!    whatever it holds (`token==x`, `token=a}b`, `token=***`), unless it is
-//!    empty, already REDACTED, a lone `\` (the start of an escaped quote,
-//!    which rule 4 reads), or `true`, `false`, `null`, `yes`, `no`, `none`
-//!    or `~`. Apart from those words, nothing the earlier filter
-//!    masked goes out now.
+//!    empty, already REDACTED, a lone `\`, or `true`, `false`, `null`,
+//!    `yes`, `no`, `none` or `~`. Apart from those, nothing the earlier
+//!    filter masked goes out now.
 
 use serde_json::Value;
 
@@ -219,21 +219,24 @@ fn id_field(name: &str) -> bool {
 fn masked(text: &str) -> String {
     let text = private_key_blocks(text);
     let text = keypair_arrays(&text);
-    // Rules 4, 5, 6 and 9 and `--name value` read the same text and the
-    // union of what they find is masked: run one after another, an earlier
-    // one would hide from a later one what it needs (`password=token=a}b`,
-    // `token={a b}`, `authToken=Bearer x`).
+    // Rules 4 to 9 (apart from 3) and `--name value` read the same text and
+    // the union of what they find is masked: run one after another, an
+    // earlier one would hide from a later one what it needs
+    // (`password=token=a}b`, `token={a b}`, `authToken=Bearer x`, a token
+    // right after a quoted value that ends in its quote).
     let text = {
         let mut spans = named_values(&text);
         spans.extend(old_parameters(&text));
         spans.extend(long_flags(&text));
         spans.extend(bearer_credentials(&text));
         spans.extend(url_passwords(&text));
+        spans.extend(known_token_spans(&text));
+        spans.extend(uuid_spans(&text));
         spans_masked(&text, spans)
     };
-    let text = known_tokens(&text);
+    let text = spans_masked(&text, known_token_spans(&text));
     let text = recovery_phrases(&text);
-    uuids(&text)
+    spans_masked(&text, uuid_spans(&text))
 }
 
 /// Private key blocks: what is between `-----BEGIN … PRIVATE KEY-----` and
@@ -946,8 +949,9 @@ fn bearer_credentials(text: &str) -> Vec<(usize, usize)> {
         if spaces == 0 || len < 12 {
             continue;
         }
+        // `from` stays just past this `bearer`, so another one inside the
+        // credential is read too.
         spans.push((v, v + len));
-        from = v + len;
     }
     spans
 }
@@ -962,7 +966,8 @@ fn url_passwords(text: &str) -> Vec<(usize, usize)> {
             .find(|c: char| c.is_whitespace() || "/?#\"'<>".contains(c))
             .unwrap_or(text.len() - host_at);
         let authority = &text[host_at..host_at + len];
-        from = host_at + len;
+        // The next `://` may start inside this authority.
+        from = host_at;
         let Some(user_end) = authority.rfind('@') else {
             continue;
         };
@@ -979,11 +984,10 @@ fn url_passwords(text: &str) -> Vec<(usize, usize)> {
 }
 
 /// Tokens with a known prefix, as whole words.
-fn known_tokens(text: &str) -> String {
+fn known_token_spans(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
     let in_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
+    let mut spans = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         if !in_word(bytes[i]) {
@@ -995,22 +999,18 @@ fn known_tokens(text: &str) -> String {
             i += 1;
         }
         if prefixed_token(&text[start..i]) {
-            out.push_str(&text[at..start]);
-            out.push_str(MASK);
-            at = i;
+            spans.push((start, i));
         }
     }
-    out.push_str(&text[at..]);
-    out
+    spans
 }
 
 /// UUIDs, which is what ERPC API keys are, wherever they stand: alone, in a
 /// path, or joined to a word by a hyphen.
-fn uuids(text: &str) -> String {
+fn uuid_spans(text: &str) -> Vec<(usize, usize)> {
     const LEN: usize = 36;
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
+    let mut spans = Vec::new();
     let mut i = 0;
     while i + LEN <= bytes.len() {
         if (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
@@ -1019,16 +1019,13 @@ fn uuids(text: &str) -> String {
                 .get(i + LEN)
                 .is_none_or(|b| !b.is_ascii_alphanumeric())
         {
-            out.push_str(&text[at..i]);
-            out.push_str(MASK);
+            spans.push((i, i + LEN));
             i += LEN;
-            at = i;
         } else {
             i += 1;
         }
     }
-    out.push_str(&text[at..]);
-    out
+    spans
 }
 
 /// Prefixes that well-known services put on their secret tokens.
@@ -1478,6 +1475,36 @@ mod tests {
                     ["3f2a9c1e", "7b4d", "4e8a", "9f10", "2c3d4e5f6a7b"].join("-")
                 ),
                 format!("k {MASK} x"),
+            ),
+            // 5. A second `Bearer` inside the first credential.
+            (
+                "sent Bearer abcdefghijklmn-Bearer Zq8LongCredential77 y".into(),
+                format!("sent Bearer {MASK} {MASK} y"),
+            ),
+            // 6. A second `://` inside the first authority.
+            (
+                format!("x {}://u:{{://u:Pw9sEcReT@h y", "a"),
+                format!("x a://u:{{://u:{MASK}@h y"),
+            ),
+            // 7. and 8. Right after a quoted value that ends in its quote,
+            // with something before the value and with nothing.
+            (
+                format!("x --token \"a b\"{}{} y", "ghp_", "a1".repeat(18)),
+                format!("x --token {MASK} y"),
+            ),
+            (
+                format!(
+                    "Bearer password=\"\"\"a b\"\"\"{} y",
+                    ["3f2a9c1e", "7b4d", "4e8a", "9f10", "2c3d4e5f6a7b"].join("-")
+                ),
+                format!("Bearer password={MASK} y"),
+            ),
+            (
+                format!(
+                    "x api-key=\"\"\"a b\"\"\"{} y",
+                    ["3f2a9c1e", "7b4d", "4e8a", "9f10", "2c3d4e5f6a7b"].join("-")
+                ),
+                format!("x api-key={MASK} y"),
             ),
         ];
         for (text, want) in masked {
