@@ -49,10 +49,11 @@ whose version has no entry below.
   module doc of `crates/erpc-ai/src/secrets.rs`: private key blocks,
   keypair arrays, a line holding only a recovery phrase, values under the
   names listed there, `Bearer` credentials, URL passwords, tokens with a
-  known prefix and UUIDs (which is what ERPC API keys are). The model and
-  the person see REDACTED in their place, and the model is told what it
-  means. Before, only the `api-key`, `api_key`, `apikey` and `token`
-  parameters in a command's output were masked.
+  known prefix and UUIDs (which is what ERPC API keys are), and still
+  masks the `api-key`, `api_key`, `apikey` and `token` parameters as far
+  as it did before, when only those, in a command's output, were masked.
+  The model and the person see REDACTED in their place, and the model is
+  told what it means.
 - The Ansible that `erpc` installs on a node is now ansible 12.3.0
   (ansible-core 2.19.15), up from ansible 11.13.0 (ansible-core 2.18.19).
   ansible 12.2.0 and later carry the fix for CVE-2025-14010 in
