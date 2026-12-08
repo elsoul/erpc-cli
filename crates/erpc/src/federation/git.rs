@@ -469,7 +469,9 @@ mod tests {
     }
 
     /// The four git calls, run for real in a repository of the test's own:
-    /// `cargo test -p erpc federation::git -- --ignored`.
+    /// `cargo test -p erpc federation::git:: -- --ignored`. The filter ends
+    /// in `::`: without it, it also runs the ignored test of
+    /// `federation::github`, which contacts api.github.com.
     #[test]
     #[ignore = "runs git"]
     fn the_git_calls_read_a_real_repository() {
