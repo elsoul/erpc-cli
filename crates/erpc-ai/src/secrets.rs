@@ -64,7 +64,10 @@
 //!    - Before `:`, an unquoted name inside a line counts after one of
 //!      `{ , ( [ " ' : > <`. Anywhere else in a line it counts as a label,
 //!      unless it is a plural (ending in `s`, but not `ss`) or comes after
-//!      the, a, an, this, that, its, their or our.
+//!      the word the, a, an, this, that, its, their or our, standing on its
+//!      own after a space or at the start of the line.
+//!    - A name and separator inside another name's value are read too, and
+//!      so is a `--name value` inside another's value.
 //!
 //!    **Values that are left.** An empty value is left, and so is one
 //!    already `REDACTED`. So is an unquoted value that is `true`, `false`,
@@ -219,7 +222,7 @@ fn id_field(name: &str) -> bool {
 fn masked(text: &str) -> String {
     let text = private_key_blocks(text);
     let text = keypair_arrays(&text);
-    // Rules 4 to 9 (apart from 3) and `--name value` read the same text and
+    // Rules 4, 5, 6, 7, 8 and 9 and `--name value` read the same text and
     // the union of what they find is masked: run one after another, an
     // earlier one would hide from a later one what it needs
     // (`password=token=a}b`, `token={a b}`, `authToken=Bearer x`, a token
@@ -359,14 +362,14 @@ fn named_values(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
+        // Every separator is read, one inside a value too, so a second
+        // name and value that start inside the first are not skipped.
         if matches!(bytes[i], b'=' | b':')
-            && let Some((start, end)) = named_value(text, i)
+            && let Some(span) = named_value(text, i)
         {
-            spans.push((start, end));
-            i = end;
-        } else {
-            i += 1;
+            spans.push(span);
         }
+        i += 1;
     }
     spans
 }
@@ -509,13 +512,14 @@ fn named_value(text: &str, sep: usize) -> Option<(usize, usize)> {
     Some((v, end))
 }
 
-/// Whether the last word of `before` is the, a, an, this, that, its,
-/// their or our.
+/// Whether `before` ends in the word the, a, an, this, that, its, their or
+/// our, standing on its own after a space or at the start: the `a` of
+/// `node-a` or `4a` is not one.
 fn after_an_article(before: &str) -> bool {
     const ARTICLES: [&str; 8] = ["the", "a", "an", "this", "that", "its", "their", "our"];
     before
-        .rsplit(|c: char| !c.is_ascii_alphabetic())
-        .find(|w| !w.is_empty())
+        .split_ascii_whitespace()
+        .next_back()
         .is_some_and(|w| ARTICLES.iter().any(|a| w.eq_ignore_ascii_case(a)))
 }
 
@@ -727,8 +731,8 @@ fn indented_block_end(text: &str, line_at: usize, line_end: usize) -> Option<usi
 /// value up to a space, a line break or one of `& " ' < > ( ) [ ] , ;`,
 /// whatever it holds (`token==x`, `token=a}b`, `token=***`). Left: an
 /// empty value, one already masked, a lone `\`, and `true`, `false`,
-/// `null`, `yes`, `no`, `none`, `~`; apart from those words, nothing the earlier filter
-/// masked goes out now.
+/// `null`, `yes`, `no`, `none`, `~`; apart from those, nothing the earlier
+/// filter masked goes out now.
 fn old_parameters(text: &str) -> Vec<(usize, usize)> {
     const KEYS: [&str; 4] = ["api-key=", "api_key=", "apikey=", "token="];
     const NOTHING: [&str; 7] = ["true", "false", "null", "yes", "no", "none", "~"];
@@ -748,7 +752,6 @@ fn old_parameters(text: &str) -> Vec<(usize, usize)> {
         // `start` is past the key, so the next search moves on; `end` is
         // on a character's edge, which `start + 1` need not be.
         from = end;
-        // `\` alone opens an escaped quote (`token=\"…\"`), rule 4's to read.
         if value.is_empty()
             || value == MASK
             || value == "\\"
@@ -804,8 +807,9 @@ fn long_flags(text: &str) -> Vec<(usize, usize)> {
         if value.is_empty() || value == MASK || path || value.starts_with(['-', '<', '$']) {
             continue;
         }
+        // `i` stays just past this `--`, so a `--name value` inside the
+        // value is read too.
         spans.push((v, end));
-        i = end;
     }
     spans
 }
@@ -941,12 +945,15 @@ fn bearer_credentials(text: &str) -> Vec<(usize, usize)> {
             continue;
         }
         let spaces = bytes[v..].iter().take_while(|&&b| b == b' ').count();
+        if spaces == 0 {
+            continue;
+        }
         v += spaces;
         let len = bytes[v..]
             .iter()
             .take_while(|&&b| b.is_ascii_alphanumeric() || b"._~+/=-_".contains(&b))
             .count();
-        if spaces == 0 || len < 12 {
+        if len < 12 {
             continue;
         }
         // `from` stays just past this `bearer`, so another one inside the
@@ -1505,6 +1512,29 @@ mod tests {
                     ["3f2a9c1e", "7b4d", "4e8a", "9f10", "2c3d4e5f6a7b"].join("-")
                 ),
                 format!("x api-key={MASK} y"),
+            ),
+            // 4. A label after a word that ends in a letter of an article.
+            (
+                "[node-a] password: hunter2 ok".into(),
+                format!("[node-a] password: {MASK} ok"),
+            ),
+            (
+                "build 4a1 password: hunter2 ok".into(),
+                format!("build 4a1 password: {MASK} ok"),
+            ),
+            // 4. A second name and value that start inside the first value.
+            (
+                "x password=secret=\"a b\" y".into(),
+                format!("x password={MASK}\"{MASK}\" y"),
+            ),
+            (
+                "x password=secret={a b} y".into(),
+                format!("x password={MASK} y"),
+            ),
+            // `--name value` inside another's value.
+            (
+                "x --token \"a --password \"Zq9 b\" y".into(),
+                format!("x --token {MASK} y"),
             ),
         ];
         for (text, want) in masked {
