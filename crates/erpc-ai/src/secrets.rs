@@ -18,6 +18,10 @@
 //! form a rule's words seem to reach (an unusual separator or escape, a
 //! value shaped unlike the examples) may be masked less than described.
 //!
+//! Rules 1 and 2 run first. Rules 4, 5, 6 and 9 then read the same text,
+//! and what any of them finds is masked, so none hides from another what
+//! it needs. Rules 3, 7 and 8 run last.
+//!
 //! A result that is JSON is walked first. A field whose name is a secret's
 //! (rule 4) and that holds a value (not null, a boolean, `""`, `[]` or
 //! `{}`) is masked whole. An array of 32 or more whole numbers from 0 to
@@ -118,8 +122,9 @@
 //!    `api_key=`, `apikey=` or `token=`, anywhere and in any case, the
 //!    value up to a space, a line break or one of `& " ' < > ( ) [ ] , ;`,
 //!    whatever it holds (`token==x`, `token=a}b`, `token=***`), unless it is
-//!    empty, already REDACTED, or `true`, `false`, `null`, `yes`, `no`,
-//!    `none` or `~`. Apart from those words, nothing the earlier filter
+//!    empty, already REDACTED, a lone `\` (the start of an escaped quote,
+//!    which rule 4 reads), or `true`, `false`, `null`, `yes`, `no`, `none`
+//!    or `~`. Apart from those words, nothing the earlier filter
 //!    masked goes out now.
 
 use serde_json::Value;
@@ -214,17 +219,18 @@ fn id_field(name: &str) -> bool {
 fn masked(text: &str) -> String {
     let text = private_key_blocks(text);
     let text = keypair_arrays(&text);
-    // Rules 4 and 9 read the same text and the union of what they find is
-    // masked: run one after the other, the first would hide from the second
-    // a value it ends early (`password=token=a}b`, `token={a b}`).
+    // Rules 4, 5, 6 and 9 and `--name value` read the same text and the
+    // union of what they find is masked: run one after another, an earlier
+    // one would hide from a later one what it needs (`password=token=a}b`,
+    // `token={a b}`, `authToken=Bearer x`).
     let text = {
         let mut spans = named_values(&text);
         spans.extend(old_parameters(&text));
+        spans.extend(long_flags(&text));
+        spans.extend(bearer_credentials(&text));
+        spans.extend(url_passwords(&text));
         spans_masked(&text, spans)
     };
-    let text = long_flags(&text);
-    let text = bearer_credentials(&text);
-    let text = url_passwords(&text);
     let text = known_tokens(&text);
     let text = recovery_phrases(&text);
     uuids(&text)
@@ -717,8 +723,8 @@ fn indented_block_end(text: &str, line_at: usize, line_end: usize) -> Option<usi
 /// `api-key=`, `api_key=`, `apikey=` or `token=` anywhere, in any case, the
 /// value up to a space, a line break or one of `& " ' < > ( ) [ ] , ;`,
 /// whatever it holds (`token==x`, `token=a}b`, `token=***`). Left: an
-/// empty value, one already masked, and `true`, `false`, `null`, `yes`,
-/// `no`, `none`, `~`; apart from those words, nothing the earlier filter
+/// empty value, one already masked, a lone `\`, and `true`, `false`,
+/// `null`, `yes`, `no`, `none`, `~`; apart from those words, nothing the earlier filter
 /// masked goes out now.
 fn old_parameters(text: &str) -> Vec<(usize, usize)> {
     const KEYS: [&str; 4] = ["api-key=", "api_key=", "apikey=", "token="];
@@ -756,10 +762,9 @@ fn old_parameters(text: &str) -> Vec<(usize, usize)> {
 /// or its output. A placeholder (`<token>`), a variable (`$TOKEN`) or a
 /// path is not the secret, and a flag that follows (`--token --other`) is
 /// not a value.
-fn long_flags(text: &str) -> String {
+fn long_flags(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
+    let mut spans = Vec::new();
     let mut i = 0;
     while let Some(found) = text[i..].find("--") {
         let start = i + found;
@@ -796,13 +801,10 @@ fn long_flags(text: &str) -> String {
         if value.is_empty() || value == MASK || path || value.starts_with(['-', '<', '$']) {
             continue;
         }
-        out.push_str(&text[at..v]);
-        out.push_str(MASK);
-        at = end;
+        spans.push((v, end));
         i = end;
     }
-    out.push_str(&text[at..]);
-    out
+    spans
 }
 
 /// A recovery phrase with no name beside it, as `solana-keygen new` prints
@@ -921,13 +923,12 @@ fn value_end(bytes: &[u8], from: usize) -> usize {
 
 /// A `Bearer` credential with no name before it, as a log line or a
 /// command prints it: twelve or more token characters after the word.
-fn bearer_credentials(text: &str) -> String {
+fn bearer_credentials(text: &str) -> Vec<(usize, usize)> {
     const WORD: &str = "bearer";
     // Lowercasing ASCII keeps every byte where it was.
     let lower = text.to_ascii_lowercase();
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
+    let mut spans = Vec::new();
     let mut from = 0;
     while let Some(found) = lower[from..].find(WORD) {
         let word_at = from + found;
@@ -945,19 +946,15 @@ fn bearer_credentials(text: &str) -> String {
         if spaces == 0 || len < 12 {
             continue;
         }
-        out.push_str(&text[at..v]);
-        out.push_str(MASK);
-        at = v + len;
-        from = at;
+        spans.push((v, v + len));
+        from = v + len;
     }
-    out.push_str(&text[at..]);
-    out
+    spans
 }
 
 /// The password in a URL: `scheme://user:password@host`.
-fn url_passwords(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
+fn url_passwords(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
     let mut from = 0;
     while let Some(found) = text[from..].find("://") {
         let host_at = from + found + 3;
@@ -976,12 +973,9 @@ fn url_passwords(text: &str) -> String {
         if start == end || &text[start..end] == MASK {
             continue;
         }
-        out.push_str(&text[at..start]);
-        out.push_str(MASK);
-        at = end;
+        spans.push((start, end));
     }
-    out.push_str(&text[at..]);
-    out
+    spans
 }
 
 /// Tokens with a known prefix, as whole words.
@@ -1378,6 +1372,19 @@ mod tests {
                 format!("INFO api_key: {MASK} x"),
             ),
             ("x --token v1 y".into(), format!("x --token {MASK} y")),
+            // A Bearer credential as a named value or a flag's value.
+            (
+                "x authToken=Bearer abcdefghijklmnop y".into(),
+                format!("x authToken={MASK} {MASK} y"),
+            ),
+            (
+                "{token: Bearer abcdefghijklmnop}".into(),
+                format!("{{token: {MASK} {MASK}}}"),
+            ),
+            (
+                "x --token Bearer abcdefghijklmnop y".into(),
+                format!("x --token {MASK} {MASK} y"),
+            ),
             (
                 "run --db.password Hx9q7 x".into(),
                 format!("run --db.password {MASK} x"),
