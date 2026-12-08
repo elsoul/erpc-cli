@@ -40,6 +40,8 @@ pre-push:
       run: cd installer && npm test
     maintenance-tests:
       run: cd maintenance && npm test
+    federation-action-tests:
+      run: node --test --test-concurrency=1 '.github/actions/federation/test/*.test.mjs'
     clippy:
       run: cargo clippy --workspace --all-targets -- -D warnings
     test:

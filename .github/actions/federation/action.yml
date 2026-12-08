@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Gives a workflow a short-lived ERPC AI credential with no secret stored
+# anywhere. The Action asks GitHub for the job's identity token, whose
+# audience is https://ai.erpc.global, exchanges it at
+# https://ai.erpc.global/v1/oauth/token under the federation rule named in
+# `rule-id`, and exports the credential to the steps after it as
+# ANTHROPIC_AUTH_TOKEN (with ANTHROPIC_BASE_URL) and as ERPC_AI_TOKEN. The
+# job needs `permissions: id-token: write`.
+#
+# Both addresses are constants in exchange.mjs: the Action reads no input,
+# environment variable or argument to choose them. README.md says what that
+# does not hold against. The credential appears in the log only in the
+# command that masks it, and is written nowhere but the job's own
+# environment file. The Action stops before any request when
+# ANTHROPIC_API_KEY is set.
+# README.md has the details and the limits.
+
+name: ERPC AI federation
+description: Exchange the job's GitHub identity token for a short-lived ERPC AI credential
+inputs:
+  rule-id:
+    description: The federation rule's id, erpcfr_..., from `erpc federation list`
+    required: true
+  account-id:
+    description: The ERPC account id the rule belongs to, a decimal number
+    required: true
+outputs:
+  expires-at:
+    description: When the credential expires, as an ISO 8601 UTC time
+  scope:
+    description: What the credential may be used for
+runs:
+  using: node24
+  main: main.mjs

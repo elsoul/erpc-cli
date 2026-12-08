@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Tests for the federation Action (.github/actions/federation): the unit
+# tests, which run against loopback fakes and never reach a real host, and
+# one run of the Action itself on a runner.
+#
+# The `load` job runs the Action as a step with ANTHROPIC_API_KEY set and
+# expects the step to fail. It cannot tell an Action that failed to load from
+# the Action's own stop, because both fail the step, and the steps after it
+# run main.mjs under actions/setup-node, not under the runner's
+# `using: node24`. What those steps check is that the entry file stops on the
+# API key. The only evidence that the runner loaded the Action is the Action's
+# own `::error::` line in the first step's log. The job has no
+# `id-token: write`, so no exchange could happen even if that stop broke.
+
+name: Federation action tests
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/federation/**"
+      - ".github/workflows/federation-action-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - ".github/actions/federation/**"
+      - ".github/workflows/federation-action-tests.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Test
+        run: node --test --test-concurrency=1 '.github/actions/federation/test/*.test.mjs'
+
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the Action with an API key in its environment
+        id: refused
+        uses: ./.github/actions/federation
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: not-a-secret-this-job-only-checks-the-stop
+        with:
+          rule-id: erpcfr_aaaaaaaaaaaaaaaaaaaaaaaaaa
+          account-id: "1"
+      - name: The Action must have failed
+        env:
+          OUTCOME: ${{ steps.refused.outcome }}
+        run: test "$OUTCOME" = failure
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: The entry file must stop on the API key
+        env:
+          ANTHROPIC_API_KEY: not-a-secret-this-job-only-checks-the-stop
+        run: |
+          set +e
+          output=$(node .github/actions/federation/main.mjs 2>&1)
+          status=$?
+          set -e
+          # Indented, so the runner does not read the Action's own error line as one of this step's.
+          printf '    %s\n' "$output"
+          test "$status" -eq 1
+          printf '%s\n' "$output" | grep -qF 'ANTHROPIC_API_KEY'

@@ -23,6 +23,23 @@ whose version has no entry below.
   `--repository-owner-id`; it shows the rule and asks before making it.
   Every value is checked before the session is read. `update` changes the
   label, the caps and the credential lifetime only.
+- `erpc federation setup`: `erpc federation create`, asked step by step at
+  a terminal. It reads the repository from the git remote (github.com only,
+  and a token in the remote's URL is never shown), lists the workflow files
+  and asks for one, the branch, the events and the two caps, each cap with a
+  suggested value and each a spending ceiling. It shows the whole rule and
+  asks, with No as the default, before it makes it. Then it prints the two
+  `gh variable set` commands that store the rule's id and the account's id
+  in the repository, and the lines that use the Action in the workflow. It
+  edits no file and takes no `--yes`. `--wait` waits up to 20 minutes for
+  the rule's first exchange and says whether it was issued or refused, and
+  why.
+- The skill `erpc-federation`: what the assistant sets up and reads, what
+  it hands to a person to run, and what to read when a run is refused.
+- A GitHub Action, `.github/actions/federation`, exchanges the job's GitHub
+  identity token for a short-lived ERPC AI credential and hands it to later
+  steps as `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` and `ERPC_AI_TOKEN`;
+  it stops when `ANTHROPIC_API_KEY` is set.
 - `erpc worker deploy` to an environment kept in the ERPC account hands the
   app a UDP Forwarding line the account's record holds once it is active and
   pointed at the server: `SHREDS_UDP_BIND` as `0.0.0.0:<port>`, the port the

@@ -47,6 +47,9 @@ pub(crate) struct Repository {
     pub(crate) owner_id: String,
     /// `owner/repo` as GitHub spells it now: after a rename, the new name.
     pub(crate) full_name: String,
+    /// The repository's default branch, when GitHub gave a name a rule can
+    /// match.
+    pub(crate) default_branch: Option<String>,
 }
 
 /// Why the lookup gave no ids.
@@ -92,6 +95,10 @@ struct Answer {
     id: u64,
     full_name: String,
     owner: Owner,
+    /// Read as any JSON value: a default branch that is not a name is no
+    /// default, and not a reason to refuse the ids.
+    #[serde(default)]
+    default_branch: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -185,10 +192,16 @@ pub(crate) fn parse(name: &str, status: u16, body: &str) -> Result<Repository, L
             "the repository's name is not owner/repo".to_owned(),
         ));
     }
+    let default_branch = answer
+        .default_branch
+        .as_str()
+        .filter(|name| erpc_api::federation::branch_ref(name).is_ok())
+        .map(ToOwned::to_owned);
     Ok(Repository {
         id: answer.id.to_string(),
         owner_id: answer.owner.id.to_string(),
         full_name: answer.full_name,
+        default_branch,
     })
 }
 
@@ -516,7 +529,39 @@ mod tests {
                 id: "123456".to_owned(),
                 owner_id: "7890".to_owned(),
                 full_name: "octo-org/new-name".to_owned(),
+                default_branch: None,
             })
+        );
+    }
+
+    #[test]
+    fn the_default_branch_is_read_when_it_is_a_name_a_rule_can_match() {
+        let reply = |branch: &str| {
+            format!(
+                r#"{{"id": 1, "full_name": "a/b", "owner": {{"id": 2}}, "default_branch": {branch}}}"#
+            )
+        };
+        for (given, expected) in [
+            (r#""main""#, Some("main")),
+            (r#""release/1.x""#, Some("release/1.x")),
+            ("null", None),
+            ("7", None),
+            (r#"["main"]"#, None),
+            (r#""""#, None),
+            (r#""a b""#, None),
+            (r#""refs/tags/v1""#, None),
+        ] {
+            // A default branch that is not a name is no default, and does
+            // not make the ids unreadable.
+            let found = parse("a/b", 200, &reply(given)).expect("the ids are read");
+            assert_eq!(found.default_branch.as_deref(), expected, "{given}");
+        }
+        let absent = r#"{"id": 1, "full_name": "a/b", "owner": {"id": 2}}"#;
+        assert_eq!(
+            parse("a/b", 200, absent)
+                .expect("the ids are read")
+                .default_branch,
+            None
         );
     }
 

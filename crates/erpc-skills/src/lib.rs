@@ -58,6 +58,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../skills/erpc-worker/SKILL.md"),
     ),
     (
+        "erpc-federation",
+        include_str!("../skills/erpc-federation/SKILL.md"),
+    ),
+    (
         "solana-validator-mainnet",
         include_str!("../skills/solana-validator-mainnet/SKILL.md"),
     ),

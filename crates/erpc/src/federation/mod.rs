@@ -7,14 +7,17 @@
 //!
 //! Everything goes through [`erpc_api::federation`] with the session
 //! `erpc login` holds. `create` also asks GitHub for the repository's ids,
-//! anonymously ([`github`]).
+//! anonymously ([`github`]). `setup` is `create` asked step by step
+//! ([`setup`]).
 //!
 //! Every value is checked, and a command that needs a yes and has nobody
 //! to give one is refused, before the session is read: a mistake costs
 //! nothing and sends nothing. What comes back from the account or GitHub
 //! is printed through [`clean`].
 
+pub(crate) mod git;
 pub(crate) mod github;
+pub(crate) mod setup;
 
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use erpc_api::federation::{
@@ -28,6 +31,7 @@ use crate::account::commands::Outcome;
 use crate::cli::error::{CliError, Code};
 use crate::storage::clean;
 use github::LookupError;
+use setup::{SetupArgs, SetupPlan};
 
 /// What `erpc federation` does.
 #[derive(Subcommand)]
@@ -40,6 +44,19 @@ pub(crate) enum Action {
     /// give its ids with --repository-id and --repository-owner-id (`gh api
     /// repos/OWNER/REPO --jq '.id, .owner.id'` prints them).
     Create(Box<CreateArgs>),
+    /// Make a rule step by step, then print the lines that use it in a
+    /// workflow.
+    ///
+    /// Takes the repository from the remote of the repository you are in,
+    /// asks which workflow file, branch and events a run may come from and
+    /// how many weighted tokens a run and a month may use, shows the whole
+    /// rule, and asks before it makes it. Then it prints the two commands
+    /// that store the rule's id and your account's id as variables of the
+    /// repository, and the lines that call the GitHub Action in the
+    /// workflow. It edits no file. It needs a terminal: `erpc federation
+    /// create` takes every value on the command line, and is the form for
+    /// scripts.
+    Setup(Box<SetupArgs>),
     /// The account's rules, newest first, revoked ones included.
     #[command(visible_alias = "ls")]
     List,
@@ -199,7 +216,7 @@ impl From<RunnerArg> for Runner {
 }
 
 /// A cap: a whole number of tokens from 1 to 2^53 − 1, read as an integer.
-fn cap_parser() -> clap::builder::RangedU64ValueParser<u64> {
+pub(crate) fn cap_parser() -> clap::builder::RangedU64ValueParser<u64> {
     clap::value_parser!(u64).range(1..=MAX_CAP_TOKENS)
 }
 
@@ -218,6 +235,7 @@ enum Plan {
         look_up: Option<(String, String)>,
         yes: bool,
     },
+    Setup(Box<SetupPlan>),
     List,
     Show(String),
     Update(String, RuleChange),
@@ -227,7 +245,7 @@ enum Plan {
 
 /// Runs `erpc federation`.
 pub(crate) async fn run(json: bool, action: Action) -> Outcome {
-    let plan = match prepare(action, crate::account::session::has_terminal()) {
+    let plan = match prepare(action, json, crate::account::session::has_terminal()) {
         Ok(plan) => plan,
         Err(e) => return e.into(),
     };
@@ -240,6 +258,7 @@ pub(crate) async fn run(json: bool, action: Action) -> Outcome {
         Err(outcome) => return outcome,
     };
     let result = match plan {
+        Plan::Setup(plan) => return setup::run(&client, token, *plan).await,
         Plan::Create { rule, look_up, yes } => {
             create(&client, &token, json, rule, look_up, yes).await
         }
@@ -254,7 +273,7 @@ pub(crate) async fn run(json: bool, action: Action) -> Outcome {
     result.unwrap_or_else(Outcome::from)
 }
 
-fn usage(message: impl Into<String>) -> CliError {
+pub(crate) fn usage(message: impl Into<String>) -> CliError {
     CliError::new(Code::Usage, message)
 }
 
@@ -285,9 +304,12 @@ fn can_ask(yes: bool, has_terminal: bool, refused: &str) -> Result<(), CliError>
 
 /// Checks a command line and settles what it does: every refusal it can
 /// make without the session is made here.
-fn prepare(action: Action, has_terminal: bool) -> Result<Plan, CliError> {
+fn prepare(action: Action, json: bool, has_terminal: bool) -> Result<Plan, CliError> {
     match action {
         Action::Create(args) => prepare_create(*args, has_terminal),
+        Action::Setup(args) => {
+            setup::prepare(*args, json, has_terminal).map(|plan| Plan::Setup(Box::new(plan)))
+        }
         Action::List => Ok(Plan::List),
         Action::Show { id } => Ok(Plan::Show(checked_id(id)?)),
         Action::Update(args) => {
@@ -385,7 +407,7 @@ fn prepare_create(args: CreateArgs, has_terminal: bool) -> Result<Plan, CliError
 
 /// A refusal from the account as the operator should read it, with what
 /// to do next. `id` is the rule asked about, when there is one.
-fn refused(e: FederationError, id: Option<&str>) -> CliError {
+pub(crate) fn refused(e: FederationError, id: Option<&str>) -> CliError {
     match e {
         FederationError::Api(erpc_api::ApiError::Unauthorized) => {
             CliError::new(Code::NotSignedIn, "the session was refused")
@@ -438,7 +460,7 @@ const LOST_REVOKE: &str = "the rule may have been revoked before the answer was 
 /// 4xx, a session refused, or a request that was never sent. Everything
 /// else (an answer that could not be read, a 503, any other 5xx, a request
 /// whose answer never came) may come after the change was made.
-fn deliberate(e: &FederationError) -> bool {
+pub(crate) fn deliberate(e: &FederationError) -> bool {
     match e {
         FederationError::Invalid(_)
         | FederationError::AccessTokenNotAllowed
@@ -509,7 +531,7 @@ fn failed_change(e: FederationError, change: Change<'_>) -> CliError {
 }
 
 /// A failed GitHub lookup as the operator should read it.
-fn lookup_failed(e: &LookupError, owner: &str, repo: &str) -> CliError {
+pub(crate) fn lookup_failed(e: &LookupError, owner: &str, repo: &str) -> CliError {
     let read_ids = format!(
         "read them with `gh api repos/{owner}/{repo} --jq '.id, .owner.id'` and pass them with \
          --repository-id and --repository-owner-id"
@@ -558,7 +580,7 @@ fn fields(rows: &[(&str, String)]) -> String {
 /// were read from GitHub, `None` when the ids were given. When GitHub
 /// answers that name with another (a renamed or moved repository), the
 /// summary says so, and warns when the owner is another one.
-fn summary(rule: &NewRule, typed: Option<&str>) -> String {
+pub(crate) fn summary(rule: &NewRule, typed: Option<&str>) -> String {
     let ids = format!(
         "id {}, owner id {}, {}",
         rule.repository_id,
@@ -698,14 +720,23 @@ async fn create(
         crate::cli::interrupt::say(&summary(&rule, typed.as_deref()));
     }
     crate::node::common::go_ahead(yes, "no federation rule was created")?;
-    let made = api::create(client, token, &rule)
-        .await
-        .map_err(|e| failed_change(e, Change::Create))?;
+    let made = send(client, token, &rule).await?;
     if json {
         crate::print_json(&serde_json::to_value(&made).unwrap_or_default());
         return Ok(Outcome::Done(String::new()));
     }
     Ok(Outcome::Done(created_text(&made)))
+}
+
+/// Asks the account to make `rule`, and says what a failure left.
+pub(crate) async fn send(
+    client: &AuthClient,
+    token: &SecretString,
+    rule: &NewRule,
+) -> Result<Rule, CliError> {
+    api::create(client, token, rule)
+        .await
+        .map_err(|e| failed_change(e, Change::Create))
 }
 
 fn created_text(rule: &Rule) -> String {
@@ -756,7 +787,7 @@ fn table(rows: &[Vec<String>]) -> String {
         .join("\n")
 }
 
-fn or_dash(value: Option<&str>) -> String {
+pub(crate) fn or_dash(value: Option<&str>) -> String {
     value.map_or_else(|| "-".to_owned(), clean)
 }
 
@@ -1007,7 +1038,7 @@ mod tests {
     }
 
     fn plan(args: &[&str], has_terminal: bool) -> Result<Plan, Code> {
-        prepare(action(args).expect("parses"), has_terminal).map_err(|e| e.code)
+        prepare(action(args).expect("parses"), false, has_terminal).map_err(|e| e.code)
     }
 
     const CREATE: &[&str] = &[

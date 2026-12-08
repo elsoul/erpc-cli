@@ -82,8 +82,10 @@ pub const CI_HOSTS: &[&str] = &[
     // report notice to.
     "discord.com",
     // ERPC AI, called by the maintenance workflows' report and review jobs
-    // with a federated token when an ERPC rule is set; also the audience of
-    // their GitHub OIDC token.
+    // with a federated token when an ERPC rule is set, and by the federation
+    // GitHub Action (.github/actions/federation), which exchanges the job's
+    // GitHub OIDC token there and leaves the credential for the steps after
+    // it; also the audience of their GitHub OIDC token.
     "ai.erpc.global",
 ];
 

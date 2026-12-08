@@ -1212,3 +1212,48 @@ fn a_federation_change_is_refused_before_the_session_is_read() {
         assert_eq!(record["error"]["code"], code, "{arguments:?}: {text}");
     }
 }
+
+/// `erpc federation setup` asks its questions at a terminal. With `--json`,
+/// or with nobody at one, it is refused before the session is read and
+/// before git is run (exit 2 or 3, never 4, which would mean it looked).
+#[test]
+fn federation_setup_is_refused_before_the_session_is_read() {
+    let home = tempfile::tempdir().expect("isolated configuration");
+    let output =
+        isolated(home.path(), &["--json", "federation", "setup"]).expect("isolated command route");
+    assert_eq!(output.status.code(), Some(2));
+    let text = String::from_utf8(output.stdout).expect("UTF-8 JSON");
+    let record: serde_json::Value = serde_json::from_str(&text).expect("one JSON record");
+    assert_eq!(record["error"]["code"], "usage", "{text}");
+    assert!(
+        record["error"]["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("erpc federation create")),
+        "{text}"
+    );
+    let every_value = [
+        "federation",
+        "setup",
+        "--repo",
+        "octo-org/octo-repo",
+        "--workflow",
+        ".github/workflows/agent.yml",
+        "--branch",
+        "main",
+        "--event",
+        "schedule",
+        "--per-run-cap",
+        "2000000",
+        "--monthly-cap",
+        "20000000",
+    ];
+    for arguments in [&["federation", "setup"][..], &every_value[..]] {
+        let output = isolated(home.path(), arguments).expect("isolated command route");
+        assert_eq!(output.status.code(), Some(3), "{arguments:?}");
+        assert!(output.stdout.is_empty(), "{arguments:?}");
+        let said = String::from_utf8(output.stderr).expect("UTF-8");
+        assert!(said.contains("no federation rule was created"), "{said}");
+        assert!(said.contains("erpc federation create"), "{said}");
+        assert!(!said.contains("--yes"), "{said}");
+    }
+}
