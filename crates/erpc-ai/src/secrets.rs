@@ -214,10 +214,14 @@ fn id_field(name: &str) -> bool {
 fn masked(text: &str) -> String {
     let text = private_key_blocks(text);
     let text = keypair_arrays(&text);
-    // Rule 9 first: a value rule 4 ends at a brace may hold one of its keys
-    // (`password=token=a}b`), which rule 4 would leave half behind.
-    let text = old_parameters(&text);
-    let text = named_values(&text);
+    // Rules 4 and 9 read the same text and the union of what they find is
+    // masked: run one after the other, the first would hide from the second
+    // a value it ends early (`password=token=a}b`, `token={a b}`).
+    let text = {
+        let mut spans = named_values(&text);
+        spans.extend(old_parameters(&text));
+        spans_masked(&text, spans)
+    };
     let text = long_flags(&text);
     let text = bearer_credentials(&text);
     let text = url_passwords(&text);
@@ -341,22 +345,41 @@ fn byte_array(bytes: &[u8]) -> Option<(usize, usize)> {
 /// shell lines, JSON, YAML and TOML, URL parameters and headers. A name at
 /// the start of a line takes the rest of the line (`PASSWORD=two words`);
 /// one inside a line takes the value up to the next space or separator.
-fn named_values(text: &str) -> String {
+fn named_values(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
+    let mut spans = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         if matches!(bytes[i], b'=' | b':')
             && let Some((start, end)) = named_value(text, i)
         {
-            out.push_str(&text[at..start]);
-            out.push_str(MASK);
-            at = end;
+            spans.push((start, end));
             i = end;
         } else {
             i += 1;
         }
+    }
+    spans
+}
+
+/// `text` with each of `spans` masked, the ones that overlap or touch
+/// masked as one.
+fn spans_masked(text: &str, mut spans: Vec<(usize, usize)>) -> String {
+    spans.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    let mut spans = spans.into_iter().peekable();
+    while let Some((start, mut end)) = spans.next() {
+        while let Some(&(next, next_end)) = spans.peek()
+            && next <= end
+        {
+            end = end.max(next_end);
+            spans.next();
+        }
+        let start = start.max(at);
+        out.push_str(&text[at..start]);
+        out.push_str(MASK);
+        at = end;
     }
     out.push_str(&text[at..]);
     out
@@ -697,13 +720,12 @@ fn indented_block_end(text: &str, line_at: usize, line_end: usize) -> Option<usi
 /// empty value, one already masked, and `true`, `false`, `null`, `yes`,
 /// `no`, `none`, `~`; apart from those words, nothing the earlier filter
 /// masked goes out now.
-fn old_parameters(text: &str) -> String {
+fn old_parameters(text: &str) -> Vec<(usize, usize)> {
     const KEYS: [&str; 4] = ["api-key=", "api_key=", "apikey=", "token="];
     const NOTHING: [&str; 7] = ["true", "false", "null", "yes", "no", "none", "~"];
     // Lowercasing ASCII keeps every byte where it was.
     let lower = text.to_ascii_lowercase();
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
+    let mut spans = Vec::new();
     let mut from = 0;
     while let Some(start) = KEYS
         .iter()
@@ -717,18 +739,17 @@ fn old_parameters(text: &str) -> String {
         // `start` is past the key, so the next search moves on; `end` is
         // on a character's edge, which `start + 1` need not be.
         from = end;
+        // `\` alone opens an escaped quote (`token=\"…\"`), rule 4's to read.
         if value.is_empty()
             || value == MASK
+            || value == "\\"
             || NOTHING.iter().any(|w| value.eq_ignore_ascii_case(w))
         {
             continue;
         }
-        out.push_str(&text[at..start]);
-        out.push_str(MASK);
-        at = end;
+        spans.push((start, end));
     }
-    out.push_str(&text[at..]);
-    out
+    spans
 }
 
 /// A secret given as a long flag and its value, `--token abc`, in a command
@@ -1421,6 +1442,15 @@ mod tests {
             (
                 "x password=token=a}Q7xK y".into(),
                 format!("x password={MASK} y"),
+            ),
+            (
+                "x token=\\\"abc def\\\" y".into(),
+                format!("x token=\\\"{MASK}\\\" y"),
+            ),
+            ("x api_key={a b} y".into(), format!("x api_key={MASK} y")),
+            (
+                "x TOKEN={\"value\":\"abc123\"} y".into(),
+                format!("x TOKEN={MASK} y"),
             ),
             // 5. to 8.
             (
