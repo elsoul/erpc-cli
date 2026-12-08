@@ -322,26 +322,25 @@ bad = {
     "fork condition dropped": mutated(
         CI, "&& (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n", ""),
     "conditions bypassed with ||": mutated(
-        CI, "&& vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'", "|| true && vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'"),
+        CI, "        && vars.CI_SELF_HOSTED_LINUX\n        || matrix.os == 'macos-latest'",
+        "        || true && vars.CI_SELF_HOSTED_LINUX\n        || matrix.os == 'macos-latest'"),
     "an extra condition": mutated(
         CI, "&& !contains(github.ref, 'renovate/')", "&& !contains(github.ref, 'renovate/') && github.run_attempt == 1", 1),
     "merge queue runs kept off the Linux runners again": mutated(
         CI, "&& !contains(github.ref, 'renovate/')", "&& !contains(github.ref, 'renovate/') && github.event_name != 'merge_group'", 1),
     "a condition negated twice": mutated(CI, f"&& !contains({BOTS}, github.actor)", f"&& !!contains({BOTS}, github.actor)", 1),
-    "clippy falls back to the runners": mutated(
-        CI, "&& vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'", "&& vars.CI_SELF_HOSTED_LINUX || vars.CI_SELF_HOSTED_LINUX"),
     "test falls back to the runners": mutated(
         CI, "        || matrix.os\n", "        || vars.CI_SELF_HOSTED_LINUX\n"),
     "macOS kill switch dropped": mutated(CI, "        && vars.CI_MACOS_GITHUB_HOSTED != 'true'\n", "", 1),
     "macOS fork condition dropped": mutated(
         CI, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
-            "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'",
-        "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'"),
+            "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || matrix.runner",
+        "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || matrix.runner"),
     "macOS route with an extra condition": mutated(
-        CI, "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'",
-        "        && github.run_attempt == 1\n        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || 'macos-latest'"),
+        CI, "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || matrix.runner",
+        "        && github.run_attempt == 1\n        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || matrix.runner"),
     "macOS job falls back to the runner": mutated(
-        CI, "        || 'macos-latest'\n", "        || fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n"),
+        CI, "        || matrix.runner\n", "        || fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n"),
     "macOS route sends Windows to the Mac": mutated(
         CI, "        || matrix.os == 'macos-latest'\n", "        || matrix.os == 'windows-latest'\n"),
     "macOS route without its matrix guard": mutated(CI, "        || matrix.os == 'macos-latest'\n        && ", "        || "),
@@ -358,22 +357,6 @@ bad = {
         PREFLIGHT, "        startsWith(matrix.runner, 'macos-')\n", "        startsWith(matrix.runner, 'ubuntu-')\n"),
     "preflight builds without the fork condition": mutated(
         PREFLIGHT, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n", ""),
-    "play harnesses without the fork condition": mutated(
-        CI, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.triggering_actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.sender.login)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.pull_request.user.login)\n"
-            "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
-            "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
-            "        && vars.CI_SELF_HOSTED_LINUX || 'ubuntu-24.04'",
-        "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.triggering_actor)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.sender.login)\n"
-            "        && !contains(fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]'), github.event.pull_request.user.login)\n"
-            "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
-            "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
-            "        && vars.CI_SELF_HOSTED_LINUX || 'ubuntu-24.04'"),
     "smoke archives without the fork condition": mutated(
         PUBLISH, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n", ""),
     "install-action runs on the Mac": mutated(
@@ -391,10 +374,10 @@ bad = {
         CI, CACHE_IF, "      - if: runner.environment == 'github-hosted' || true\n        uses: Swatinem/rust-cache@", 1),
     "rust-cache quoted and unguarded": mutated(CI, CACHE_IF, "      - uses: \"Swatinem/rust-cache@", 1),
     "an unguarded actions/cache step": mutated(
-        CI, "      - run: cargo clippy", "      - uses: actions/cache@0000000000000000000000000000000000000000\n      - run: cargo clippy"),
+        CI, "      - run: cargo nextest run --workspace --locked --no-fail-fast", "      - uses: actions/cache@0000000000000000000000000000000000000000\n      - run: cargo nextest run --workspace --locked --no-fail-fast"),
     "an unguarded cache input": mutated(
-        CI, "      - run: cargo clippy",
-        "      - uses: actions/setup-node@0000000000000000000000000000000000000000\n        with:\n          cache: npm\n      - run: cargo clippy"),
+        CI, "      - run: cargo nextest run --workspace --locked --no-fail-fast",
+        "      - uses: actions/setup-node@0000000000000000000000000000000000000000\n        with:\n          cache: npm\n      - run: cargo nextest run --workspace --locked --no-fail-fast"),
     "a runner label written directly": mutated(CI, "  fmt:\n    name: rustfmt\n    runs-on: ubuntu-latest",
                                                   "  fmt:\n    name: rustfmt\n    runs-on: self-hosted"),
     "runs-on as a list": mutated(CI, "  fmt:\n    name: rustfmt\n    runs-on: ubuntu-latest",
@@ -446,10 +429,11 @@ bad.update({
     "Windows job falls back to the runner": mutated(
         CI, WIN_ROUTE_END, "        && vars.CI_SELF_HOSTED_WINDOWS\n        || vars.CI_SELF_HOSTED_WINDOWS\n"),
     "a job without a matrix routed to Windows": mutated(
-        CI, "&& vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'",
-        "&& vars.CI_SELF_HOSTED_LINUX || vars.CI_SELF_HOSTED_WINDOWS != ''\n"
+        CI, "  fmt:\n    name: rustfmt\n    runs-on: ubuntu-latest\n",
+        "  fmt:\n    name: rustfmt\n    runs-on: >-\n      ${{\n"
+            "        vars.CI_SELF_HOSTED_WINDOWS != ''\n"
             "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
-            "        && vars.CI_SELF_HOSTED_WINDOWS || 'ubuntu-latest'", 1),
+            "        && vars.CI_SELF_HOSTED_WINDOWS || 'ubuntu-latest'\n      }}\n"),
     "Windows route with an extra condition": win_mutated(
         "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n",
         "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n        && github.run_attempt == 1\n"),
