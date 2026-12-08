@@ -114,6 +114,12 @@
 //!    or more characters after the prefix.
 //! 8. **A UUID.** 8-4-4-4-12 hex digits, with no letter or digit right
 //!    before or after. This is what ERPC API keys are.
+//! 9. **The parameters masked before this filter.** After `api-key=`,
+//!    `api_key=`, `apikey=` or `token=`, anywhere and in any case, the
+//!    value up to a space, a line break or one of `& " ' < > ( ) [ ] , ;`,
+//!    whatever it holds (`token==x`, `token=a}b`, `token=***`), unless it is
+//!    empty, already REDACTED, or `true`, `false`, `null`, `yes`, `no`,
+//!    `none` or `~`. Nothing the earlier filter masked goes out now.
 
 use serde_json::Value;
 
@@ -208,6 +214,7 @@ fn masked(text: &str) -> String {
     let text = private_key_blocks(text);
     let text = keypair_arrays(&text);
     let text = named_values(&text);
+    let text = old_parameters(&text);
     let text = long_flags(&text);
     let text = bearer_credentials(&text);
     let text = url_passwords(&text);
@@ -678,6 +685,44 @@ fn indented_block_end(text: &str, line_at: usize, line_end: usize) -> Option<usi
         end = Some(start + line.len());
     }
     end
+}
+
+/// The parameters masked before this filter, as they were then: after
+/// `api-key=`, `api_key=`, `apikey=` or `token=` anywhere, in any case, the
+/// value up to a space, a line break or one of `& " ' < > ( ) [ ] , ;`,
+/// whatever it holds (`token==x`, `token=a}b`, `token=***`). So nothing
+/// the earlier filter masked goes out now. Left: an empty value, one
+/// already masked, and `true`, `false`, `null`, `yes`, `no`, `none`, `~`.
+fn old_parameters(text: &str) -> String {
+    const KEYS: [&str; 4] = ["api-key=", "api_key=", "apikey=", "token="];
+    const NOTHING: [&str; 7] = ["true", "false", "null", "yes", "no", "none", "~"];
+    // Lowercasing ASCII keeps every byte where it was.
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    let mut from = 0;
+    while let Some(start) = KEYS
+        .iter()
+        .filter_map(|key| lower[from..].find(key).map(|i| from + i + key.len()))
+        .min()
+    {
+        let end = text[start..]
+            .find(|c: char| c.is_whitespace() || "&\"'<>()[],;".contains(c))
+            .map_or(text.len(), |n| start + n);
+        let value = &text[start..end];
+        from = end.max(start + 1).min(text.len());
+        if value.is_empty()
+            || value == MASK
+            || NOTHING.iter().any(|w| value.eq_ignore_ascii_case(w))
+        {
+            continue;
+        }
+        out.push_str(&text[at..start]);
+        out.push_str(MASK);
+        at = end;
+    }
+    out.push_str(&text[at..]);
+    out
 }
 
 /// A secret given as a long flag and its value, `--token abc`, in a command
@@ -1248,9 +1293,9 @@ mod tests {
         let masked = tool_result("{\"stdout\":\"PASSWORD=two words\\nPORT=1");
         assert!(
             !masked.contains("two") && !masked.contains("words"),
-            "{masked}"
+            "the value went out"
         );
-        assert!(masked.contains("PORT=1"), "{masked}");
+        assert!(masked.contains("PORT=1"), "the next line was masked too");
     }
 
     /// One row per rule in the module doc, in its order: what is masked
@@ -1362,6 +1407,11 @@ mod tests {
                 "run PASSWORD=ab12,cd34".into(),
                 format!("run PASSWORD={MASK},cd34"),
             ),
+            // 9. The parameters masked before this filter, as far as they were.
+            ("x ?TOKEN=9}Q7xK y".into(), format!("x ?TOKEN={MASK} y")),
+            ("x token=!@#%^* y".into(), format!("x token={MASK} y")),
+            ("x api_key=**** y".into(), format!("x api_key={MASK} y")),
+            ("token==Q7xK".into(), format!("token={MASK}")),
             // 5. to 8.
             (
                 "sent Bearer abcdefghijkl".into(),
@@ -1405,6 +1455,8 @@ mod tests {
             "**The repository password:** run it\npassword: ********",
             // 5. A Bearer under 12 characters.
             "use a Bearer token",
+            // 9. An empty value or a word that is nothing.
+            "x token=, api-key=none",
             // 7. A prefix with fewer than 16 characters after it.
             "ghp_short sk-x",
             // 8. A UUID inside a word.

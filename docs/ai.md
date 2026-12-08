@@ -34,7 +34,7 @@ allowed, until erpc ai ends or `/new` (or `/clear`) starts a new
 conversation, nothing is asked before a command runs: one given `--yes` that
 spends money or changes a server (`erpc v vote-account --yes` pays to create
 the vote account) runs too, and one that prints a key file or a password
-hands it to the assistant. [SECURITY.md](../SECURITY.md#what-the-assistant-reads)
+in a form not listed in `secrets.rs` hands it to the assistant. [SECURITY.md](../SECURITY.md#what-the-assistant-reads)
 says what each of its tools passes on.
 
 More about conversations:
