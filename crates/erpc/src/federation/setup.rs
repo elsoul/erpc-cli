@@ -38,7 +38,10 @@ use secrecy::SecretString;
 
 use super::git::{Picked, Remote, RemoteError, github_repo, pick_remote};
 use super::github::{self, LookupError, Repository};
-use super::{EventArg, cap_parser, deliberate, lookup_failed, or_dash, refused, summary, usage};
+use super::{
+    EventArg, cap_parser, create_failed, deliberate, lookup_failed, or_dash, refused, summary,
+    usage,
+};
 use crate::account::commands::Outcome;
 use crate::cli::error::{CliError, Code};
 use crate::storage::clean;
@@ -208,18 +211,42 @@ fn given_ids(
     }
 }
 
+/// Refuses a workflow file name that cannot be printed into a command to
+/// copy: one with a control character, or one `gh` would read as a flag.
+fn workflow_name_refusal(workflow: &str) -> Result<(), CliError> {
+    if clean(workflow) != workflow {
+        return Err(usage(format!(
+            "{:?} is not a workflow file name: it has a control character in it",
+            clean(workflow)
+        )));
+    }
+    if workflow
+        .strip_prefix(api::WORKFLOW_DIR)
+        .is_some_and(|file| file.starts_with('-'))
+    {
+        return Err(usage(format!(
+            "{workflow:?} is not a workflow file name that can be copied into a command: the file \
+             name starts with `-`"
+        )));
+    }
+    Ok(())
+}
+
 impl SetupPlan {
     /// Checks what was given as `create` checks it, over a rule that holds
     /// it and a stand-in for what is asked later.
     fn check(&self) -> Result<(), CliError> {
         // A name that is printed into a command to copy is plain text.
-        if let Some(workflow) = self.workflow.as_deref()
-            && clean(workflow) != workflow
-        {
-            return Err(usage(format!(
-                "{:?} is not a workflow file name: it has a control character in it",
-                clean(workflow)
-            )));
+        if let Some(workflow) = self.workflow.as_deref() {
+            workflow_name_refusal(workflow)?;
+        }
+        for branch in &self.refs {
+            if clean(branch) != *branch {
+                return Err(usage(format!(
+                    "{:?} is not a branch name: it has a control character in it",
+                    clean(branch)
+                )));
+            }
         }
         let or = |given: &[String], stand_in: String| {
             if given.is_empty() {
@@ -311,7 +338,7 @@ pub(crate) trait World {
     /// GitHub's ids of a repository, asked without a credential.
     async fn look_up(&self, owner: &str, repo: &str) -> Result<Repository, LookupError>;
     /// Asks the account to make the rule.
-    async fn create(&self, rule: &NewRule) -> Result<Rule, CliError>;
+    async fn create(&self, rule: &NewRule) -> Result<Rule, FederationError>;
     /// The newest exchange of the rule `id`.
     async fn exchanges(&self, id: &str) -> Result<ExchangePage, FederationError>;
     /// Reads the session again, for a session the account refused.
@@ -655,6 +682,17 @@ fn workflow<W: World, P: Prompter>(
         )
         .hint("run it in the repository's checkout, or name the file with --workflow"));
     };
+    // The files here are the repository's only when a remote here names it.
+    if chosen.remote.is_none() && remote_named(world, chosen).is_none() {
+        return Err(CliError::new(
+            Code::Failed,
+            format!(
+                "no remote of this checkout is {}, so its workflow files are not the ones to list",
+                chosen.name()
+            ),
+        )
+        .hint("name the file with --workflow .github/workflows/<file>.yml"));
+    }
     let files = world.workflows(top);
     if files.is_empty() {
         return Err(CliError::new(
@@ -667,22 +705,34 @@ fn workflow<W: World, P: Prompter>(
     let i = prompter
         .select("Which workflow file will call ERPC AI?", &files, 0)
         .map_err(unanswered)?;
-    files.into_iter().nth(i).ok_or_else(|| unanswered(Stopped))
+    let file = files
+        .into_iter()
+        .nth(i)
+        .ok_or_else(|| unanswered(Stopped))?;
+    workflow_name_refusal(&file)?;
+    Ok(file)
 }
 
 /// The default branch from the remote the repository came from, or from
 /// the remote that names it.
 fn remote_default<W: World>(world: &W, chosen: &Chosen) -> Option<String> {
     let top = chosen.top.as_deref()?;
-    let remote = chosen.remote.clone().or_else(|| {
-        world.remotes(top).into_iter().find_map(|remote| {
-            use secrecy::ExposeSecret as _;
-            let (owner, repo) = github_repo(remote.url.expose_secret())?;
-            (owner.eq_ignore_ascii_case(&chosen.owner) && repo.eq_ignore_ascii_case(&chosen.repo))
-                .then_some(remote.name)
-        })
-    })?;
+    let remote = chosen
+        .remote
+        .clone()
+        .or_else(|| remote_named(world, chosen))?;
     world.remote_head(top, &remote)
+}
+
+/// The remote of the checkout that names the repository chosen.
+fn remote_named<W: World>(world: &W, chosen: &Chosen) -> Option<String> {
+    let top = chosen.top.as_deref()?;
+    world.remotes(top).into_iter().find_map(|remote| {
+        use secrecy::ExposeSecret as _;
+        let (owner, repo) = github_repo(remote.url.expose_secret())?;
+        (owner.eq_ignore_ascii_case(&chosen.owner) && repo.eq_ignore_ascii_case(&chosen.repo))
+            .then_some(remote.name)
+    })
 }
 
 /// The branches: the ones given, else one, asked with the default branch
@@ -703,6 +753,10 @@ fn branches<W: World, P: Prompter>(
             .input("Branch a run may be on", default.as_deref())
             .map_err(unanswered)?;
         match api::branch_ref(typed.trim()) {
+            Ok(branch) if clean(&branch) != branch => world.note(&format!(
+                "{:?} is not a branch name: it has a control character in it",
+                clean(&branch)
+            )),
             Ok(branch) => return Ok(vec![branch]),
             Err(e) => world.note(&clean(&e)),
         }
@@ -822,7 +876,19 @@ pub(crate) async fn setup<W: World, P: Prompter>(
             t!("tui.picker.said_no_to", refused),
         ));
     }
-    let made = world.create(&rule).await?;
+    // A session the account refuses made nothing, so reading it again and
+    // asking once more cannot make two rules.
+    let made = match world.create(&rule).await {
+        Err(FederationError::Api(erpc_api::ApiError::Unauthorized)) => {
+            world.renew_session().await.map_err(|mut e| {
+                e.message = format!("{}; no federation rule was created", e.message);
+                e
+            })?;
+            world.create(&rule).await
+        }
+        other => other,
+    }
+    .map_err(create_failed)?;
     let text = recipe(&rule, &made, version())?;
     if !plan.wait {
         return Ok(Outcome::Done(text));
@@ -941,6 +1007,15 @@ fn start_a_run(sent: &NewRule) -> String {
     }
 }
 
+/// Whether the account said to ask later (429): a pause, not a refusal.
+fn too_many_requests(e: &FederationError) -> bool {
+    matches!(
+        e,
+        FederationError::Refused { status: 429, .. }
+            | FederationError::Api(erpc_api::ApiError::Status(429))
+    )
+}
+
 /// Waits for the first exchange under the rule `made`, and says how it
 /// went: [`WAIT_LIMIT`] at most, looking every [`POLL_EVERY`]. The newest
 /// exchange seen decides. A trouble that may pass is asked again; the
@@ -978,7 +1053,7 @@ pub(crate) async fn wait<W: World>(
                     .map_err(|e| after_create(e, id))?;
                 continue;
             }
-            Err(e) if deliberate(&e) => {
+            Err(e) if deliberate(&e) && !too_many_requests(&e) => {
                 return Err(after_create(refused(e, Some(id)), id));
             }
             Err(e) => Some(clean(&e.to_string())),
@@ -1041,9 +1116,9 @@ impl World for Live<'_> {
         super::github::lookup(owner, repo).await
     }
 
-    async fn create(&self, rule: &NewRule) -> Result<Rule, CliError> {
+    async fn create(&self, rule: &NewRule) -> Result<Rule, FederationError> {
         let token = self.token.borrow().clone();
-        super::send(self.client, &token, rule).await
+        api::create(self.client, &token, rule).await
     }
 
     async fn exchanges(&self, id: &str) -> Result<ExchangePage, FederationError> {
@@ -1364,7 +1439,8 @@ mod tests {
         heads: Vec<(&'static str, &'static str)>,
         workflows: Vec<&'static str>,
         lookup: Result<Repository, LookupError>,
-        made: Result<Rule, CliError>,
+        /// What `create` answers, one per call; the rule made when none is left.
+        creates: RefCell<VecDeque<Result<Rule, FederationError>>>,
         polls: RefCell<VecDeque<Result<ExchangePage, FederationError>>>,
         renew_fails: bool,
         looked: RefCell<Vec<String>>,
@@ -1383,7 +1459,7 @@ mod tests {
             heads: Vec::new(),
             workflows: vec![WORKFLOW, ".github/workflows/ci.yml"],
             lookup: Ok(repository(Some("main"))),
-            made: Ok(made_rule()),
+            creates: RefCell::new(VecDeque::new()),
             polls: RefCell::new(VecDeque::new()),
             renew_fails: false,
             looked: RefCell::new(Vec::new()),
@@ -1443,9 +1519,12 @@ mod tests {
             self.lookup.clone()
         }
 
-        async fn create(&self, rule: &NewRule) -> Result<Rule, CliError> {
+        async fn create(&self, rule: &NewRule) -> Result<Rule, FederationError> {
             self.created.borrow_mut().push(rule.clone());
-            self.made.clone()
+            self.creates
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Ok(made_rule()))
         }
 
         async fn exchanges(&self, _id: &str) -> Result<ExchangePage, FederationError> {
@@ -1557,6 +1636,9 @@ mod tests {
             &["--workflow", "a.yml"],
             &["--workflow", ".github/workflows/a.txt"],
             &["--workflow", ".github/workflows/a\u{1b}[2J.yml"],
+            &["--workflow", ".github/workflows/-x.yml"],
+            &["--branch", "ma\u{202e}in"],
+            &["--branch", "refs/heads/ma\u{85}in"],
             &["--repo", "octo-org/.."],
             &["--repo", "octo-org"],
             &["--branch", "refs/tags/v1"],
@@ -1877,9 +1959,10 @@ mod tests {
     #[tokio::test]
     async fn a_repo_that_is_named_is_the_one_looked_up() {
         let fake = fake();
-        let mut says = TAKES_THE_SUGGESTIONS.to_vec();
-        says[1] = Say::Text("main");
-        let (result, _) = run(&fake, &["--repo", "other-org/other-repo"], &says).await;
+        let mut says = TAKES_THE_SUGGESTIONS[1..].to_vec();
+        says[0] = Say::Text("main");
+        let flags = ["--repo", "other-org/other-repo", "--workflow", WORKFLOW];
+        let (result, _) = run(&fake, &flags, &says).await;
         result.expect("made");
         assert_eq!(*fake.looked.borrow(), ["other-org/other-repo"]);
     }
@@ -2048,14 +2131,105 @@ mod tests {
     #[tokio::test]
     async fn an_account_refusal_is_told_as_create_tells_it() {
         let mut fake = fake();
-        fake.made = Err(CliError::new(
-            Code::Failed,
-            "the account already holds 20 active federation rules, the most it can; no federation rule was created",
-        ));
+        fake.creates = RefCell::new(VecDeque::from([Err(FederationError::RuleLimitReached)]));
         let (result, _) = run(&fake, &[], TAKES_THE_SUGGESTIONS).await;
         let e = result.expect_err("refused");
         assert!(e.message.ends_with("no federation rule was created"), "{e}");
         assert!(fake.out.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_session_the_account_refuses_at_create_is_read_again_once_and_makes_one_rule() {
+        let unauthorized = || Err(FederationError::Api(erpc_api::ApiError::Unauthorized));
+        // Read again, and the second try makes the rule: one rule, not two.
+        let fake = fake();
+        *fake.creates.borrow_mut() = VecDeque::from([unauthorized(), Ok(made_rule())]);
+        let (result, _) = run(&fake, &[], TAKES_THE_SUGGESTIONS).await;
+        done(result);
+        assert_eq!(fake.renewed.get(), 1);
+        assert_eq!(fake.created.borrow().len(), 2);
+        // Refused again: it ends as it does now, and renews once.
+        let fake = self::fake();
+        *fake.creates.borrow_mut() =
+            VecDeque::from([unauthorized(), unauthorized(), Ok(made_rule())]);
+        let (result, _) = run(&fake, &[], TAKES_THE_SUGGESTIONS).await;
+        let e = result.expect_err("refused twice");
+        assert_eq!(e.code, Code::NotSignedIn);
+        assert!(e.message.ends_with("no federation rule was created"), "{e}");
+        assert_eq!(fake.renewed.get(), 1);
+        assert_eq!(fake.created.borrow().len(), 2);
+        // The session cannot be read: nothing is made.
+        let mut fake = self::fake();
+        fake.renew_fails = true;
+        *fake.creates.borrow_mut() = VecDeque::from([unauthorized(), Ok(made_rule())]);
+        let (result, _) = run(&fake, &[], TAKES_THE_SUGGESTIONS).await;
+        let e = result.expect_err("no session");
+        assert_eq!(e.code, Code::NotSignedIn);
+        assert_eq!(fake.created.borrow().len(), 1);
+        // A refusal that is not the session's is not tried again.
+        let fake = self::fake();
+        *fake.creates.borrow_mut() = VecDeque::from([Err(FederationError::RuleLimitReached)]);
+        let (result, _) = run(&fake, &[], TAKES_THE_SUGGESTIONS).await;
+        result.expect_err("refused");
+        assert_eq!((fake.renewed.get(), fake.created.borrow().len()), (0, 1));
+    }
+
+    #[tokio::test]
+    async fn a_repo_that_no_remote_names_does_not_list_this_checkouts_workflows() {
+        let fake = fake();
+        let (result, asked) = run(
+            &fake,
+            &["--repo", "other-org/other-repo"],
+            TAKES_THE_SUGGESTIONS,
+        )
+        .await;
+        let e = result.expect_err("no workflow to choose from");
+        assert!(
+            e.shown_hint().is_some_and(|h| h.contains("--workflow")),
+            "{e}"
+        );
+        assert!(!fake.said().contains("agent.yml"), "{}", fake.said());
+        assert!(
+            asked.is_empty() && fake.created.borrow().is_empty(),
+            "{asked:?}"
+        );
+        // A remote that names it is the checkout of that repository.
+        let (result, asked) = run(
+            &fake,
+            &["--repo", "Octo-Org/octo-repo"],
+            TAKES_THE_SUGGESTIONS,
+        )
+        .await;
+        result.expect("made");
+        assert!(matches!(&asked[0], Asked::Select(..)), "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn a_branch_with_a_control_character_is_asked_again() {
+        let fake = fake();
+        let mut says = TAKES_THE_SUGGESTIONS.to_vec();
+        says[1] = Say::Text("ma\u{202e}in");
+        says.insert(2, Say::Text("main"));
+        let (result, asked) = run(&fake, &[], &says).await;
+        result.expect("made");
+        assert_eq!(fake.created.borrow()[0].refs, ["refs/heads/main"]);
+        assert_eq!(
+            asked
+                .iter()
+                .filter(|a| matches!(a, Asked::Input(q, _) if q.starts_with("Branch")))
+                .count(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn a_workflow_file_that_starts_with_a_dash_is_not_taken_from_the_list() {
+        let mut fake = fake();
+        fake.workflows = vec![".github/workflows/-x.yml"];
+        let (result, _) = run(&fake, &[], TAKES_THE_SUGGESTIONS).await;
+        let e = result.expect_err("a flag, not a file");
+        assert_eq!(e.code, Code::Usage);
+        assert!(fake.created.borrow().is_empty());
     }
 
     // What it prints.
@@ -2377,6 +2551,19 @@ mod tests {
             e.message.contains(ID) && e.message.contains("was created"),
             "{e}"
         );
+        // Too many requests passes: it is asked again, and the wait goes on.
+        for refusal in [
+            FederationError::Refused {
+                status: 429,
+                code: Some("rate_limited".to_owned()),
+                message: None,
+            },
+            FederationError::Api(erpc_api::ApiError::Status(429)),
+        ] {
+            let fake = self::fake().polls(vec![Err(refusal), Ok(issued())]);
+            done(wait(&fake, &sent(), &made_rule()).await);
+            assert_eq!(fake.polled.get(), 2);
+        }
         // Trouble to the end: the last trouble is said with the timeout.
         let fake = self::fake().polls(
             (0..200)

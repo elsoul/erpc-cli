@@ -126,6 +126,11 @@ The credential lives for the rule's lifetime, between 300 and 3600 seconds,
 a later step. The second call sees the variables the first wrote, accepts
 them, and replaces them with a new credential.
 
+Each call that issues a credential counts against the run's limit of 20,
+counted by rule and run id. A re-run of the job and every job of a matrix are
+the same run, so a run that calls the Action many times can be refused with
+`rate_limited` until a new run starts.
+
 ## When it is refused
 
 A refused exchange fails the step. The Action prints the error code ERPC AI
@@ -141,7 +146,10 @@ only the code and what to do.
 - `access_denied` with a `reason`: the account side refuses, for example
   `payment_auth_required`.
 - `rate_limited`: the Action says how long to wait before running the job
-  again.
+  again. A run may have only 20 credentials issued, counted by rule and run
+  id, and the same 429 and `retry-after: 60` answer a run that has used them
+  up. Then waiting does not help and only a new run exchanges again: a re-run
+  of the job and the jobs of a matrix count as the same run.
 - `temporarily_unavailable`: run the job again later.
 
 The Action does not follow a redirect from ERPC AI, gives each request 30

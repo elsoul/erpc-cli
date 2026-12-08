@@ -417,6 +417,7 @@ test("a rate limit says when to retry, and an outage says to run the job again",
   nothingWritten(w);
   assert.match(errorLines(result.lines)[0], /rate_limited/);
   assert.match(errorLines(result.lines)[0], /42 seconds/);
+  assert.match(errorLines(result.lines)[0], /spent the run's limit on credentials, only a new run exchanges again.*re-run of the job/);
 
   w = await world(t, { exchange: json(429, { error: "rate_limited" }, { "retry-after": "tomorrow" }) });
   result = await w.go();

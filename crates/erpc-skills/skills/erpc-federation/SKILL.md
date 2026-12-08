@@ -44,7 +44,8 @@ SDKs read, and `ERPC_AI_TOKEN` for the job's own calls to ERPC AI.
 runs it.
 
 - **Reading is yours:** `erpc federation list`, `erpc federation show <id>` and `erpc federation
-  events <id>` change nothing.
+  events <id>` change nothing. Inside `erpc ai`, `run_command` asks the person before it runs
+  them, as it does for any command it does not know to be a look.
 - **Creating, changing and ending are the person's:** `erpc federation setup`, `create`,
   `update` and `revoke` (which cannot be undone). Show the whole command with every value, say
   what it spends or ends, and have the person run it or approve it. Never add `--yes` or `-y`:

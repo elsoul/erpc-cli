@@ -79,7 +79,11 @@ jobs:
           output=$(node .github/actions/federation/main.mjs 2>&1)
           status=$?
           set -e
-          # Indented, so the runner does not read the Action's own error line as one of this step's.
-          printf '    %s\n' "$output"
+          # The runner reads a line that starts with `::` as a command, so the output is
+          # printed between stop-commands lines, which the runner does not act on.
+          stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          printf '::stop-commands::%s\n' "$stop"
+          printf '%s\n' "$output"
+          printf '::%s::\n' "$stop"
           test "$status" -eq 1
           printf '%s\n' "$output" | grep -qF 'ANTHROPIC_API_KEY'

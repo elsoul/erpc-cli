@@ -277,6 +277,10 @@ jobs:
       # too, for the same reason.
       - if: ${{ !cancelled() }}
         run: cargo test --workspace --locked --doc
+      # Not `federation::git`: that also picks the ignored test that asks GitHub over the network.
+      - name: Test what reads a real git repository
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
+        run: "cargo test -p erpc --locked federation::git:: -- --ignored"
       - run: cargo run --locked -- version --json
       - name: Lint the opt-in Security Check
         if: ${{ !cancelled() }}

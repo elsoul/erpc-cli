@@ -201,7 +201,7 @@ function refusal(response, text, ruleId) {
   if (response.status === 429) {
     const after = response.headers.get("retry-after") ?? "";
     const wait = /^\d{1,5}$/.test(after) ? `${after} seconds` : "a while";
-    return new Stop(`ERPC AI is rate limiting this exchange (${code ?? "rate_limited"}). Run the job again in ${wait}.`);
+    return new Stop(`ERPC AI is rate limiting this exchange (${code ?? "rate_limited"}). Run the job again in ${wait}. If this run has spent the run's limit on credentials, only a new run exchanges again: a re-run of the job and the jobs of a matrix count as the same run.`);
   }
   if (response.status === 503) {
     return new Stop(`ERPC AI is temporarily unavailable (${code ?? "temporarily_unavailable"}). Run the job again later.`);

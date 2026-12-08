@@ -530,6 +530,11 @@ fn failed_change(e: FederationError, change: Change<'_>) -> CliError {
     }
 }
 
+/// A failed create as the operator should read it.
+pub(crate) fn create_failed(e: FederationError) -> CliError {
+    failed_change(e, Change::Create)
+}
+
 /// A failed GitHub lookup as the operator should read it.
 pub(crate) fn lookup_failed(e: &LookupError, owner: &str, repo: &str) -> CliError {
     let read_ids = format!(
