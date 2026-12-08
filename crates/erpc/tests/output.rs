@@ -1165,3 +1165,50 @@ fn a_firewall_change_with_nothing_to_change_is_text_or_under_json_one_record() {
         manifest
     );
 }
+
+/// `erpc federation` refuses a command line it cannot send, and a change
+/// that needs a yes with nobody to give one, before the session is read:
+/// exit 2 or 3, never 4 (not signed in), which would mean it looked.
+#[test]
+fn a_federation_change_is_refused_before_the_session_is_read() {
+    let home = tempfile::tempdir().expect("isolated configuration");
+    let id = "erpcfr_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let create = [
+        "federation",
+        "create",
+        "--repo",
+        "octo-org/octo-repo",
+        "--branch",
+        "main",
+        "--workflow",
+        ".github/workflows/agent.yml",
+        "--event",
+        "schedule",
+        "--per-run-cap",
+        "2000000",
+        "--monthly-cap",
+        "20000000",
+    ];
+    let mut tag = create.to_vec();
+    tag[5] = "refs/tags/v1";
+    let mut private_half = create.to_vec();
+    private_half.extend(["--repository-id", "1"]);
+    for (arguments, exit, code) in [
+        (&["federation", "update", id][..], 2, "usage"),
+        (&["federation", "update", id, "--label", ""], 2, "usage"),
+        (&["federation", "show", "erpcfr_x"], 2, "usage"),
+        (&["federation", "events", id, "--limit", "101"], 2, "usage"),
+        (&tag, 2, "usage"),
+        (&private_half, 2, "usage"),
+        (&["federation", "revoke", id], 3, "needs_terminal"),
+        (&create, 3, "needs_terminal"),
+    ] {
+        let mut line = vec!["--json"];
+        line.extend(arguments);
+        let output = isolated(home.path(), &line).expect("isolated command route");
+        assert_eq!(output.status.code(), Some(exit), "{arguments:?}");
+        let text = String::from_utf8(output.stdout).expect("UTF-8 JSON");
+        let record: serde_json::Value = serde_json::from_str(&text).expect("one JSON record");
+        assert_eq!(record["error"]["code"], code, "{arguments:?}: {text}");
+    }
+}

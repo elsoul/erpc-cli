@@ -245,7 +245,7 @@ services listed below.
 | `solana-snapshot-*.erpc.global` | snapshot mirrors | none |
 | `install.erpc.global` | installer script, and its `/.well-known/security.txt` contact file | none |
 | the Sentry ingest host its DSN names: `o*.ingest.sentry.io`, `o*.ingest.de.sentry.io` or `o*.ingest.us.sentry.io` (`WORKER_REPORT_HOST_PATTERNS`; the worker refuses a DSN naming any other host) | installer worker error reports, only when its `SENTRY_DSN` secret is set ([Install counts](install-counts.md#error-reports)); the `erpc` CLI sends nothing there | the DSN's public key |
-| `github.com`, `api.github.com` | releases, attestations, the pinned restic `erpc backup` installs | none |
+| `github.com`, `api.github.com` | releases, attestations, the pinned restic `erpc backup` installs; the repository ids `erpc federation create` reads, anonymously | none |
 | `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | release artifact downloads | none |
 | `bitcoincore.org` | Bitcoin Core signed checksum manifests and official release archives | none |
 | `chain.base.org` | Base public snapshot discovery and protocol documentation | none |

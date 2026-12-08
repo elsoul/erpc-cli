@@ -244,7 +244,7 @@ const OTHER_MAX: usize = 64;
 
 /// The first line of `text` without control or reordering characters, at
 /// most `max` characters; `None` when nothing is left.
-fn one_line(text: &str, max: usize) -> Option<String> {
+pub(crate) fn one_line(text: &str, max: usize) -> Option<String> {
     let line: String = text
         .lines()
         .next()

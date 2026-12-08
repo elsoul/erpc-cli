@@ -14,6 +14,15 @@ whose version has no entry below.
 
 ### Added
 
+- `erpc federation create`, `list`, `show`, `update`, `revoke` and
+  `events`: the account's federation rules, each of which lets one GitHub
+  Actions workflow of one repository exchange its identity token for a
+  short-lived ERPC credential, within a per-run and a monthly cap. `create`
+  reads the repository's ids from GitHub's API without a credential, so a
+  private repository's are given with `--repository-id` and
+  `--repository-owner-id`; it shows the rule and asks before making it.
+  Every value is checked before the session is read. `update` changes the
+  label, the caps and the credential lifetime only.
 - `erpc worker deploy` to an environment kept in the ERPC account hands the
   app a UDP Forwarding line the account's record holds once it is active and
   pointed at the server: `SHREDS_UDP_BIND` as `0.0.0.0:<port>`, the port the

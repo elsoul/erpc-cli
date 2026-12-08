@@ -154,13 +154,29 @@ they are in.
   audience in `crates/erpc-auth/src/allowlist.rs`.
 - The refresh token is sent only to its issuer's token and revoke endpoints,
   checked against the issuer's host before each request.
-- Every request URL's host is a compile-time constant, and so is its path
-  up to the one value a path may carry: a storage access key id, an
-  integer, or a gasless session id, checked to be a UUID before the URL is
-  built. Query values are percent-encoded. On the account routes they are
-  a region, a bare metal category, a page cursor or a product id, and are
-  letters, digits, `-` and `_` only, checked before the request is sent;
+- Every request that carries the session has a URL whose host is a
+  compile-time constant, and so is its path up to the one value a path may
+  carry: a storage access key id, an integer, a gasless session id,
+  checked to be a UUID before the URL is built, or a federation rule id,
+  checked to be `erpcfr_` and 26 of `a-z` and `2-7`. Query values are
+  percent-encoded. On the account routes they are a region, a bare metal
+  category, a page cursor or a product id, and are letters, digits, `-`
+  and `_` only, checked before the request is sent;
   `erpc storage` sends the file path or prefix the operator named, encoded.
+- `erpc federation create` reads a repository's ids from GitHub's API with
+  no credential: no token from the environment or `gh`, and no
+  `Authorization` header. A test checks the headers the request itself
+  adds (`Accept` and `X-GitHub-Api-Version`, and no other). The URL's path
+  carries the owner and repository the operator named, checked to be
+  letters, digits, `_`, `.` and `-`. A redirect is followed only to
+  another `https://api.github.com/` URL, at most three times (tested with
+  a stand-in for GitHub). The client is configured with a `User-Agent` and
+  no other header of its own, to accept `https` only, and not to follow
+  redirects itself. None of those three settings is covered by a test,
+  since a client applies them only when a request is sent; the reasons are
+  given beside them in `crates/erpc/src/federation/github.rs`. A private
+  repository's ids are given with `--repository-id` and
+  `--repository-owner-id` instead.
 - The HTTP client is configured to accept `https` only and not to follow
   redirects. Neither setting is covered by a test; the reasons are given
   beside them in `crates/erpc-auth/src/client.rs`.
