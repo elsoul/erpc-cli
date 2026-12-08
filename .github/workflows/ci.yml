@@ -24,10 +24,17 @@ env:
   CARGO_INCREMENTAL: "0"
   RUSTFLAGS: "-D warnings"
 
-# clippy, test (ubuntu-latest) and the play harnesses run on the
-# repository's self-hosted Linux runners when the repository variable
-# CI_SELF_HOSTED_LINUX names their label, and only for code from this
-# repository. Pull requests here are opened only by its maintainers and by
+# Only the jobs the self-hosted runners make much faster go to them: the
+# test job (Linux, macOS and Windows) and the worker agents' macOS leg, each
+# two to four times faster there than on GitHub's images. clippy, the play
+# harnesses and the bash 3.2 gates gain a minute or two there, and in the
+# merge queue, which builds up to five entries at once, they kept the
+# runners busy while the test jobs waited, so they run on GitHub-hosted
+# runners (decided 2026-12-08).
+#
+# test (ubuntu-latest) runs on the repository's self-hosted Linux runners
+# when the repository variable CI_SELF_HOSTED_LINUX names their label, and
+# only for code from this repository. Pull requests here are opened only by its maintainers and by
 # the agents and bots they run (decided 2026-12-06), so the merge queue
 # (merge_group) and the maintenance agent's App (elsoul-maintenance-bot,
 # maintenance-fix/ branches) run there too. A pull request from a fork stays
@@ -50,13 +57,15 @@ env:
 # these conditions, and a cache step in a job routed here to keep
 # `if: runner.environment == 'github-hosted'`.
 #
-# Clearing the variable sends every job back to ubuntu-latest; nothing else
+# Clearing the variable sends that leg back to ubuntu-latest; nothing else
 # changes. The template jobs stay on ubuntu-latest: with the Rust cache they
 # finish there sooner than a cold build does on the runners.
 #
-# Every macOS job runs on the elsoul self-hosted macOS runner (Mac mini,
-# labels self-hosted, macOS, ARM64) when the code is this repository's: the
-# merge queue and every bot's run included. A fork's pull request stays on
+# The macOS legs of the test and worker-agents jobs run on the elsoul
+# self-hosted macOS runner (Mac mini, labels self-hosted, macOS, ARM64) when
+# the code is this repository's: the merge queue and every bot's run
+# included. The bash 3.2 gates stay on macos-latest, whose /bin/bash is
+# also 3.2. A fork's pull request stays on
 # the GitHub-hosted image the job names until it is enqueued. Setting the
 # repository variable CI_MACOS_GITHUB_HOSTED to `true` sends them all back
 # (the machine is on site only; use it when the runner is down). The release
@@ -158,18 +167,7 @@ jobs:
 
   clippy:
     name: clippy
-    runs-on: >-
-      ${{
-        vars.CI_SELF_HOSTED_LINUX != ''
-        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
-        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
-        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
-        && vars.CI_SELF_HOSTED_LINUX || 'ubuntu-latest'
-      }}
+    runs-on: ubuntu-latest
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     steps:
@@ -180,8 +178,7 @@ jobs:
         with:
           toolchain: 1.98.0
           components: clippy
-      - if: runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
@@ -323,18 +320,7 @@ jobs:
   # world-writable.
   ansible:
     name: play harnesses (pinned Ansible)
-    runs-on: >-
-      ${{
-        vars.CI_SELF_HOSTED_LINUX != ''
-        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
-        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
-        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
-        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
-        && vars.CI_SELF_HOSTED_LINUX || 'ubuntu-24.04'
-      }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
@@ -345,8 +331,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: 1.98.0
-      - if: runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: The harness list is every harness cargo does not call
         run: python3 scripts/ansible-harnesses.py --check
       - name: Build the pinned Ansible venv
@@ -716,13 +701,7 @@ jobs:
 
   gates-bash32:
     name: gates under bash 3.2 (macOS)
-    runs-on: >-
-      ${{
-        vars.CI_MACOS_GITHUB_HOSTED != 'true'
-        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        && fromJSON('["self-hosted","macOS","ARM64"]')
-        || 'macos-latest'
-      }}
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
