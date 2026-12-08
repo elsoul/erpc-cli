@@ -96,6 +96,11 @@ whose version has no entry below.
 - url is 2.5.9 (RUSTSEC-2026-0592), in the workspace and in the pumpfun
   template's lock, now that the fix is past the 14-day age rule; the
   advisory is no longer ignored.
+- serde_json in the workspace stays at 1.0.154 until 1.0.157 is 14 days
+  old (2026-12-22): cargo-deny and cargo-audit ignore RUSTSEC-2026-0649
+  and -0650 (RawValue, a feature nothing in the graph enables) and
+  RUSTSEC-2026-0659 (bool map keys, which nothing deserializes from JSON)
+  until then. The Worker templates' locks already have 1.0.157.
 
 ## [0.1.0-rc.10] - 2026-12-02
 
