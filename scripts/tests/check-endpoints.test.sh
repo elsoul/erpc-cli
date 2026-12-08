@@ -250,7 +250,7 @@ check_msg "Action host lookalike refused in the federation Action" ".github/acti
 # also in CI_HOSTS and DOCUMENTATION_HOSTS, so it cannot show that the gate
 # takes the list out of the hosts every code file may name.
 cp "$allowlist_src" "$allowlist_src.orig"
-sed 's/^pub const ACTION_HOSTS: &\[&str\] = &\[$/&\n    "action-only.example",/' \
+awk '{ print } /^pub const ACTION_HOSTS: &\[&str\] = &\[$/ { print "    \"action-only.example\"," }' \
   "$allowlist_src.orig" > "$allowlist_src"
 check "a host only the Action lists, in the Action's code" allow ".github/actions/federation/$sample_dir/probe.mjs" \
   'const URL = "https://action-only.example/x";'
