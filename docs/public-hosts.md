@@ -415,6 +415,7 @@ an instruction a reader will run.
 | `near.org` | NEAR validator requirements in `docs/chains/` |
 | `snapshots.node.kaia.io` | Official Kaia snapshot manifests in `docs/chains/` |
 | `tronprotocol.github.io` | Official TRON deployment reference in `docs/chains/` |
+| `ai.erpc.global` | `SECURITY.md` and the federation Action's `README.md` (`.github/actions/federation/`), which name the address the Action exchanges the job's identity token at; also in `CI_HOSTS` and `ACTION_HOSTS`, because CI code calls it, and never contacted by `erpc` |
 
 Each row names a file that links the host today. Four hosts were removed from
 this list, for two different reasons, neither of them "we might need it".

@@ -99,25 +99,38 @@ any request when:
   to 2147483647;
 - the job has no identity token to ask for, because it lacks
   `id-token: write`;
-- the files GitHub provides for the job's environment and outputs are missing
-  or cannot be written.
+- the files GitHub provides for the job's environment and outputs do not exist
+  or are not writable by this step.
 
-Nothing is fetched and nothing is written when it stops.
+Nothing has been fetched when one of these stops it. The last check only tests
+that the two files are writable. A write that fails after the exchange still
+fails the step: a failed write of the outputs exports nothing, and a failed
+write of the environment file can leave the outputs written.
 
 ### The API key
 
-Given both `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, the Anthropic
-TypeScript SDK (measured with 1.11.0 and 1.18.0) warns that both are set and
-sends the API key as the bearer to the base URL. With this Action that base
-URL is ERPC AI, so the API key would go there and the credential would not be
-used. That is why the Action stops.
+Do not use an Anthropic API key in a job that runs this Action, however it is
+passed: in the environment, under another variable name, or in code. The Action
+writes `ANTHROPIC_BASE_URL` to the job's environment, so the default base URL
+of every client in a later step is ERPC AI, and a key such a client holds goes
+there. It is not where an Anthropic API key belongs.
 
-The limit of that stop: the Action sees only its own environment, which is the
-workflow `env`, the job `env`, its own step's `env` and what earlier steps
-wrote to `$GITHUB_ENV`. It cannot see the `env:` of a later step. A later step
-that sets `ANTHROPIC_API_KEY` itself is not stopped, and an SDK in that step
-sends the key. Do not set `ANTHROPIC_API_KEY` anywhere in a job that uses this
-Action.
+The Anthropic TypeScript SDK (measured with 1.11.0 and 1.18.0), with
+`ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` set as this Action sets them:
+
+- Given `ANTHROPIC_API_KEY` as well, it warns that both are set and sends the
+  API key as the bearer to the base URL.
+- Given a key in code, as the client's `apiKey` option, it sends that key as the
+  bearer to the base URL.
+
+With this Action the base URL is ERPC AI, so in both cases the key would go
+there and the credential would not be used.
+
+The Action stops on the one case it can see, `ANTHROPIC_API_KEY` in its own
+environment. That environment is the workflow `env`, the job `env`, its own
+step's `env` and what earlier steps wrote to `$GITHUB_ENV`. It cannot see the
+`env:` of a later step, a key under another name, or a key passed in code, and
+does not stop on them.
 
 ## Jobs longer than the credential
 

@@ -395,7 +395,11 @@ credential in exchange for the identity token GitHub issues to that job. Its
 - It stops before any request when `ANTHROPIC_API_KEY` is set in its
   environment. It sees only its own environment, which is the workflow's, the
   job's, its own step's and what earlier steps wrote to `GITHUB_ENV`, not the
-  `env:` of a later step. The README says what that leaves.
+  `env:` of a later step, another variable name or code. It writes
+  `ANTHROPIC_BASE_URL` for every later step, and the Anthropic TypeScript SDK
+  (measured with 1.11.0 and 1.18.0) sent a key given to it in code to that base
+  URL, which is ERPC AI. So no Anthropic API key, however it is passed, belongs
+  in a job that runs the Action. The README says what that leaves.
 - Tests with loopback fakes, in `.github/actions/federation/test/`, cover the
   request and its audience, the mask coming before the write, the credential
   and the identity token each appearing once in the log, the refusal of a

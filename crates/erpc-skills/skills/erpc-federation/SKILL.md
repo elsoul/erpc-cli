@@ -67,11 +67,13 @@ runs it.
   wrong audience, a bad signature, an expired token, an unknown rule id, an account id that does
   not belong to the rule, or a job without the `id-token` permission set to `write`. Read the
   Action's log.
-- `ANTHROPIC_API_KEY` in the job stops the Action before any request. The Anthropic TypeScript
-  SDK, given both that and `ANTHROPIC_AUTH_TOKEN`, uses the API key, which would then be sent to
-  ERPC AI. The Action sees the workflow's `env`, the job's `env`, its own step's `env` and what earlier
-  steps wrote to the job's environment; it cannot see a later step's own `env`. Keep the API key
-  out of the job.
+- `ANTHROPIC_API_KEY` in the job stops the Action before any request. That is the one case it
+  can see: it reads the workflow's `env`, the job's `env`, its own step's `env` and what earlier
+  steps wrote to the job's environment, not a later step's own `env`, a key under another name or
+  a key passed in code. The Action makes ERPC AI the default base URL of every later step, and the
+  Anthropic TypeScript SDK sends a key it holds, from the environment or given in code, to that
+  base URL. So no Anthropic API key, however it is passed, belongs in a job that runs the Action:
+  keep it out of the job and say so when asked for a workflow that mixes the two.
 
 ## Secrets and long jobs
 

@@ -455,8 +455,11 @@ pub(crate) fn recipe(sent: &NewRule, made: &Rule, version: &str) -> Result<Strin
         format!("        {ACCOUNT_ID_INPUT}"),
         String::new(),
         "The steps after that one get ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN, which the \
-         Anthropic SDKs read, and ERPC_AI_TOKEN for the job's own calls to ERPC AI. Do not set \
-         ANTHROPIC_API_KEY in that job: the Action stops when it sees one."
+         Anthropic SDKs read, and ERPC_AI_TOKEN for the job's own calls to ERPC AI. Do not use an \
+         Anthropic API key in that job, however it is passed (in the environment, under another \
+         variable name, or in code): every later step's default base URL is ERPC AI, so the key \
+         would go there. The Action stops only when ANTHROPIC_API_KEY is set in its own \
+         environment."
             .to_owned(),
         "This command edits no file. Commit and push the workflow file to the branch before a \
          run: a run uses the file as it is there."
@@ -2279,15 +2282,30 @@ mod tests {
         ] {
             assert!(text.contains(line), "{line}\n{text}");
         }
-        let key = text
-            .lines()
-            .filter(|l| l.contains("ANTHROPIC_API_KEY"))
-            .count();
-        assert!(key >= 1, "it says not to set the API key\n{text}");
         assert_the_pinned_step_is_the_only_one(&text, "1.2.3");
         // No URL: the Action holds them.
         assert!(!text.contains("http"), "{text}");
         assert!(!text.contains('\u{1b}'), "{text}");
+    }
+
+    /// The Action writes `ANTHROPIC_BASE_URL` for every later step, so a key a
+    /// later client holds goes to ERPC AI whatever it is called or however it
+    /// reaches the client. The Action stops on one variable only.
+    #[test]
+    fn the_recipe_says_no_anthropic_api_key_belongs_in_that_job_however_it_is_passed() {
+        let text = recipe(&sent(), &made_rule(), "1.2.3").expect("a recipe");
+        for part in [
+            "Do not use an Anthropic API key in that job, however it is passed",
+            "in the environment, under another variable name, or in code",
+            "every later step's default base URL is ERPC AI",
+            "stops only when ANTHROPIC_API_KEY is set in its own environment",
+        ] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        assert!(
+            !text.contains("Do not set ANTHROPIC_API_KEY"),
+            "the name alone is the narrow wording\n{text}"
+        );
     }
 
     #[test]
