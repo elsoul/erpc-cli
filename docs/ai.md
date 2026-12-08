@@ -23,8 +23,11 @@ cursor on "Stop". Its tools that read your account pass on only the fields
 SECURITY.md lists.
 
 It can also run commands on your own computer, and what any command prints
-goes to the assistant, logs included, with only the values of `api-key=`,
-`api_key=`, `apikey=` and `token=` parameters hidden. Commands that only look run at once; any other is shown word
+goes to the assistant, logs included. Secrets of the kinds listed in the
+module doc of `crates/erpc-ai/src/secrets.rs` are masked first, and the
+assistant is sent REDACTED where they were; a secret in any other form goes
+as it is.
+Commands that only look run at once; any other is shown word
 for word and asks each time. You may allow that exact command, or every
 command, scripts included, behind a second question. Once every command is
 allowed, until erpc ai ends or `/new` (or `/clear`) starts a new
