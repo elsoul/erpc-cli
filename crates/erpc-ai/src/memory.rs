@@ -116,7 +116,7 @@ fn refused(text: &str) -> Option<&'static str> {
         .split(|c: char| c.is_whitespace() || "\"'`()[]{}<>,;".contains(c))
         .filter(|w| !w.is_empty())
         .collect();
-    if words.iter().any(|w| token_shaped(w)) {
+    if words.iter().any(|w| crate::secrets::token_shaped(w)) {
         return Some("it holds something that looks like a token or an API key");
     }
     // A recovery phrase: twelve or more short lowercase words in a row.
@@ -141,39 +141,6 @@ fn password_shaped(word: &str) -> bool {
     let digits = word.chars().any(|c| c.is_ascii_digit());
     let symbols = word.chars().any(|c| "!@#$%^&*+=?~|<>".contains(c));
     word.chars().count() >= 6 && letters && (digits || symbols)
-}
-
-/// Prefixes that well-known services put on their secret tokens.
-const TOKEN_PREFIXES: [&str; 12] = [
-    "ghp_",
-    "gho_",
-    "ghu_",
-    "ghs_",
-    "github_pat_",
-    "glpat-",
-    "sk-",
-    "sk_live_",
-    "rk_live_",
-    "xoxb-",
-    "xoxp-",
-    "AKIA",
-];
-
-/// Whether `word` looks like a token: a known secret prefix followed by
-/// enough characters, or a UUID (as ERPC API keys are).
-fn token_shaped(word: &str) -> bool {
-    if TOKEN_PREFIXES
-        .iter()
-        .any(|p| word.starts_with(p) && word.len() >= p.len() + 16)
-    {
-        return true;
-    }
-    let parts: Vec<&str> = word.split('-').collect();
-    parts.len() == 5
-        && parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
-        && parts
-            .iter()
-            .all(|p| p.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 impl Memory {

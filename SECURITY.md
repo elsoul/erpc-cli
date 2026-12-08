@@ -357,10 +357,10 @@ ERPC's documentation (`read_skill`), asks the person to choose
   and runs without asking (`journalctl`, `docker logs`, `systemctl status`
   among them, so whatever a service logged), one the person said yes to,
   or any command once the person allowed every command for the
-  conversation. The only thing hidden is the value of each `api-key=`,
-  `api_key=`, `apikey=` and `token=` parameter (`redacted` in
-  `crates/erpc-ai/src/commands.rs`). A command that prints a key file, a
-  password or a secret under another name hands it to the model. Once every
+  conversation. Every tool's result and error is masked first by the
+  rules in the module doc of `crates/erpc-ai/src/secrets.rs`, which list
+  all it recognises. A secret in any other form, a key file in a format
+  not listed there for one, goes to the model as it is. Once every
   command is allowed, nothing is asked before a command runs, including one
   that spends money or changes a server when given `--yes`, until erpc ai
   ends or a new conversation starts (`/new`, `/clear`).
