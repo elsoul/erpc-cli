@@ -65,9 +65,10 @@
 //!      `{ , ( [ " ' : > <`. Anywhere else in a line it counts as a label,
 //!      unless it is a plural (ending in `s`, but not `ss`) or comes after
 //!      the word the, a, an, this, that, its, their or our, standing on its
-//!      own after a space or at the start of the line.
-//!    - A name and separator inside another name's value are read too, and
-//!      so is a `--name value` inside another's value.
+//!      own after a space or tab or at the start of the line.
+//!    - A name and separator inside another name's value are read too,
+//!      except inside a value that is inside no other and ends at its own
+//!      closing quote or bracket or the end of its line.
 //!
 //!    **Values that are left.** An empty value is left, and so is one
 //!    already `REDACTED`. So is an unquoted value that is `true`, `false`,
@@ -361,15 +362,26 @@ fn named_values(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
     let mut spans = Vec::new();
     let mut i = 0;
+    // The end of the furthest value found so far: a separator before it is
+    // inside a value.
+    let mut covered = 0;
     while i < bytes.len() {
-        // Every separator is read, one inside a value too, so a second
-        // name and value that start inside the first are not skipped.
         if matches!(bytes[i], b'=' | b':')
-            && let Some(span) = named_value(text, i)
+            && let Some((start, end, open)) = named_value(text, i)
         {
-            spans.push(span);
+            spans.push((start, end));
+            // A value that a stop character ends (`password=secret="a b"`)
+            // may hold the start of a second name and value, so the
+            // separators inside it are read too, and inside what they find.
+            // A closed value (quoted, bracketed or the rest of its line)
+            // that is inside no other is skipped: read inside, its closing
+            // quote would open a value that runs on past it.
+            let skip = !open && i >= covered;
+            covered = covered.max(end);
+            i = if skip { end } else { i + 1 };
+        } else {
+            i += 1;
         }
-        i += 1;
     }
     spans
 }
@@ -399,8 +411,10 @@ fn spans_masked(text: &str, mut spans: Vec<(usize, usize)>) -> String {
 
 /// The span of the value after the separator at `sep`, when the name
 /// before it is a secret's and the value is not empty, nothing, or a yes
-/// or a no. The scheme of an authorization (`Bearer`, `Basic`) is kept.
-fn named_value(text: &str, sep: usize) -> Option<(usize, usize)> {
+/// or a no, and whether the value is open: ended by a stop character, not
+/// by its own closing quote or bracket or by the end of its line. The
+/// scheme of an authorization (`Bearer`, `Basic`) is kept.
+fn named_value(text: &str, sep: usize) -> Option<(usize, usize, bool)> {
     let bytes = text.as_bytes();
     let next = bytes.get(sep + 1).copied();
     let arrow = bytes[sep] == b'=' && next == Some(b'>');
@@ -459,21 +473,24 @@ fn named_value(text: &str, sep: usize) -> Option<(usize, usize)> {
     // (`Admin password: x`, `GENERATED ROOT PASSWORD: x`), unless it is
     // prose: a plural ("API keys are secrets: never ask") or a name after
     // an article ("everything but the key: once").
-    if bytes[sep] == b':'
+    let label = bytes[sep] == b':'
         && !quoted
         && !whole_line
-        && !before.ends_with(['{', ',', '(', '[', '"', '\'', ':', '>', '<'])
-        && (plural(name) || after_an_article(before))
-    {
+        && !before.ends_with(['{', ',', '(', '[', '"', '\'', ':', '>', '<']);
+    if label && (plural(name) || after_an_article(before)) {
         return None;
     }
+    // A label that the letters at the end of a word (`node-a`) once made
+    // prose was read inside, value and all: it stays open, so nothing read
+    // then is skipped now.
+    let once_prose = label && ends_in_article_letters(before);
 
     let mut v = sep + if arrow { 2 } else { 1 };
     while v < bytes.len() && matches!(bytes[v], b' ' | b'\t') {
         v += 1;
     }
     if let Some(end) = spanning_value(text, v, line_at, bytes[sep]) {
-        return Some((v, end));
+        return Some((v, end, false));
     }
     let quote = match (bytes.get(v), bytes.get(v + 1)) {
         (Some(b'\\'), Some(b'"')) => Some("\\\""),
@@ -486,17 +503,21 @@ fn named_value(text: &str, sep: usize) -> Option<(usize, usize)> {
     if authorization(name) {
         v = past_scheme(text, v);
     }
-    let end = match (quote, opened) {
-        (Some(q), _) => closing_quote(text, v, q, true),
-        (None, Some(q)) => closing_quote(text, v, q, false),
-        (None, None) if whole_line => line_end(text, v),
+    let (end, open) = match (quote, opened) {
+        (Some(q), _) => (closing_quote(text, v, q, true), false),
+        (None, Some(q)) => (closing_quote(text, v, q, false), false),
+        (None, None) if whole_line => (line_end(text, v), false),
         // A value that starts with a bracket and goes on after it.
-        (None, None) if matches!(bytes.get(v), Some(b'{' | b'[')) => bytes[v..]
-            .iter()
-            .position(u8::is_ascii_whitespace)
-            .map_or(bytes.len(), |n| v + n),
-        (None, None) => value_end(bytes, v),
+        (None, None) if matches!(bytes.get(v), Some(b'{' | b'[')) => (
+            bytes[v..]
+                .iter()
+                .position(u8::is_ascii_whitespace)
+                .map_or(bytes.len(), |n| v + n),
+            false,
+        ),
+        (None, None) => (value_end(bytes, v), true),
     };
+    let open = open || once_prose;
     let value = &text[v..end];
     let nothing = ["true", "false", "null", "yes", "no", "none", "~"];
     // Unquoted, a value with no letter or digit (`**`, `********`) is
@@ -509,17 +530,29 @@ fn named_value(text: &str, sep: usize) -> Option<(usize, usize)> {
     {
         return None;
     }
-    Some((v, end))
+    Some((v, end, open))
 }
 
 /// Whether `before` ends in the word the, a, an, this, that, its, their or
-/// our, standing on its own after a space or at the start: the `a` of
-/// `node-a` or `4a` is not one.
+/// our, standing on its own after a space or tab or at the start: the `a`
+/// of `node-a` or `4a` is not one.
 fn after_an_article(before: &str) -> bool {
     const ARTICLES: [&str; 8] = ["the", "a", "an", "this", "that", "its", "their", "our"];
     before
         .split_ascii_whitespace()
         .next_back()
+        .is_some_and(|w| ARTICLES.iter().any(|a| w.eq_ignore_ascii_case(a)))
+}
+
+/// Whether the last run of letters in `before` is the, a, an, this, that,
+/// its, their or our, wherever it stands: the article test before the
+/// article had to be a word of its own, kept only so that what it left to
+/// be read is still read.
+fn ends_in_article_letters(before: &str) -> bool {
+    const ARTICLES: [&str; 8] = ["the", "a", "an", "this", "that", "its", "their", "our"];
+    before
+        .rsplit(|c: char| !c.is_ascii_alphabetic())
+        .find(|w| !w.is_empty())
         .is_some_and(|w| ARTICLES.iter().any(|a| w.eq_ignore_ascii_case(a)))
 }
 
@@ -807,9 +840,8 @@ fn long_flags(text: &str) -> Vec<(usize, usize)> {
         if value.is_empty() || value == MASK || path || value.starts_with(['-', '<', '$']) {
             continue;
         }
-        // `i` stays just past this `--`, so a `--name value` inside the
-        // value is read too.
         spans.push((v, end));
+        i = end;
     }
     spans
 }
@@ -1531,14 +1563,33 @@ mod tests {
                 "x password=secret={a b} y".into(),
                 format!("x password={MASK} y"),
             ),
-            // `--name value` inside another's value.
-            (
-                "x --token \"a --password \"Zq9 b\" y".into(),
-                format!("x --token {MASK} y"),
-            ),
         ];
         for (text, want) in masked {
             assert_eq!(printed(&text), want, "{text}");
+        }
+        // 4. A closed value: a name and separator inside it are not read,
+        // so what follows its closing quote is kept, on a second pass too.
+        let closed: Vec<(String, String)> = vec![
+            (
+                "password_prompt: 'Password:'\nretries: 3\n".into(),
+                format!("password_prompt: '{MASK}'\nretries: 3\n"),
+            ),
+            (
+                "x password=\"key={\" rest\nmore\n".into(),
+                format!("x password=\"{MASK}\" rest\nmore\n"),
+            ),
+            (
+                "SECRET=\"one\ntoken=abc\" && echo done\nnext\n".into(),
+                format!("SECRET=\"{MASK}\" && echo done\nnext\n"),
+            ),
+            (
+                "x --token \"a --password \" then \"z\" end".into(),
+                format!("x --token {MASK} then \"z\" end"),
+            ),
+        ];
+        for (text, want) in closed {
+            assert_eq!(printed(&text), want, "{text}");
+            assert_eq!(printed(&printed(&text)), want, "twice: {text}");
         }
         let kept = [
             // 2. Fewer than 32 numbers, or one above 255.
