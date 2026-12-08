@@ -20,8 +20,9 @@ whose version has no entry below.
   masks is masked as well. Rule 5 also reads a `Bearer` credential that
   starts inside another, and rule 6 a URL that starts inside another's
   authority. Rule 4 reads a name and value that start inside another
-  name's value, unless that value ends at its own closing quote or
-  bracket or the end of its line. A label
+  name's value, unless that value is inside no other and is quoted, a
+  whole bracketed value, the lines under its name or the rest of its
+  line; what it finds there ends at its line. A label
   counts as prose after an article only when the article is a word of its
   own, so a name such as `node-a` before a label no longer leaves its
   value. The module doc gives the order the rules run in.

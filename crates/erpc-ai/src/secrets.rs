@@ -65,10 +65,12 @@
 //!      `{ , ( [ " ' : > <`. Anywhere else in a line it counts as a label,
 //!      unless it is a plural (ending in `s`, but not `ss`) or comes after
 //!      the word the, a, an, this, that, its, their or our, standing on its
-//!      own after a space or tab or at the start of the line.
+//!      own after whitespace or at the start of the line.
 //!    - A name and separator inside another name's value are read too,
-//!      except inside a value that is inside no other and ends at its own
-//!      closing quote or bracket or the end of its line.
+//!      except inside a value that is inside no other and is quoted, a
+//!      whole `{…}` or `[…]`, the lines under its name, or the rest of its
+//!      line. A value found inside another stops at the end of its line at
+//!      the latest.
 //!
 //!    **Values that are left.** An empty value is left, and so is one
 //!    already `REDACTED`. So is an unquoted value that is `true`, `false`,
@@ -365,18 +367,34 @@ fn named_values(text: &str) -> Vec<(usize, usize)> {
     // The end of the furthest value found so far: a separator before it is
     // inside a value.
     let mut covered = 0;
+    // Where the reading before values were read inside would be: it went
+    // on past each value it found, and found none under a label the
+    // earlier article test made prose.
+    let mut read_before = 0;
     while i < bytes.len() {
         if matches!(bytes[i], b'=' | b':')
-            && let Some((start, end, open)) = named_value(text, i)
+            && let Some((start, end, stopped, once_prose)) = named_value(text, i)
         {
-            spans.push((start, end));
-            // A value that a stop character ends (`password=secret="a b"`)
-            // may hold the start of a second name and value, so the
-            // separators inside it are read too, and inside what they find.
-            // A closed value (quoted, bracketed or the rest of its line)
-            // that is inside no other is skipped: read inside, its closing
-            // quote would open a value that runs on past it.
-            let skip = !open && i >= covered;
+            let read_then = i >= read_before;
+            // A value found where that reading never went (inside another
+            // value, `password=secret="a b"`) ends at its line: the stop
+            // character before it may be the closing quote of a string
+            // around the value, which would open a value running on past it.
+            let end = if read_then {
+                end
+            } else {
+                end.min(text[i..].find('\n').map_or(text.len(), |n| i + n))
+            };
+            if start < end {
+                spans.push((start, end));
+            }
+            if read_then && !once_prose {
+                read_before = end;
+            }
+            // A closed value (quoted, a whole bracket, a block under its
+            // name or the rest of its line) that is inside no other is
+            // skipped; other values are read inside.
+            let skip = !stopped && !once_prose && i >= covered;
             covered = covered.max(end);
             i = if skip { end } else { i + 1 };
         } else {
@@ -411,10 +429,11 @@ fn spans_masked(text: &str, mut spans: Vec<(usize, usize)>) -> String {
 
 /// The span of the value after the separator at `sep`, when the name
 /// before it is a secret's and the value is not empty, nothing, or a yes
-/// or a no, and whether the value is open: ended by a stop character, not
-/// by its own closing quote or bracket or by the end of its line. The
+/// or a no; whether a stop character ends the value (it is not quoted, a
+/// whole bracketed value, a block under its name or the rest of its
+/// line); and whether the earlier article test made the name prose. The
 /// scheme of an authorization (`Bearer`, `Basic`) is kept.
-fn named_value(text: &str, sep: usize) -> Option<(usize, usize, bool)> {
+fn named_value(text: &str, sep: usize) -> Option<(usize, usize, bool, bool)> {
     let bytes = text.as_bytes();
     let next = bytes.get(sep + 1).copied();
     let arrow = bytes[sep] == b'=' && next == Some(b'>');
@@ -490,7 +509,7 @@ fn named_value(text: &str, sep: usize) -> Option<(usize, usize, bool)> {
         v += 1;
     }
     if let Some(end) = spanning_value(text, v, line_at, bytes[sep]) {
-        return Some((v, end, false));
+        return Some((v, end, false, once_prose));
     }
     let quote = match (bytes.get(v), bytes.get(v + 1)) {
         (Some(b'\\'), Some(b'"')) => Some("\\\""),
@@ -503,21 +522,21 @@ fn named_value(text: &str, sep: usize) -> Option<(usize, usize, bool)> {
     if authorization(name) {
         v = past_scheme(text, v);
     }
-    let (end, open) = match (quote, opened) {
+    let (end, stopped) = match (quote, opened) {
         (Some(q), _) => (closing_quote(text, v, q, true), false),
         (None, Some(q)) => (closing_quote(text, v, q, false), false),
         (None, None) if whole_line => (line_end(text, v), false),
-        // A value that starts with a bracket and goes on after it.
+        // A value that starts with a bracket and goes on after it: a space
+        // ends it, so it is open.
         (None, None) if matches!(bytes.get(v), Some(b'{' | b'[')) => (
             bytes[v..]
                 .iter()
                 .position(u8::is_ascii_whitespace)
                 .map_or(bytes.len(), |n| v + n),
-            false,
+            true,
         ),
         (None, None) => (value_end(bytes, v), true),
     };
-    let open = open || once_prose;
     let value = &text[v..end];
     let nothing = ["true", "false", "null", "yes", "no", "none", "~"];
     // Unquoted, a value with no letter or digit (`**`, `********`) is
@@ -530,12 +549,12 @@ fn named_value(text: &str, sep: usize) -> Option<(usize, usize, bool)> {
     {
         return None;
     }
-    Some((v, end, open))
+    Some((v, end, stopped, once_prose))
 }
 
 /// Whether `before` ends in the word the, a, an, this, that, its, their or
-/// our, standing on its own after a space or tab or at the start: the `a`
-/// of `node-a` or `4a` is not one.
+/// our, standing on its own after whitespace or at the start: the `a` of
+/// `node-a` or `4a` is not one.
 fn after_an_article(before: &str) -> bool {
     const ARTICLES: [&str; 8] = ["the", "a", "an", "this", "that", "its", "their", "our"];
     before
@@ -1586,10 +1605,37 @@ mod tests {
                 "x --token \"a --password \" then \"z\" end".into(),
                 format!("x --token {MASK} then \"z\" end"),
             ),
+            // Inside a value a stop character ends, what is found ends at
+            // its line.
+            (
+                "echo \"x password=secret=\"\nretries: 3\nok\n".into(),
+                format!("echo \"x password={MASK}\"\nretries: 3\nok\n"),
+            ),
+            (
+                "log: \"x password=key={\" then\nmore\n".into(),
+                format!("log: \"x password={MASK}\nmore\n"),
+            ),
         ];
         for (text, want) in closed {
             assert_eq!(printed(&text), want, "{text}");
             assert_eq!(printed(&printed(&text)), want, "twice: {text}");
+        }
+        // 4. Nothing that 0.1.0-rc.11 masked goes out: a label the earlier
+        // article test made prose, with a triple-quoted value or a block
+        // under it, and a second value inside a bracket-led one.
+        for text in [
+            "[node-a] password: \"\"\"abc key='x\"\"\" Zq9tail' more",
+            "[node-a] password:\n  abc key='x\nZq9tail' more\nnext",
+            "[node-a] password: |\n  abc key='x\nZq9tail' more\nnext",
+            "x password={a}secret=\"b Zq9tail\" more",
+            "x password=[a]token={b Zq9tail} more",
+            "[node-a] password: 'x token=\"a' Zq9tail\" y",
+            "[node-a] password: \"a token=\"Zq9tail c\" d\nmore\n",
+            "x password=secret='a token=\"b' Zq9tail\" y",
+            "[node-a] key:[a]secret=\"b \n  Zq9tail more",
+            "x passwordLabel= password: token={b \"\n  Zq9tail\"\"\"\n  x\nnext",
+        ] {
+            assert!(!printed(text).contains("Zq9tail"), "{text}");
         }
         let kept = [
             // 2. Fewer than 32 numbers, or one above 255.
