@@ -429,8 +429,8 @@ bad.update({
     "Windows job falls back to the runner": mutated(
         CI, WIN_ROUTE_END, "        && vars.CI_SELF_HOSTED_WINDOWS\n        || vars.CI_SELF_HOSTED_WINDOWS\n"),
     "a job without a matrix routed to Windows": mutated(
-        CI, "  clippy:\n    name: clippy\n    runs-on: ubuntu-latest\n",
-        "  clippy:\n    name: clippy\n    runs-on: >-\n      ${{\n"
+        CI, "  fmt:\n    name: rustfmt\n    runs-on: ubuntu-latest\n",
+        "  fmt:\n    name: rustfmt\n    runs-on: >-\n      ${{\n"
             "        vars.CI_SELF_HOSTED_WINDOWS != ''\n"
             "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
             "        && vars.CI_SELF_HOSTED_WINDOWS || 'ubuntu-latest'\n      }}\n"),

@@ -24,29 +24,29 @@ env:
   CARGO_INCREMENTAL: "0"
   RUSTFLAGS: "-D warnings"
 
-# Only the jobs the self-hosted runners make much faster go to them: the
-# test job (Linux, macOS and Windows) and the worker agents' macOS leg, each
-# two to four times faster there than on GitHub's images. clippy, the play
-# harnesses and the bash 3.2 gates gain a minute or two there, and in the
-# merge queue, which builds up to five entries at once, they kept the
-# runners busy while the test jobs waited, so they run on GitHub-hosted
-# runners (decided 2026-12-08).
+# Of this workflow's jobs, only those the self-hosted runners make much
+# faster go to them: the test job (Linux, macOS and Windows) and the worker
+# agents' macOS leg, each two to four times faster there than on GitHub's
+# images. clippy, the play harnesses and the bash 3.2 gates finish at most
+# a few minutes sooner there, and in the merge queue, which builds up to
+# five entries at once, they kept the runners busy while the test jobs
+# waited, so they run on GitHub-hosted runners (decided 2026-12-08).
 #
 # test (ubuntu-latest) runs on the repository's self-hosted Linux runners
 # when the repository variable CI_SELF_HOSTED_LINUX names their label, and
-# only for code from this repository. Pull requests here are opened only by its maintainers and by
-# the agents and bots they run (decided 2026-12-06), so the merge queue
-# (merge_group) and the maintenance agent's App (elsoul-maintenance-bot,
-# maintenance-fix/ branches) run there too. A pull request from a fork stays
-# on GitHub-hosted runners until a maintainer enqueues it: the merge queue
-# counts as this repository's code, so a queued fork's change, like any
-# change once merged, runs on the self-hosted runners. Dependabot's and
-# Renovate's pull request runs (as the actor, the triggering actor, the
-# sender or the pull request's author, or a dependabot/ or renovate/ branch)
-# stay on GitHub-hosted runners because the Linux runners' job-started hook
-# refuses them and ends them before their first step; the hook refuses a
-# fork's jobs too. Their merge queue runs do go to the Linux runners, whose
-# hook accepts merge queue runs.
+# only for code from this repository. Pull requests here are opened only by
+# its maintainers and by the agents and bots they run (decided 2026-12-06),
+# so the merge queue (merge_group) and the maintenance agent's App
+# (elsoul-maintenance-bot, maintenance-fix/ branches) run there too. A pull
+# request from a fork stays on GitHub-hosted runners until a maintainer
+# enqueues it: the merge queue counts as this repository's code, so a queued
+# fork's change, like any change once merged, runs on the self-hosted
+# runners. Dependabot's and Renovate's pull request runs (as the actor, the
+# triggering actor, the sender or the pull request's author, or a
+# dependabot/ or renovate/ branch) stay on GitHub-hosted runners because the
+# Linux runners' job-started hook refuses them and ends them before their
+# first step; the hook refuses a fork's jobs too. Their merge queue runs do
+# go to the Linux runners, whose hook accepts merge queue runs.
 #
 # This routing is not a guard: a fork's pull request can rewrite runs-on. A
 # run from an outside contributor's fork waits for a maintainer's approval,
@@ -64,9 +64,9 @@ env:
 # The macOS legs of the test and worker-agents jobs run on the elsoul
 # self-hosted macOS runner (Mac mini, labels self-hosted, macOS, ARM64) when
 # the code is this repository's: the merge queue and every bot's run
-# included. The bash 3.2 gates stay on macos-latest, whose /bin/bash is
-# also 3.2. A fork's pull request stays on
-# the GitHub-hosted image the job names until it is enqueued. Setting the
+# included. The bash 3.2 gates run on macos-latest, whose /bin/bash is
+# also 3.2. A fork's pull request stays on the GitHub-hosted image the job
+# names until it is enqueued. Setting the
 # repository variable CI_MACOS_GITHUB_HOSTED to `true` sends them all back
 # (the machine is on site only; use it when the runner is down). The release
 # build itself (release.yml, generated) cannot read a variable: see
