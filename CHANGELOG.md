@@ -12,6 +12,14 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Changed
+
+- serde, serde_core and serde_derive 1.0.229 were yanked on crates.io.
+  The workspace lock goes back to 1.0.228, the newest release at least
+  14 days old. The Worker templates' locks go on to 1.0.230, since
+  solana-rpc-client 4.4.1 needs 1.0.229 or later; this is an exception
+  to the 14-day rule, recorded in the templates' PROVENANCE.md.
+
 ## [0.1.0-rc.11] - 2026-12-08
 
 ### Added
