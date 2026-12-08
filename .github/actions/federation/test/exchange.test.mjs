@@ -192,10 +192,11 @@ test("the exchange goes to the constant endpoint with exactly four keys, and the
   assert.equal(asked.url.searchParams.get("api-version"), "2.0", "the runner's own parameters are kept");
   assert.equal(asked.headers.authorization, "Bearer runner-request-token");
 
-  assert.deepEqual(
-    w.seen.filter((href) => href.startsWith(CONSTANT_ORIGIN)),
-    [CONSTANT_EXCHANGE_URL],
-  );
+  // Every request there was, in order: the runner's identity-token URL with
+  // the audience replaced, then the constant exchange URL, and no other.
+  const identityRequest = new URL(oidcUrl);
+  identityRequest.searchParams.set("audience", "https://ai.erpc.global");
+  assert.deepEqual(w.seen, [identityRequest.href, CONSTANT_EXCHANGE_URL]);
   assert.equal(w.requests.exchange.length, 1);
   const sent = w.requests.exchange[0];
   assert.equal(sent.method, "POST");

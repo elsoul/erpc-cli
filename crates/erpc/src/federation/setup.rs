@@ -2343,7 +2343,8 @@ mod tests {
 
     #[test]
     fn what_the_account_answers_is_not_put_in_a_command_unless_it_is_what_it_should_be() {
-        for account in [
+        // An answer is named by its place in this list, never by its text.
+        for (n, answer) in [
             "42; rm -rf ~",
             "$(id)",
             "",
@@ -2354,16 +2355,25 @@ mod tests {
             "0",
             "01",
             "12345678901",
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let mut made = made_rule();
-            made.organization_id = account.to_owned();
-            let e = recipe(&sent(), &made, "1.2.3").expect_err(account);
-            assert_eq!(e.code, Code::Failed, "{account}");
+            made.organization_id = answer.to_owned();
+            // Not `expect_err`: a recipe that was made would be printed, answer and all.
+            let Err(e) = recipe(&sent(), &made, "1.2.3") else {
+                panic!("answer {n} is put in a command");
+            };
+            assert_eq!(e.code, Code::Failed, "answer {n}");
             assert!(
                 e.message.contains(ID) && e.message.contains("was created"),
-                "{e}"
+                "the error for answer {n} names the rule and says it was created"
             );
-            assert!(!e.message.contains(account) || account.is_empty(), "{e}");
+            assert!(
+                !e.message.contains(answer) || answer.is_empty(),
+                "the error for answer {n} repeats the answer"
+            );
         }
         let mut made = made_rule();
         made.id = "erpcfr_x; echo".to_owned();

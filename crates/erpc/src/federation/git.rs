@@ -352,13 +352,18 @@ mod tests {
         let url = web(&format!("{USERINFO}@gitlab.com/octo-org/octo-repo.git"));
         let remotes = [remote("origin", &url)];
         let error = pick_remote(&remotes).expect_err("not on github.com");
-        for shown in [
-            format!("{error:?}"),
-            format!("{remotes:?}"),
-            format!("{:?}", remotes[0]),
+        // A failure names the part of the URL and the output, never the text.
+        for (output, shown) in [
+            ("the error's Debug", format!("{error:?}")),
+            ("the remote list's Debug", format!("{remotes:?}")),
+            ("the remote's Debug", format!("{:?}", remotes[0])),
         ] {
-            for secret in ["sekrit-user", "sekrit-pass", "gitlab.com"] {
-                assert!(!shown.contains(secret), "{secret} in {shown}");
+            for (part, text) in [
+                ("the user name", "sekrit-user"),
+                ("the password", "sekrit-pass"),
+                ("the host", "gitlab.com"),
+            ] {
+                assert!(!shown.contains(text), "{part} of the URL is in {output}");
             }
         }
         assert_eq!(error, RemoteError::NotGithub("origin".to_owned()));
@@ -367,7 +372,10 @@ mod tests {
             &format!("https://{USERINFO}@github.com/octo-org/octo-repo.git"),
         )]);
         let shown = format!("{ok:?}");
-        assert!(!shown.contains("sekrit"), "{shown}");
+        assert!(
+            !shown.contains("sekrit"),
+            "a part of the URL is in the Debug of a picked remote"
+        );
         assert_eq!(ok, Ok(Picked::One(on("origin", "octo-org", "octo-repo"))));
     }
 
