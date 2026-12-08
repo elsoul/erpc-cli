@@ -49,9 +49,10 @@ whose version has no entry below.
   module doc of `crates/erpc-ai/src/secrets.rs`: private key blocks,
   keypair arrays, a line holding only a recovery phrase, values under the
   names listed there, `Bearer` credentials, URL passwords, tokens with a
-  known prefix and UUIDs (which is what ERPC API keys are), and still
-  masks the `api-key`, `api_key`, `apikey` and `token` parameters as far
-  as it did before, when only those, in a command's output, were masked.
+  known prefix and UUIDs (which is what ERPC API keys are). The `api-key`,
+  `api_key`, `apikey` and `token` parameters, the only ones masked before
+  (in a command's output), are still masked as far as they were, except
+  when the value is `true`, `false`, `null`, `yes`, `no`, `none` or `~`.
   The model and the person see REDACTED in their place, and the model is
   told what it means.
 - The Ansible that `erpc` installs on a node is now ansible 12.3.0

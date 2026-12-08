@@ -214,8 +214,10 @@ fn id_field(name: &str) -> bool {
 fn masked(text: &str) -> String {
     let text = private_key_blocks(text);
     let text = keypair_arrays(&text);
-    let text = named_values(&text);
+    // Rule 9 first: a value rule 4 ends at a brace may hold one of its keys
+    // (`password=token=a}b`), which rule 4 would leave half behind.
     let text = old_parameters(&text);
+    let text = named_values(&text);
     let text = long_flags(&text);
     let text = bearer_credentials(&text);
     let text = url_passwords(&text);
@@ -1411,11 +1413,15 @@ mod tests {
                 "run PASSWORD=ab12,cd34".into(),
                 format!("run PASSWORD={MASK},cd34"),
             ),
-            // 9. The parameters masked before this filter, as far as they were.
+            // 9. The parameters masked before this filter, apart from the words it leaves.
             ("x ?TOKEN=9}Q7xK y".into(), format!("x ?TOKEN={MASK} y")),
             ("x token=!@#%^* y".into(), format!("x token={MASK} y")),
             ("x api_key=**** y".into(), format!("x api_key={MASK} y")),
             ("token==Q7xK".into(), format!("token={MASK}")),
+            (
+                "x password=token=a}Q7xK y".into(),
+                format!("x password={MASK} y"),
+            ),
             // 5. to 8.
             (
                 "sent Bearer abcdefghijkl".into(),
