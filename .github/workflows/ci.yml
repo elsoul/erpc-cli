@@ -150,6 +150,63 @@ jobs:
         working-directory: maintenance
         run: npm test
 
+  # The federation Action's tests (.github/actions/federation). Not a Rust
+  # job: like `maintenance` it runs on every change and `result` needs it, so
+  # the merge queue and every pull request wait for it. The unit tests run
+  # against loopback fakes and never reach a real host.
+  #
+  # The last three steps run the Action itself with ANTHROPIC_API_KEY set and
+  # expect the step to fail. That cannot tell an Action that failed to load
+  # from the Action's own stop, because both fail the step, and the step
+  # after it runs main.mjs under actions/setup-node, not under the runner's
+  # `using: node24`. What it checks is that the entry file stops on the API
+  # key. The only evidence that the runner loaded the Action is the Action's
+  # own `::error::` line in the first of the three steps' log. The job has no
+  # `id-token: write` (the workflow grants `contents: read`), so no exchange
+  # could happen even if that stop broke.
+  federation-action:
+    name: federation action tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Test
+        run: node --test --test-concurrency=1 '.github/actions/federation/test/*.test.mjs'
+      - name: Run the Action with an API key in its environment
+        id: refused
+        uses: ./.github/actions/federation
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: not-a-secret-this-job-only-checks-the-stop
+        with:
+          rule-id: erpcfr_aaaaaaaaaaaaaaaaaaaaaaaaaa
+          account-id: "1"
+      - name: The Action must have failed
+        env:
+          OUTCOME: ${{ steps.refused.outcome }}
+        run: test "$OUTCOME" = failure
+      - name: The entry file must stop on the API key
+        env:
+          ANTHROPIC_API_KEY: not-a-secret-this-job-only-checks-the-stop
+        run: |
+          set +e
+          output=$(node .github/actions/federation/main.mjs 2>&1)
+          status=$?
+          set -e
+          # The runner reads a line that starts with `::` as a command, so the output is
+          # printed between stop-commands lines, which the runner does not act on.
+          stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          printf '::stop-commands::%s\n' "$stop"
+          printf '%s\n' "$output"
+          printf '::%s::\n' "$stop"
+          test "$status" -eq 1
+          printf '%s\n' "$output" | grep -qF 'ANTHROPIC_API_KEY'
+
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
@@ -813,7 +870,7 @@ jobs:
   result:
     name: ci result
     if: ${{ always() }}
-    needs: [changes, maintenance, fmt, clippy, test, ansible, worker-agents, template, template-hello, deny, audit, reuse, secrets, gates-bash32, lockfile-age, zizmor, dist-plan]
+    needs: [changes, maintenance, federation-action, fmt, clippy, test, ansible, worker-agents, template, template-hello, deny, audit, reuse, secrets, gates-bash32, lockfile-age, zizmor, dist-plan]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -196,6 +196,8 @@ def sub(old, new, count=1):
 
 
 mutant("a job dropped from result's needs", sub("needs: [changes, maintenance, ", "needs: [changes, "))
+mutant("the federation Action's tests dropped from result's needs",
+       sub("needs: [changes, maintenance, federation-action, ", "needs: [changes, maintenance, "))
 mutant("result runs on success() only", sub("    if: ${{ always() }}\n    needs: [changes", "    if: ${{ success() }}\n    needs: [changes"))
 mutant("result has no condition", sub("    if: ${{ always() }}\n    needs: [changes", "    needs: [changes"))
 mutant("a needed job sets continue-on-error",
@@ -246,6 +248,8 @@ cases = [
     ("a Rust job skipped on rust=False", ctx(test="skipped"), "False", False),
     ("a non-Rust job skipped", ctx(zizmor="skipped"), "false", False),
     ("the maintenance tests skipped", ctx(maintenance="skipped"), "false", False),
+    ("the federation Action's tests skipped", ctx(federation_action="skipped"), "false", False),
+    ("the federation Action's tests failed", ctx(federation_action="failure"), "false", False),
     ("changes skipped", ctx(changes="skipped"), "false", False),
     ("changes failed", ctx(changes="failure"), "", False),
     ("a Rust job failed", ctx(test="failure"), "false", False),

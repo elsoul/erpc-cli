@@ -399,7 +399,9 @@ credential in exchange for the identity token GitHub issues to that job. Its
 - Tests with loopback fakes, in `.github/actions/federation/test/`, cover the
   request and its audience, the mask coming before the write, the credential
   and the identity token each appearing once in the log, the refusal of a
-  redirect, and the stop on `ANTHROPIC_API_KEY`.
+  redirect, and the stop on `ANTHROPIC_API_KEY`. They run in the
+  `federation action tests` job of `.github/workflows/ci.yml`, which the
+  `ci result` check waits for, so a change that breaks them does not merge.
 
 ### What to report
 
