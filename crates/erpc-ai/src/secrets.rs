@@ -18,7 +18,7 @@
 //! form a rule's words seem to reach (an unusual separator or escape, a
 //! value shaped unlike the examples) may be masked less than described.
 //!
-//! Rules 1 and 2 run first. Rules 4, 5, 6, 7, 8 and 9 then read the same
+//! Rules 1 and 2 run first. Rules 4, 5, 6, 7, 8, 9 and 10 then read the same
 //! text, and what any of them finds is masked, so none hides from another
 //! what it needs. Rules 7, 3 and 8 then read the masked text, in that
 //! order.
@@ -70,7 +70,11 @@
 //!      except inside a value that is inside no other and is quoted, a
 //!      whole `{…}` or `[…]`, the lines under its name, or the rest of its
 //!      line. A value found inside another stops at the end of its line at
-//!      the latest.
+//!      the latest. Under a label right after letters that end in an
+//!      article (`[node-a] password: …`, `4a token: …`), which
+//!      0.1.0-rc.11 read as prose, both exceptions are dropped: its value
+//!      is read inside even when closed, and what is found there is not cut
+//!      at its line.
 //!
 //!    **Values that are left.** An empty value is left, and so is one
 //!    already `REDACTED`. So is an unquoted value that is `true`, `false`,
@@ -132,6 +136,15 @@
 //!    empty, already REDACTED, a lone `\`, or `true`, `false`, `null`,
 //!    `yes`, `no`, `none` or `~`. Apart from those, nothing the earlier
 //!    filter masked goes out now.
+//! 10. **A password a line says was made.** One word that ends a line
+//!     after its last `: ` is masked when the clause right before that
+//!     `: ` (after the last of `, ; { } [ ] ( ) " ' = : |`) holds the
+//!     word `password`, `passwd` or `passphrase` and the word `generated`,
+//!     `temporary` or `random`, in any case, as MySQL prints the temporary
+//!     password it made (`A temporary password is generated for
+//!     root@localhost: <value>`). The word is left when it has no letter or digit, is
+//!     already REDACTED, or is `true`, `false`, `null`, `yes`, `no`, `none`
+//!     or `~`.
 
 use serde_json::Value;
 
@@ -225,7 +238,7 @@ fn id_field(name: &str) -> bool {
 fn masked(text: &str) -> String {
     let text = private_key_blocks(text);
     let text = keypair_arrays(&text);
-    // Rules 4, 5, 6, 7, 8 and 9 and `--name value` read the same text and
+    // Rules 4 to 10 (apart from 3) and `--name value` read the same text and
     // the union of what they find is masked: run one after another, an
     // earlier one would hide from a later one what it needs
     // (`password=token=a}b`, `token={a b}`, `authToken=Bearer x`, a token
@@ -238,6 +251,7 @@ fn masked(text: &str) -> String {
         spans.extend(url_passwords(&text));
         spans.extend(known_token_spans(&text));
         spans.extend(uuid_spans(&text));
+        spans.extend(generated_passwords(&text));
         spans_masked(&text, spans)
     };
     let text = spans_masked(&text, known_token_spans(&text));
@@ -573,6 +587,56 @@ fn ends_in_article_letters(before: &str) -> bool {
         .rsplit(|c: char| !c.is_ascii_alphabetic())
         .find(|w| !w.is_empty())
         .is_some_and(|w| ARTICLES.iter().any(|a| w.eq_ignore_ascii_case(a)))
+}
+
+/// Rule 10: a password a line says was made, as MySQL prints the temporary
+/// password it made (`A temporary password is generated for
+/// root@localhost: <value>`): one word that ends the line after its last
+/// `: `, when the clause right before that `: ` holds the word `password`,
+/// `passwd` or `passphrase` and the word `generated`, `temporary` or
+/// `random`.
+fn generated_passwords(text: &str) -> Vec<(usize, usize)> {
+    const NOTHING: [&str; 7] = ["true", "false", "null", "yes", "no", "none", "~"];
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let body = line.trim_end();
+        let Some(colon) = body.rfind(": ") else {
+            continue;
+        };
+        let value = body[colon + 2..].trim_start();
+        // A made password may start with any character, a bracket too.
+        if value.is_empty()
+            || value == MASK
+            || value.contains(char::is_whitespace)
+            || !value.chars().any(char::is_alphanumeric)
+            || NOTHING.iter().any(|w| value.eq_ignore_ascii_case(w))
+        {
+            continue;
+        }
+        // Only the clause right before the `: ` counts: not words earlier
+        // in the line that a quote, bracket or separator closes.
+        let clause_at = body[..colon]
+            .rfind(|c: char| ",;{}[]()\"'=:|".contains(c))
+            .map_or(0, |n| n + 1);
+        let clause = body[clause_at..colon].to_ascii_lowercase();
+        let words: Vec<&str> = clause
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        let password = words
+            .iter()
+            .any(|w| matches!(*w, "password" | "passwd" | "passphrase"));
+        let made = words
+            .iter()
+            .any(|w| matches!(*w, "generated" | "temporary" | "random"));
+        if password && made {
+            spans.push((start + body.len() - value.len(), start + body.len()));
+        }
+    }
+    spans
 }
 
 /// Whether `name` ends in a plural `s` (not `ss`, as in `pass`).
@@ -1587,6 +1651,26 @@ mod tests {
                 "x password=secret={a b} y".into(),
                 format!("x password={MASK} y"),
             ),
+            // 10. A password a line says was made, as MySQL prints its
+            // temporary password.
+            (
+                "2026-12-08T10:00:00.000Z 1 [Note] A temporary password is generated for root@localhost: Zq9#tmpPw\n".into(),
+                format!("2026-12-08T10:00:00.000Z 1 [Note] A temporary password is generated for root@localhost: {MASK}\n"),
+            ),
+            (
+                "2026-12-08T10:00:00.000000Z 6 [Note] [MY-010454] [Server] A temporary password is generated for root@localhost: k;Lp3#xQ".into(),
+                format!("2026-12-08T10:00:00.000000Z 6 [Note] [MY-010454] [Server] A temporary password is generated for root@localhost: {MASK}"),
+            ),
+            (
+                "[Note] A temporary password is generated for root@localhost: (8l&4qTDT,w5".into(),
+                format!("[Note] A temporary password is generated for root@localhost: {MASK}"),
+            ),
+            // 4. A value under a secret's name in JSON; a count of tokens is
+            // left.
+            (
+                "{\"api_key\": \"x\", \"max_tokens\": 4096}".into(),
+                format!("{{\"api_key\": \"{MASK}\", \"max_tokens\": 4096}}"),
+            ),
         ];
         for (text, want) in masked {
             assert_eq!(printed(&text), want, "{text}");
@@ -1643,6 +1727,20 @@ mod tests {
             assert!(!printed(text).contains("Zq9tail"), "{text}");
         }
         let kept = [
+            // 10. More than one word, nothing, no word saying it was made,
+            // a key that is public.
+            "Set the password: see below",
+            "Enter your password: ",
+            "the password: <your password>",
+            "Passwords: none",
+            "Password expires : never",
+            "best password manager: bitwarden",
+            "Keypair Path: /home/u/.config/solana/id.json",
+            "Token type: Bearer",
+            "Public Key Algorithm: rsaEncryption",
+            "Trading key made for bot: 11111111111111111111111111111111",
+            // 10. Only the clause right before the `: ` counts.
+            "A temporary password was generated, ask admin: bob",
             // 2. Fewer than 32 numbers, or one above 255.
             "[1, 2, 3,\n]",
             // 3. A phrase sharing its line, and 11 words.
@@ -1849,6 +1947,21 @@ mod tests {
             tool_result(error),
             format!("could not reach https://edge.erpc.global?api-key={MASK} (PASSWORD={MASK})")
         );
+    }
+
+    #[test]
+    fn a_made_password_is_masked_whatever_it_starts_with() {
+        // The characters MySQL draws a temporary password from.
+        const DRAWN: &str = ",.-+*;:_!#%&/()=?><qQ1";
+        for first in DRAWN.chars() {
+            let pw = format!("{first}aB3xY7kLm9Q");
+            let line = format!("[Note] A temporary password is generated for root@localhost: {pw}");
+            assert_eq!(
+                printed(&line),
+                format!("[Note] A temporary password is generated for root@localhost: {MASK}"),
+                "a password starting with {first:?}"
+            );
+        }
     }
 
     #[test]

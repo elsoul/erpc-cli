@@ -19,6 +19,7 @@ declined_because = "模型拒绝回答：{why}"
 size_refused = "ERPC AI 当前不提供 {size}：改由默认规格回答，之后将自动选择规格。"
 declined = "模型拒绝回答（未说明原因）"
 stopped = "已中断"
+disclosure = "ERPC AI 是一个 AI 系统：它的回答由模型生成，可能有误。"
 
 [choose]
 one = "输入编号，或你自己的回答："
