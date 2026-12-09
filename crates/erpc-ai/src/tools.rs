@@ -360,7 +360,7 @@ const TOOLS: &[Tool] = &[
         description: "Fetches recent X posts from a timeline (5 to 25 posts, default 10): omit \
                       both username and user_id to read the linked account's own timeline (375 \
                       ERPC AI tokens per post returned), or pass username or user_id to read \
-                      another public user's timeline (1,875 tokens per post returned, plus 3,750 \
+                      another user's timeline (1,875 tokens per post returned, plus 3,750 \
                       tokens when resolving @username). Pass next_cursor from nextCursor to page.",
     },
     Tool {

@@ -261,7 +261,8 @@ pub(crate) async fn set_default_account(
     Ok(json!({ "account": account }))
 }
 
-/// `x_unlink_account`: revokes and removes a linked X account after confirmation.
+/// `x_unlink_account`: after confirmation, has user-api delete a linked X account's stored
+/// authorization and ask X to revoke it.
 pub(crate) async fn unlink_account(
     client: &AuthClient,
     token: &SecretString,
@@ -1133,8 +1134,8 @@ mod tests {
         }
         struct NeverOpened;
         impl Browser for NeverOpened {
-            fn open(&self, url: &str) -> Result<(), String> {
-                panic!("a declined link opened {url}");
+            fn open(&self, _url: &str) -> Result<(), String> {
+                panic!("a declined link opened a browser");
             }
         }
 
@@ -1154,7 +1155,9 @@ mod tests {
         let shown = confirm.0.into_inner();
         for needed in [
             "your ERPC account",
+            "without asking each time",
             "this account can see on X, its own protected posts",
+            "ERPC sends to its AI model provider",
             "only after you confirm each one here",
             "encrypted, until you unlink it",
             "deletes ERPC's copy and stops every action at once",

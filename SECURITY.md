@@ -367,8 +367,9 @@ ERPC's documentation (`read_skill`), asks the person to choose
   spending the account's ERPC AI tokens, and pass on only the projected post,
   profile, media (`media_key` renamed to `mediaId`), pagination cursor
   (`nextPaginationToken` renamed to `nextCursor`) and `usage` fields. They
-  read with the linked account's own authorization, so what that account can
-  see on X, protected posts included, can reach the conversation.
+  read with the linked account's own authorization, without asking each
+  time, so what that account can see on X, protected posts included, can
+  reach the conversation and the AI model provider that answers.
   `x_link_account` runs OAuth 2.0 + PKCE after terminal confirmation: it
   checks that `POST /v3/ai/x/oauth/start` returned an `http://127.0.0.1:<port>`
   callback URI and an `https://x.com/i/oauth2/authorize` URL requesting only

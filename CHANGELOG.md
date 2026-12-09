@@ -31,8 +31,10 @@ whose version has no entry below.
   amounts. The console can be scrolled while it asks, so a long post can
   be read from its first line before it is answered. Linking asks for
   consent to link the X account to the ERPC account. It says the read tools
-  see what that account can see on X, protected posts included, and that
-  each write happens only after its own yes. It says ERPC keeps the
+  see what that account can see on X, protected posts included, without
+  asking each time, that what they read goes to ERPC's AI model provider
+  with the conversation, and that each write happens only after its own
+  yes. It says ERPC keeps the
   authorization, encrypted, until it is unlinked, which deletes ERPC's copy,
   stops every action at once and asks X to revoke it; that `x_search`
   questions go to xAI; and it links the privacy policy. ERPC AI is told not

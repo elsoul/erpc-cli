@@ -105,9 +105,9 @@ firewall = "erpc 不会更改防火墙：服务器需要允许该线路的发送
 [x]
 link_title = "要将 X 账户关联到你的 ERPC 账户吗？"
 link_permissions = "读取帖子和个人资料、发布和删除帖子、点赞和转帖、关注和取消关注账户，并在你解除关联前保持关联（不含私信权限）"
-link_actions = "应你的要求，ERPC AI 会读取此账户在 X 上能看到的帖子和个人资料，包括它自己的受保护帖子和它关注的受保护账户的帖子；发帖（包括回复和引用）、删帖（删除的帖子无法恢复）、点赞、取消点赞、转帖和取消转帖，只会在你于此处逐一确认后执行"
+link_actions = "ERPC AI 会在不逐次询问的情况下读取此账户在 X 上能看到的帖子和个人资料，包括它自己的受保护帖子和它关注的受保护账户的帖子；发帖（包括回复和引用）、删帖（删除的帖子无法恢复）、点赞、取消点赞、转帖和取消转帖，只会在你于此处逐一确认后执行"
 link_note = "将打开浏览器前往 X 授权"
-link_data = "在你解除关联前，ERPC 会加密保存此账户的 X 授权；向 ERPC AI 提出即可解除关联，解除会删除 ERPC 保存的授权并立即停止所有操作，随后 ERPC 会请求 X 撤销该授权。无论是否关联，x_search 的问题都会发送给 xAI"
+link_data = "ERPC AI 在 X 上读取的内容会进入对话，ERPC 会将对话发送给其 AI 模型提供方。在你解除关联前，ERPC 会加密保存此账户的 X 授权；向 ERPC AI 提出即可解除关联，解除会删除 ERPC 保存的授权并立即停止所有操作，随后 ERPC 会请求 X 撤销该授权。无论是否关联，x_search 的问题都会发送给 xAI"
 link_privacy = "https://erpc.global/zh/legal/privacy-policy/"
 default_title = "将 @{username} 设为读取时默认使用的已关联 X 账号？"
 unlink_title = "要解除 X 账户 @{username} 与你的 ERPC 账户的关联，并请求 X 撤销其授权吗？"
