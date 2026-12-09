@@ -169,9 +169,11 @@ they are in.
   checked against the issuer's host before each request.
 - Every request that carries the session has a URL whose host is a
   compile-time constant, and so is its path up to the one value a path may
-  carry: a storage access key id, an integer, a gasless session id,
-  checked to be a UUID before the URL is built, or a federation rule id,
-  checked to be `erpcfr_` and 26 of `a-z` and `2-7`. Query values are
+  carry: a storage access key id, an integer; a gasless session id,
+  checked to be a UUID before the URL is built; a federation rule id,
+  checked to be `erpcfr_` and 26 of `a-z` and `2-7`; or a linked X account
+  selector, checked to be `acct_` and 24 of `0-9` and `a-f` or an X
+  username of 1 to 15 ASCII letters, digits and `_`. Query values are
   percent-encoded. On the account routes they are a region, a bare metal
   category, a page cursor or a product id, and are letters, digits, `-`
   and `_` only, checked before the request is sent;
@@ -337,6 +339,57 @@ ERPC's documentation (`read_skill`), asks the person to choose
   payment details, Stripe ids and metadata, API keys and the session never
   reach the model. None calls the `/list` catalogues, which open a Stripe
   checkout session each time they are read.
+- **`x_search`** searches public X posts through `POST /v3/ai/x/search` on
+  `user-api.erpc.global` with the session, spending the account's ERPC AI
+  tokens (available on paid ERPC AI plans and accounts with a purchased ERPC
+  AI token pack). Unlike the account-reading tools above, `user-api` forwards
+  the search `query` and any optional public X filters (`allowedHandles`,
+  `excludedHandles`, `fromDate`, `toDate`) to an external X search provider;
+  the conversation history and the ERPC session are not forwarded. Before
+  sending, `crates/erpc-ai/src/x_search.rs` trims `query`, refuses control
+  characters (other than tab, LF and CR) and Unicode bidi embedding, override
+  and isolate characters, and refuses any `query` that matches the text rules
+  in `crates/erpc-ai/src/secrets.rs`, a token starting with `erpcat_`,
+  `erpcwif_` or `xai-` followed by 16 or more token characters, or twelve or
+  more consecutive words of 3 to 8 lowercase ASCII letters; a secret in any
+  other form is not recognised. From `user-api`'s reply it passes on only
+  `text`, up to 50 `citations` (`url`, `postId`, `handle`), and `usage`
+  (`xSearchCalls`, `xPostsFetched`, `xUsersFetched`, `chargedErpcAiTokens`);
+  refusals are built from the HTTP status and cleaned `error` code (plus
+  numeric token figures on a token-limit refusal), never from upstream
+  provider error text.
+- **Linked X account and X API v2 tools**: `x_list_accounts` reads the
+  account's linked X summaries (`accountRef`, `username`, `displayName`,
+  `scopes`, `isDefault`, `linkedAtMs`, `updatedAtMs`, `tokenStatus`; never X
+  tokens or numeric X user IDs) from `GET /v3/ai/x/accounts` on
+  `user-api.erpc.global`. `x_get_post`, `x_get_posts`, `x_get_user_posts` and
+  `x_get_user` call `/v3/ai/x/posts/*` and `/v3/ai/x/users/*` on `user-api`,
+  spending the account's ERPC AI tokens, and pass on only the projected post,
+  profile, media (`media_key` renamed to `mediaId`), pagination cursor
+  (`nextPaginationToken` renamed to `nextCursor`) and `usage` fields. They
+  read with the linked account's own authorization, without asking each
+  time, so what that account can see on X, protected posts included, can
+  reach the conversation and the AI model provider that answers.
+  `x_link_account` runs OAuth 2.0 + PKCE after terminal confirmation: it
+  checks that `POST /v3/ai/x/oauth/start` returned an `http://127.0.0.1:<port>`
+  callback URI and an `https://x.com/i/oauth2/authorize` URL requesting only
+  allowed public scopes (`tweet.read`, `users.read`, `tweet.write`,
+  `like.write`, `follows.write`, `offline.access`; never `dm.*`), binds that
+  `127.0.0.1` port, opens a single-use `/start?nonce=…` link in the browser
+  that redirects once to X's authorization page, verifies `state` first on
+  `/callback`, and exchanges `code` directly with `POST /v3/ai/x/oauth/callback`
+  on `user-api` without exposing the authorization code or OAuth tokens to the
+  model or writing them to disk on this machine (`user-api` stores the X
+  tokens). `x_set_default_account`, `x_unlink_account` and every X write tool
+  (`x_create_post`, `x_delete_post`, `x_like_post`, `x_unlike_post`,
+  `x_repost_post`, `x_unrepost_post`) require an explicit `account` selector
+  (`@username` or `acct_…`), resolve it from `GET /v3/ai/x/accounts` first, and
+  ask the person at the terminal before sending; `x_create_post` applies the
+  same text secret checks as `x_search`, shows the complete post text without
+  truncation (escaping control and invisible characters), and shows the
+  estimated ERPC AI token cost: `75,000` when it sees a URL or bare domain,
+  and both `5,625` and `75,000` when it sees none, since `user-api` may count
+  a link `erpc` does not.
 - **Tools that act**: `start_hourly_product`, `end_hourly_product`,
   `point_udp_line`, `top_up_credit`, `create_credit_wallet`, `secure_vps`
   and `restrict_ssh` change the account, spend credit or EURC, or change a

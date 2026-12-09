@@ -24,6 +24,11 @@ pub mod servers;
 mod services;
 pub mod session;
 pub mod tools;
+mod x_accounts;
+mod x_actions;
+mod x_search;
+mod x_url_entity;
+mod x_url_entity_tlds;
 
 /// Crate name, used by `erpc version --json` to list workspace components.
 pub const CRATE_NAME: &str = "erpc-ai";

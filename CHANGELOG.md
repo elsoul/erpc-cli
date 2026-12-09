@@ -14,6 +14,43 @@ whose version has no entry below.
 
 ### Added
 
+- `erpc ai` linked X account and X API v2 tools (`x_list_accounts`,
+  `x_link_account`, `x_set_default_account`, `x_unlink_account`, `x_get_post`,
+  `x_get_posts`, `x_get_user_posts`, `x_get_user`, `x_create_post`,
+  `x_delete_post`, `x_like_post`, `x_unlike_post`, `x_repost_post`,
+  `x_unrepost_post`): links X accounts (up to 16 per ERPC account) via OAuth
+  2.0 + PKCE over local loopback without exposing OAuth tokens or authorization
+  codes to the conversation, reads X posts, timelines and profiles, and
+  performs public X write actions paid from ERPC AI tokens at 1.5x upstream X
+  API cost. Every write tool requires an explicit linked `account` selector and
+  an interactive terminal confirmation showing the `@username`, target or post
+  text, and estimated ERPC AI token cost (`75,000` tokens when a URL or bare
+  domain is detected vs `5,625` tokens for a plain post, `3,750` tokens for
+  delete, like, unlike, repost and unrepost). user-api decides whether a
+  post holds a link; where `erpc` sees none, the confirmation shows both
+  amounts. The console can be scrolled while it asks, so a long post can
+  be read from its first line before it is answered. Linking asks for
+  consent to link the X account to the ERPC account. It says the read tools
+  see what that account can see on X, protected posts included, without
+  asking each time, that what they read goes to ERPC's AI model provider
+  with the conversation, and that each write happens only after its own
+  yes. It says ERPC keeps the
+  authorization, encrypted, until it is unlinked, which deletes ERPC's copy,
+  stops every action at once and asks X to revoke it; that `x_search`
+  questions go to xAI; and it links the privacy policy. ERPC AI is told not
+  to infer anyone's health, political or religious views, sex life or
+  sexual orientation, trade-union membership, ethnicity, financial hardship
+  or criminal acts from X content, nor to profile, track or monitor a
+  person on X.
+
+- `erpc ai` `x_search` tool: searches live public X posts through
+  `POST /v3/ai/x/search` on `user-api.erpc.global` (optional X handle and UTC
+  date filters), returning a summary, post citations and the ERPC AI tokens
+  charged, for paid ERPC AI plans and accounts with a purchased token pack.
+  Queries matching the secret patterns in `crates/erpc-ai/src/secrets.rs`,
+  `erpcat_`/`erpcwif_`/`xai-` tokens, or 12+ lowercase-word recovery phrases
+  are refused before leaving the machine.
+
 - `erpc federation create`, `list`, `show`, `update`, `revoke` and
   `events`: the account's federation rules, each of which lets one GitHub
   Actions workflow of one repository exchange its identity token for a

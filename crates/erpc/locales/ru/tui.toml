@@ -74,9 +74,9 @@ said_no_to = "{refused}: вы ответили «нет»"
 said_always = "Да; до выхода из erpc ai эта команда выполняется без вопросов."
 said_every = "Все команды: сначала спрошу ещё раз."
 said_own_words = "Введите ответ ниже."
-hint_yes_no = " ↑ продолжить · enter подтвердить выбор · n/esc нет"
-hint_one = " ↑↓ выбор · enter подтвердить · 1-9 по номеру · esc свой ответ"
-hint_several = " ↑↓ перемещение · space отметить · enter подтвердить · esc свой ответ"
+hint_yes_no = " ↑ продолжить · enter подтвердить выбор · n/esc нет · PgUp/PgDn листать"
+hint_one = " ↑↓ выбор · enter готово · 1-9 по номеру · esc свой ответ · PgUp/PgDn листать"
+hint_several = " ↑↓ курсор · space отметить · enter готово · esc свой ответ · PgUp/PgDn листать"
 
 # `/model`: the size every turn goes to.
 [size]

@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The ERPC AI chat: `POST /v3/ai/chat`, a messages request, read
-//! as a server-sent event stream.
+//! The ERPC AI endpoints: `POST /v3/ai/chat` (a messages request, read
+//! as a server-sent event stream), `GET /v3/ai/usage`,
+//! `POST /v3/ai/x/search`, and the linked-account X OAuth and X API v2
+//! read and write routes under `/v3/ai/x/`.
 
 use erpc_auth::AuthClient;
 use erpc_auth::credential::Audience;
@@ -17,6 +19,226 @@ pub const CHAT_URL: &str = "https://user-api.erpc.global/v3/ai/chat";
 
 /// The plan and what is left of it.
 pub const USAGE_URL: &str = "https://user-api.erpc.global/v3/ai/usage";
+
+/// The public X search endpoint.
+pub const X_SEARCH_URL: &str = "https://user-api.erpc.global/v3/ai/x/search";
+
+/// Starts an X OAuth 2.0 + PKCE linking flow (`POST`).
+pub const X_OAUTH_START_URL: &str = "https://user-api.erpc.global/v3/ai/x/oauth/start";
+
+/// Completes an X OAuth 2.0 + PKCE linking flow (`POST`).
+pub const X_OAUTH_CALLBACK_URL: &str = "https://user-api.erpc.global/v3/ai/x/oauth/callback";
+
+/// Lists or manages linked X accounts (`GET`, `POST …/:ref/default`, `DELETE …/:ref`).
+pub const X_ACCOUNTS_URL: &str = "https://user-api.erpc.global/v3/ai/x/accounts";
+
+/// Fetches one X post by ID (`POST`).
+pub const X_POSTS_GET_URL: &str = "https://user-api.erpc.global/v3/ai/x/posts/get";
+
+/// Fetches up to 20 X posts by ID (`POST`).
+pub const X_POSTS_BATCH_URL: &str = "https://user-api.erpc.global/v3/ai/x/posts/batch";
+
+/// Fetches a user's recent X posts (`POST`).
+pub const X_USERS_POSTS_URL: &str = "https://user-api.erpc.global/v3/ai/x/users/posts";
+
+/// Fetches one X user profile by `@username` or numeric ID (`POST`).
+pub const X_USERS_GET_URL: &str = "https://user-api.erpc.global/v3/ai/x/users/get";
+
+/// Publishes a new X post, reply or quote post (`POST`).
+pub const X_POSTS_CREATE_URL: &str = "https://user-api.erpc.global/v3/ai/x/posts/create";
+
+/// Deletes an X post owned by the selected linked account (`POST`).
+pub const X_POSTS_DELETE_URL: &str = "https://user-api.erpc.global/v3/ai/x/posts/delete";
+
+/// Likes an X post from the selected linked account (`POST`).
+pub const X_POSTS_LIKE_URL: &str = "https://user-api.erpc.global/v3/ai/x/posts/like";
+
+/// Removes a like on an X post from the selected linked account (`POST`).
+pub const X_POSTS_UNLIKE_URL: &str = "https://user-api.erpc.global/v3/ai/x/posts/unlike";
+
+/// Reposts an X post from the selected linked account (`POST`).
+pub const X_POSTS_REPOST_URL: &str = "https://user-api.erpc.global/v3/ai/x/posts/repost";
+
+/// Removes a repost on an X post from the selected linked account (`POST`).
+pub const X_POSTS_UNREPOST_URL: &str = "https://user-api.erpc.global/v3/ai/x/posts/unrepost";
+
+/// How long an X search waits for user-api: the upstream search can run
+/// several tool turns before user-api settles the token hold and answers.
+pub const X_SEARCH_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(75);
+
+/// How long a linked-account X OAuth or X API v2 call waits for user-api.
+pub const X_ACTION_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(30);
+
+/// Every fixed `/v3/ai/x/…` URL constant in this module.
+pub const X_ENDPOINT_URLS: [&str; 14] = [
+    X_SEARCH_URL,
+    X_OAUTH_START_URL,
+    X_OAUTH_CALLBACK_URL,
+    X_ACCOUNTS_URL,
+    X_POSTS_GET_URL,
+    X_POSTS_BATCH_URL,
+    X_USERS_POSTS_URL,
+    X_USERS_GET_URL,
+    X_POSTS_CREATE_URL,
+    X_POSTS_DELETE_URL,
+    X_POSTS_LIKE_URL,
+    X_POSTS_UNLIKE_URL,
+    X_POSTS_REPOST_URL,
+    X_POSTS_UNREPOST_URL,
+];
+
+/// What a `/v3/ai/x/…` endpoint answered: the HTTP status and parsed JSON
+/// body (`Value::Null` when the reply was not JSON).
+#[derive(Debug, Clone, PartialEq)]
+pub struct XSearchReply {
+    /// The HTTP status.
+    pub status: u16,
+    /// The JSON reply, or `Value::Null` when not JSON.
+    pub body: Value,
+}
+
+/// Searches public X posts through `POST /v3/ai/x/search`.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Unauthorized`] on `401`, [`ApiError::Malformed`] when
+/// `request` cannot be serialized, or the transport's [`ApiError`]. Any other
+/// HTTP status is returned in [`XSearchReply`] so the tool can report a
+/// structured refusal (`403`, `429`, `502`, `503`) without ending the session.
+pub async fn x_search(
+    client: &AuthClient,
+    access_token: &SecretString,
+    request: &Value,
+) -> Result<XSearchReply, ApiError> {
+    x_post_json(
+        client,
+        access_token,
+        X_SEARCH_URL,
+        request,
+        X_SEARCH_TIMEOUT,
+    )
+    .await
+}
+
+/// Sends a JSON `POST` to one of the fixed `/v3/ai/x/…` endpoints on user-api.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Unauthorized`] when user-api rejects the ERPC session
+/// (`401` other than `x_account_reauth_required`), [`ApiError::Malformed`]
+/// when `request` cannot be serialized or `url` is not one of
+/// [`X_ENDPOINT_URLS`], or the transport's [`ApiError`].
+pub async fn x_post_json(
+    client: &AuthClient,
+    access_token: &SecretString,
+    url: &'static str,
+    request: &Value,
+    timeout: core::time::Duration,
+) -> Result<XSearchReply, ApiError> {
+    if !X_ENDPOINT_URLS.contains(&url) {
+        return Err(ApiError::Malformed("undeclared X endpoint URL".to_owned()));
+    }
+    let bytes = serde_json::to_vec(request).map_err(|e| ApiError::Malformed(e.to_string()))?;
+    let (status, text) = client
+        .post_with_token_waiting(Audience::AuthApi, url, access_token, bytes, None, timeout)
+        .await?;
+    parse_x_search_reply(status, &text)
+}
+
+/// Lists the signed-in user's linked X accounts (`GET /v3/ai/x/accounts`).
+///
+/// # Errors
+///
+/// Returns [`ApiError::Unauthorized`] when the ERPC session is refused, or
+/// the transport's [`ApiError`].
+pub async fn x_list_accounts(
+    client: &AuthClient,
+    access_token: &SecretString,
+) -> Result<XSearchReply, ApiError> {
+    let (status, text) = client
+        .get_with_token(Audience::AuthApi, X_ACCOUNTS_URL, access_token)
+        .await?;
+    parse_x_search_reply(status, &text)
+}
+
+/// Sets the default linked X account (`POST /v3/ai/x/accounts/:ref/default`).
+///
+/// # Errors
+///
+/// Returns [`ApiError::Malformed`] when `selector` is not an `acct_…`
+/// reference or X `@username`, [`ApiError::Unauthorized`] when the ERPC
+/// session is refused, or the transport's [`ApiError`].
+pub async fn x_set_default_account(
+    client: &AuthClient,
+    access_token: &SecretString,
+    selector: &str,
+) -> Result<XSearchReply, ApiError> {
+    let seg = encode_x_account_path_segment(selector)?;
+    let url = format!("{X_ACCOUNTS_URL}/{seg}/default");
+    let (status, text) = client
+        .post_with_token_waiting(
+            Audience::AuthApi,
+            &url,
+            access_token,
+            b"{}".to_vec(),
+            None,
+            X_ACTION_TIMEOUT,
+        )
+        .await?;
+    parse_x_search_reply(status, &text)
+}
+
+/// Unlinks one X account (`DELETE /v3/ai/x/accounts/:ref`).
+///
+/// # Errors
+///
+/// Returns [`ApiError::Malformed`] when `selector` is not an `acct_…`
+/// reference or X `@username`, [`ApiError::Unauthorized`] when the ERPC
+/// session is refused, or the transport's [`ApiError`].
+pub async fn x_delete_account(
+    client: &AuthClient,
+    access_token: &SecretString,
+    selector: &str,
+) -> Result<XSearchReply, ApiError> {
+    let seg = encode_x_account_path_segment(selector)?;
+    let url = format!("{X_ACCOUNTS_URL}/{seg}");
+    let (status, text) = client
+        .delete_with_token_waiting(Audience::AuthApi, &url, access_token, X_ACTION_TIMEOUT)
+        .await?;
+    parse_x_search_reply(status, &text)
+}
+
+fn encode_x_account_path_segment(raw: &str) -> Result<String, ApiError> {
+    let trimmed = raw.trim();
+    if let Some(hex) = trimmed.strip_prefix("acct_")
+        && hex.len() == 24
+        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Ok(format!("acct_{}", hex.to_ascii_lowercase()));
+    }
+    let handle = trimmed.strip_prefix('@').unwrap_or(trimmed);
+    if !handle.is_empty()
+        && handle.len() <= 15
+        && handle
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Ok(handle.to_owned());
+    }
+    Err(ApiError::Malformed(
+        "invalid X account selector; expected @username or acct_<24 hex>".to_owned(),
+    ))
+}
+
+fn parse_x_search_reply(status: u16, text: &str) -> Result<XSearchReply, ApiError> {
+    let body = serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
+    if status == 401
+        && body.get("error").and_then(Value::as_str) != Some("x_account_reauth_required")
+    {
+        return Err(ApiError::Unauthorized);
+    }
+    Ok(XSearchReply { status, body })
+}
 
 /// The account's AI plan, as `GET /v3/ai/usage` reports it.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
@@ -894,6 +1116,65 @@ mod tests {
     #[test]
     fn the_chat_endpoint_is_a_declared_host() {
         assert!(erpc_core::endpoints::ensure_service_url(CHAT_URL).is_ok());
+    }
+
+    #[test]
+    fn the_x_search_endpoint_is_a_declared_token_destination() {
+        for url in super::X_ENDPOINT_URLS {
+            assert!(
+                erpc_core::endpoints::ensure_service_url(url).is_ok(),
+                "{url}"
+            );
+            assert!(
+                erpc_auth::allowlist::ensure_token_destination(
+                    erpc_auth::credential::Audience::AuthApi,
+                    url
+                )
+                .is_ok(),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            super::encode_x_account_path_segment(" @erpc_Global ").expect("handle"),
+            "erpc_Global"
+        );
+        assert_eq!(
+            super::encode_x_account_path_segment("acct_0123456789ABCDEF01234567")
+                .expect("account ref"),
+            "acct_0123456789abcdef01234567"
+        );
+        for bad in [
+            "",
+            "../admin",
+            "acct_zzzzzzzzzzzzzzzzzzzzzzzz",
+            "@bad-hyphen",
+            "a/b",
+        ] {
+            assert!(
+                super::encode_x_account_path_segment(bad).is_err(),
+                "expected error for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_x_search_reply_treats_401_as_unauthorized_and_keeps_refusals() {
+        assert!(matches!(
+            super::parse_x_search_reply(401, r#"{"error":"unauthorized"}"#),
+            Err(ApiError::Unauthorized)
+        ));
+        let x_reauth = super::parse_x_search_reply(401, r#"{"error":"x_account_reauth_required"}"#)
+            .expect("x oauth reauth is a tool refusal, not an ERPC session loss");
+        assert_eq!(x_reauth.status, 401);
+        assert_eq!(x_reauth.body["error"], "x_account_reauth_required");
+        let forbidden =
+            super::parse_x_search_reply(403, r#"{"error":"x_plan_ineligible"}"#).expect("403");
+        assert_eq!(forbidden.status, 403);
+        assert_eq!(forbidden.body["error"], "x_plan_ineligible");
+        let bad_gateway =
+            super::parse_x_search_reply(502, "<html>bad gateway</html>").expect("502");
+        assert_eq!(bad_gateway.status, 502);
+        assert_eq!(bad_gateway.body, serde_json::Value::Null);
     }
 
     #[test]

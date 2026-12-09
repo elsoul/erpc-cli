@@ -15,12 +15,18 @@ ERPC's documentation and your account, and with your approval it can act:
 - wait for a new VPS to come up;
 - log in to the VPS once with the password ERPC set, put your key in place
   and turn password logins off for good;
-- allow SSH only from your address.
+- allow SSH only from your address;
+- link one or more X accounts via OAuth 2.0 + PKCE and publish, reply, quote,
+  delete, like or repost on X from a chosen `@username` (spending ERPC AI
+  tokens, asking first on every action).
 
 Whenever it needs a decision it offers choices to pick with the arrow keys
 and Enter. The assistant's own actions above ask first, every time, with the
 cursor on "Stop". Its tools that read your account pass on only the fields
-SECURITY.md lists.
+SECURITY.md lists; `x_search` looks up live public X posts, and `x_get_post`,
+`x_get_posts`, `x_get_user_posts` and `x_get_user` read X posts, timelines and
+profiles through your linked X accounts on `user-api` (available on paid ERPC
+AI plans and accounts with a purchased token pack, spending ERPC AI tokens).
 
 It can also run commands on your own computer, and what any command prints
 goes to the assistant, logs included. Secrets of the kinds listed in the

@@ -73,9 +73,9 @@ said_no_to = "{refused}: you said no"
 said_always = "Yes; this command runs without asking until erpc ai ends."
 said_every = "Every command: asking once more first."
 said_own_words = "Type your answer below."
-hint_yes_no = " ↑ to go ahead · enter decide · n/esc no"
-hint_one = " ↑↓ choose · enter decide · 1-9 pick · esc type my own"
-hint_several = " ↑↓ move · space mark · enter decide · esc type my own"
+hint_yes_no = " ↑ to go ahead · enter decide · n/esc no · PgUp/PgDn scroll"
+hint_one = " ↑↓ choose · enter decide · 1-9 pick · esc type my own · PgUp/PgDn scroll"
+hint_several = " ↑↓ move · space mark · enter decide · esc type my own · PgUp/PgDn scroll"
 
 # `/model`: the size every turn goes to.
 [size]

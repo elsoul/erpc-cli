@@ -38,7 +38,7 @@ pub const SERVICE_HOSTS: &[&str] = &[
 ];
 
 /// Hosts opened in the operator's browser. No credential is ever sent by `erpc`.
-pub const BROWSER_HOSTS: &[&str] = &["dashboard.erpc.global", "erpc.global"];
+pub const BROWSER_HOSTS: &[&str] = &["dashboard.erpc.global", "erpc.global", "x.com"];
 
 /// Release distribution and update checks. No credential is sent.
 pub const DISTRIBUTION_HOSTS: &[&str] = &[
@@ -667,6 +667,7 @@ mod tests {
             "wss://edge.erpc.global/",
             "https://solana-snapshot-ams.erpc.global/snapshot.tar.zst",
             "https://github.com/elsoul/erpc-cli/releases/latest",
+            "https://x.com/i/oauth2/authorize",
             "http://127.0.0.1:53123/callback",
             "ws://localhost:20026/v1/session/ws",
         ] {
