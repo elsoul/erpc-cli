@@ -18,9 +18,10 @@
 //! form a rule's words seem to reach (an unusual separator or escape, a
 //! value shaped unlike the examples) may be masked less than described.
 //!
-//! Rules 1 and 2 run first. Rules 4, 5, 6 and 9 then read the same text,
-//! and what any of them finds is masked, so none hides from another what
-//! it needs. Rules 3, 7 and 8 run last.
+//! Rules 1 and 2 run first. Rules 4, 5, 6, 7, 8 and 9 then read the same
+//! text, and what any of them finds is masked, so none hides from another
+//! what it needs. Rules 7, 3 and 8 then read the masked text, in that
+//! order.
 //!
 //! A result that is JSON is walked first. A field whose name is a secret's
 //! (rule 4) and that holds a value (not null, a boolean, `""`, `[]` or
@@ -63,7 +64,13 @@
 //!    - Before `:`, an unquoted name inside a line counts after one of
 //!      `{ , ( [ " ' : > <`. Anywhere else in a line it counts as a label,
 //!      unless it is a plural (ending in `s`, but not `ss`) or comes after
-//!      the, a, an, this, that, its, their or our.
+//!      the word the, a, an, this, that, its, their or our, standing on its
+//!      own after whitespace or at the start of the line.
+//!    - A name and separator inside another name's value are read too,
+//!      except inside a value that is inside no other and is quoted, a
+//!      whole `{…}` or `[…]`, the lines under its name, or the rest of its
+//!      line. A value found inside another stops at the end of its line at
+//!      the latest.
 //!
 //!    **Values that are left.** An empty value is left, and so is one
 //!    already `REDACTED`. So is an unquoted value that is `true`, `false`,
@@ -122,10 +129,9 @@
 //!    `api_key=`, `apikey=` or `token=`, anywhere and in any case, the
 //!    value up to a space, a line break or one of `& " ' < > ( ) [ ] , ;`,
 //!    whatever it holds (`token==x`, `token=a}b`, `token=***`), unless it is
-//!    empty, already REDACTED, a lone `\` (the start of an escaped quote,
-//!    which rule 4 reads), or `true`, `false`, `null`, `yes`, `no`, `none`
-//!    or `~`. Apart from those words, nothing the earlier filter
-//!    masked goes out now.
+//!    empty, already REDACTED, a lone `\`, or `true`, `false`, `null`,
+//!    `yes`, `no`, `none` or `~`. Apart from those, nothing the earlier
+//!    filter masked goes out now.
 
 use serde_json::Value;
 
@@ -219,21 +225,24 @@ fn id_field(name: &str) -> bool {
 fn masked(text: &str) -> String {
     let text = private_key_blocks(text);
     let text = keypair_arrays(&text);
-    // Rules 4, 5, 6 and 9 and `--name value` read the same text and the
-    // union of what they find is masked: run one after another, an earlier
-    // one would hide from a later one what it needs (`password=token=a}b`,
-    // `token={a b}`, `authToken=Bearer x`).
+    // Rules 4, 5, 6, 7, 8 and 9 and `--name value` read the same text and
+    // the union of what they find is masked: run one after another, an
+    // earlier one would hide from a later one what it needs
+    // (`password=token=a}b`, `token={a b}`, `authToken=Bearer x`, a token
+    // right after a quoted value that ends in its quote).
     let text = {
         let mut spans = named_values(&text);
         spans.extend(old_parameters(&text));
         spans.extend(long_flags(&text));
         spans.extend(bearer_credentials(&text));
         spans.extend(url_passwords(&text));
+        spans.extend(known_token_spans(&text));
+        spans.extend(uuid_spans(&text));
         spans_masked(&text, spans)
     };
-    let text = known_tokens(&text);
+    let text = spans_masked(&text, known_token_spans(&text));
     let text = recovery_phrases(&text);
-    uuids(&text)
+    spans_masked(&text, uuid_spans(&text))
 }
 
 /// Private key blocks: what is between `-----BEGIN … PRIVATE KEY-----` and
@@ -355,12 +364,39 @@ fn named_values(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
     let mut spans = Vec::new();
     let mut i = 0;
+    // The end of the furthest value found so far: a separator before it is
+    // inside a value.
+    let mut covered = 0;
+    // Where the reading before values were read inside would be: it went
+    // on past each value it found, and found none under a label the
+    // earlier article test made prose.
+    let mut read_before = 0;
     while i < bytes.len() {
         if matches!(bytes[i], b'=' | b':')
-            && let Some((start, end)) = named_value(text, i)
+            && let Some((start, end, stopped, once_prose)) = named_value(text, i)
         {
-            spans.push((start, end));
-            i = end;
+            let read_then = i >= read_before;
+            // A value found where that reading never went (inside another
+            // value, `password=secret="a b"`) ends at its line: the stop
+            // character before it may be the closing quote of a string
+            // around the value, which would open a value running on past it.
+            let end = if read_then {
+                end
+            } else {
+                end.min(text[i..].find('\n').map_or(text.len(), |n| i + n))
+            };
+            if start < end {
+                spans.push((start, end));
+            }
+            if read_then && !once_prose {
+                read_before = end;
+            }
+            // A closed value (quoted, a whole bracket, a block under its
+            // name or the rest of its line) that is inside no other is
+            // skipped; other values are read inside.
+            let skip = !stopped && !once_prose && i >= covered;
+            covered = covered.max(end);
+            i = if skip { end } else { i + 1 };
         } else {
             i += 1;
         }
@@ -393,8 +429,11 @@ fn spans_masked(text: &str, mut spans: Vec<(usize, usize)>) -> String {
 
 /// The span of the value after the separator at `sep`, when the name
 /// before it is a secret's and the value is not empty, nothing, or a yes
-/// or a no. The scheme of an authorization (`Bearer`, `Basic`) is kept.
-fn named_value(text: &str, sep: usize) -> Option<(usize, usize)> {
+/// or a no; whether a stop character ends the value (it is not quoted, a
+/// whole bracketed value, a block under its name or the rest of its
+/// line); and whether the earlier article test made the name prose. The
+/// scheme of an authorization (`Bearer`, `Basic`) is kept.
+fn named_value(text: &str, sep: usize) -> Option<(usize, usize, bool, bool)> {
     let bytes = text.as_bytes();
     let next = bytes.get(sep + 1).copied();
     let arrow = bytes[sep] == b'=' && next == Some(b'>');
@@ -453,21 +492,24 @@ fn named_value(text: &str, sep: usize) -> Option<(usize, usize)> {
     // (`Admin password: x`, `GENERATED ROOT PASSWORD: x`), unless it is
     // prose: a plural ("API keys are secrets: never ask") or a name after
     // an article ("everything but the key: once").
-    if bytes[sep] == b':'
+    let label = bytes[sep] == b':'
         && !quoted
         && !whole_line
-        && !before.ends_with(['{', ',', '(', '[', '"', '\'', ':', '>', '<'])
-        && (plural(name) || after_an_article(before))
-    {
+        && !before.ends_with(['{', ',', '(', '[', '"', '\'', ':', '>', '<']);
+    if label && (plural(name) || after_an_article(before)) {
         return None;
     }
+    // A label that the letters at the end of a word (`node-a`) once made
+    // prose was read inside, value and all: it stays open, so nothing read
+    // then is skipped now.
+    let once_prose = label && ends_in_article_letters(before);
 
     let mut v = sep + if arrow { 2 } else { 1 };
     while v < bytes.len() && matches!(bytes[v], b' ' | b'\t') {
         v += 1;
     }
     if let Some(end) = spanning_value(text, v, line_at, bytes[sep]) {
-        return Some((v, end));
+        return Some((v, end, false, once_prose));
     }
     let quote = match (bytes.get(v), bytes.get(v + 1)) {
         (Some(b'\\'), Some(b'"')) => Some("\\\""),
@@ -480,16 +522,20 @@ fn named_value(text: &str, sep: usize) -> Option<(usize, usize)> {
     if authorization(name) {
         v = past_scheme(text, v);
     }
-    let end = match (quote, opened) {
-        (Some(q), _) => closing_quote(text, v, q, true),
-        (None, Some(q)) => closing_quote(text, v, q, false),
-        (None, None) if whole_line => line_end(text, v),
-        // A value that starts with a bracket and goes on after it.
-        (None, None) if matches!(bytes.get(v), Some(b'{' | b'[')) => bytes[v..]
-            .iter()
-            .position(u8::is_ascii_whitespace)
-            .map_or(bytes.len(), |n| v + n),
-        (None, None) => value_end(bytes, v),
+    let (end, stopped) = match (quote, opened) {
+        (Some(q), _) => (closing_quote(text, v, q, true), false),
+        (None, Some(q)) => (closing_quote(text, v, q, false), false),
+        (None, None) if whole_line => (line_end(text, v), false),
+        // A value that starts with a bracket and goes on after it: a space
+        // ends it, so it is open.
+        (None, None) if matches!(bytes.get(v), Some(b'{' | b'[')) => (
+            bytes[v..]
+                .iter()
+                .position(u8::is_ascii_whitespace)
+                .map_or(bytes.len(), |n| v + n),
+            true,
+        ),
+        (None, None) => (value_end(bytes, v), true),
     };
     let value = &text[v..end];
     let nothing = ["true", "false", "null", "yes", "no", "none", "~"];
@@ -503,12 +549,25 @@ fn named_value(text: &str, sep: usize) -> Option<(usize, usize)> {
     {
         return None;
     }
-    Some((v, end))
+    Some((v, end, stopped, once_prose))
 }
 
-/// Whether the last word of `before` is the, a, an, this, that, its,
-/// their or our.
+/// Whether `before` ends in the word the, a, an, this, that, its, their or
+/// our, standing on its own after whitespace or at the start: the `a` of
+/// `node-a` or `4a` is not one.
 fn after_an_article(before: &str) -> bool {
+    const ARTICLES: [&str; 8] = ["the", "a", "an", "this", "that", "its", "their", "our"];
+    before
+        .split_ascii_whitespace()
+        .next_back()
+        .is_some_and(|w| ARTICLES.iter().any(|a| w.eq_ignore_ascii_case(a)))
+}
+
+/// Whether the last run of letters in `before` is the, a, an, this, that,
+/// its, their or our, wherever it stands: the article test before the
+/// article had to be a word of its own, kept only so that what it left to
+/// be read is still read.
+fn ends_in_article_letters(before: &str) -> bool {
     const ARTICLES: [&str; 8] = ["the", "a", "an", "this", "that", "its", "their", "our"];
     before
         .rsplit(|c: char| !c.is_ascii_alphabetic())
@@ -724,8 +783,8 @@ fn indented_block_end(text: &str, line_at: usize, line_end: usize) -> Option<usi
 /// value up to a space, a line break or one of `& " ' < > ( ) [ ] , ;`,
 /// whatever it holds (`token==x`, `token=a}b`, `token=***`). Left: an
 /// empty value, one already masked, a lone `\`, and `true`, `false`,
-/// `null`, `yes`, `no`, `none`, `~`; apart from those words, nothing the earlier filter
-/// masked goes out now.
+/// `null`, `yes`, `no`, `none`, `~`; apart from those, nothing the earlier
+/// filter masked goes out now.
 fn old_parameters(text: &str) -> Vec<(usize, usize)> {
     const KEYS: [&str; 4] = ["api-key=", "api_key=", "apikey=", "token="];
     const NOTHING: [&str; 7] = ["true", "false", "null", "yes", "no", "none", "~"];
@@ -745,7 +804,6 @@ fn old_parameters(text: &str) -> Vec<(usize, usize)> {
         // `start` is past the key, so the next search moves on; `end` is
         // on a character's edge, which `start + 1` need not be.
         from = end;
-        // `\` alone opens an escaped quote (`token=\"…\"`), rule 4's to read.
         if value.is_empty()
             || value == MASK
             || value == "\\"
@@ -938,16 +996,20 @@ fn bearer_credentials(text: &str) -> Vec<(usize, usize)> {
             continue;
         }
         let spaces = bytes[v..].iter().take_while(|&&b| b == b' ').count();
+        if spaces == 0 {
+            continue;
+        }
         v += spaces;
         let len = bytes[v..]
             .iter()
             .take_while(|&&b| b.is_ascii_alphanumeric() || b"._~+/=-_".contains(&b))
             .count();
-        if spaces == 0 || len < 12 {
+        if len < 12 {
             continue;
         }
+        // `from` stays just past this `bearer`, so another one inside the
+        // credential is read too.
         spans.push((v, v + len));
-        from = v + len;
     }
     spans
 }
@@ -962,7 +1024,8 @@ fn url_passwords(text: &str) -> Vec<(usize, usize)> {
             .find(|c: char| c.is_whitespace() || "/?#\"'<>".contains(c))
             .unwrap_or(text.len() - host_at);
         let authority = &text[host_at..host_at + len];
-        from = host_at + len;
+        // The next `://` may start inside this authority.
+        from = host_at;
         let Some(user_end) = authority.rfind('@') else {
             continue;
         };
@@ -979,11 +1042,10 @@ fn url_passwords(text: &str) -> Vec<(usize, usize)> {
 }
 
 /// Tokens with a known prefix, as whole words.
-fn known_tokens(text: &str) -> String {
+fn known_token_spans(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
     let in_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
+    let mut spans = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         if !in_word(bytes[i]) {
@@ -995,22 +1057,18 @@ fn known_tokens(text: &str) -> String {
             i += 1;
         }
         if prefixed_token(&text[start..i]) {
-            out.push_str(&text[at..start]);
-            out.push_str(MASK);
-            at = i;
+            spans.push((start, i));
         }
     }
-    out.push_str(&text[at..]);
-    out
+    spans
 }
 
 /// UUIDs, which is what ERPC API keys are, wherever they stand: alone, in a
 /// path, or joined to a word by a hyphen.
-fn uuids(text: &str) -> String {
+fn uuid_spans(text: &str) -> Vec<(usize, usize)> {
     const LEN: usize = 36;
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
+    let mut spans = Vec::new();
     let mut i = 0;
     while i + LEN <= bytes.len() {
         if (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
@@ -1019,16 +1077,13 @@ fn uuids(text: &str) -> String {
                 .get(i + LEN)
                 .is_none_or(|b| !b.is_ascii_alphanumeric())
         {
-            out.push_str(&text[at..i]);
-            out.push_str(MASK);
+            spans.push((i, i + LEN));
             i += LEN;
-            at = i;
         } else {
             i += 1;
         }
     }
-    out.push_str(&text[at..]);
-    out
+    spans
 }
 
 /// Prefixes that well-known services put on their secret tokens.
@@ -1479,9 +1534,108 @@ mod tests {
                 ),
                 format!("k {MASK} x"),
             ),
+            // 5. A second `Bearer` inside the first credential.
+            (
+                "sent Bearer abcdefghijklmn-Bearer Zq8LongCredential77 y".into(),
+                format!("sent Bearer {MASK} {MASK} y"),
+            ),
+            // 6. A second `://` inside the first authority.
+            (
+                format!("x {}://u:{{://u:Pw9sEcReT@h y", "a"),
+                format!("x a://u:{{://u:{MASK}@h y"),
+            ),
+            // 7. and 8. Right after a quoted value that ends in its quote,
+            // with something before the value and with nothing.
+            (
+                format!("x --token \"a b\"{}{} y", "ghp_", "a1".repeat(18)),
+                format!("x --token {MASK} y"),
+            ),
+            (
+                format!(
+                    "Bearer password=\"\"\"a b\"\"\"{} y",
+                    ["3f2a9c1e", "7b4d", "4e8a", "9f10", "2c3d4e5f6a7b"].join("-")
+                ),
+                format!("Bearer password={MASK} y"),
+            ),
+            (
+                format!(
+                    "x api-key=\"\"\"a b\"\"\"{} y",
+                    ["3f2a9c1e", "7b4d", "4e8a", "9f10", "2c3d4e5f6a7b"].join("-")
+                ),
+                format!("x api-key={MASK} y"),
+            ),
+            // 4. A label after a word that ends in a letter of an article.
+            (
+                "[node-a] password: hunter2 ok".into(),
+                format!("[node-a] password: {MASK} ok"),
+            ),
+            (
+                "build 4a1 password: hunter2 ok".into(),
+                format!("build 4a1 password: {MASK} ok"),
+            ),
+            // 4. A second name and value that start inside the first value.
+            (
+                "x password=secret=\"a b\" y".into(),
+                format!("x password={MASK}\"{MASK}\" y"),
+            ),
+            (
+                "x password=secret={a b} y".into(),
+                format!("x password={MASK} y"),
+            ),
         ];
         for (text, want) in masked {
             assert_eq!(printed(&text), want, "{text}");
+        }
+        // 4. A closed value: a name and separator inside it are not read,
+        // so what follows its closing quote is kept, on a second pass too.
+        let closed: Vec<(String, String)> = vec![
+            (
+                "password_prompt: 'Password:'\nretries: 3\n".into(),
+                format!("password_prompt: '{MASK}'\nretries: 3\n"),
+            ),
+            (
+                "x password=\"key={\" rest\nmore\n".into(),
+                format!("x password=\"{MASK}\" rest\nmore\n"),
+            ),
+            (
+                "SECRET=\"one\ntoken=abc\" && echo done\nnext\n".into(),
+                format!("SECRET=\"{MASK}\" && echo done\nnext\n"),
+            ),
+            (
+                "x --token \"a --password \" then \"z\" end".into(),
+                format!("x --token {MASK} then \"z\" end"),
+            ),
+            // Inside a value a stop character ends, what is found ends at
+            // its line.
+            (
+                "echo \"x password=secret=\"\nretries: 3\nok\n".into(),
+                format!("echo \"x password={MASK}\"\nretries: 3\nok\n"),
+            ),
+            (
+                "log: \"x password=key={\" then\nmore\n".into(),
+                format!("log: \"x password={MASK}\nmore\n"),
+            ),
+        ];
+        for (text, want) in closed {
+            assert_eq!(printed(&text), want, "{text}");
+            assert_eq!(printed(&printed(&text)), want, "twice: {text}");
+        }
+        // 4. Nothing that 0.1.0-rc.11 masked goes out: a label the earlier
+        // article test made prose, with a triple-quoted value or a block
+        // under it, and a second value inside a bracket-led one.
+        for text in [
+            "[node-a] password: \"\"\"abc key='x\"\"\" Zq9tail' more",
+            "[node-a] password:\n  abc key='x\nZq9tail' more\nnext",
+            "[node-a] password: |\n  abc key='x\nZq9tail' more\nnext",
+            "x password={a}secret=\"b Zq9tail\" more",
+            "x password=[a]token={b Zq9tail} more",
+            "[node-a] password: 'x token=\"a' Zq9tail\" y",
+            "[node-a] password: \"a token=\"Zq9tail c\" d\nmore\n",
+            "x password=secret='a token=\"b' Zq9tail\" y",
+            "[node-a] key:[a]secret=\"b \n  Zq9tail more",
+            "x passwordLabel= password: token={b \"\n  Zq9tail\"\"\"\n  x\nnext",
+        ] {
+            assert!(!printed(text).contains("Zq9tail"), "{text}");
         }
         let kept = [
             // 2. Fewer than 32 numbers, or one above 255.

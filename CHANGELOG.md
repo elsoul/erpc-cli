@@ -42,6 +42,29 @@ whose version has no entry below.
   steps as `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` and `ERPC_AI_TOKEN`;
   it stops when `ANTHROPIC_API_KEY` is set.
 
+### Changed
+
+- serde, serde_core and serde_derive 1.0.229 were yanked on crates.io.
+  The workspace lock goes back to 1.0.228, the newest release at least
+  14 days old. The Worker templates' locks go on to 1.0.230, since
+  solana-rpc-client 4.4.1 needs 1.0.229 or later; this is an exception
+  to the 14-day rule, recorded in the templates' PROVENANCE.md.
+
+### Fixed
+
+- `erpc ai`'s secret filter now reads tokens with a known prefix and UUIDs
+  (rules 7 and 8 of the module doc of `crates/erpc-ai/src/secrets.rs`) on
+  the same text as rules 4, 5, 6 and 9, so one next to a value another rule
+  masks is masked as well. Rule 5 also reads a `Bearer` credential that
+  starts inside another, and rule 6 a URL that starts inside another's
+  authority. Rule 4 reads a name and value that start inside another
+  name's value, unless that value is inside no other and is quoted, a
+  whole bracketed value, the lines under its name or the rest of its
+  line; what it finds there ends at its line. A label
+  counts as prose after an article only when the article is a word of its
+  own, so a name such as `node-a` before a label no longer leaves its
+  value. The module doc gives the order the rules run in.
+
 ## [0.1.0-rc.11] - 2026-12-08
 
 ### Added
@@ -84,7 +107,8 @@ whose version has no entry below.
   known prefix and UUIDs (which is what ERPC API keys are). The `api-key`,
   `api_key`, `apikey` and `token` parameters, the only ones masked before
   (in a command's output), are still masked as far as they were, except
-  when the value is `true`, `false`, `null`, `yes`, `no`, `none` or `~`.
+  when the value is a lone `\`, `true`, `false`, `null`, `yes`, `no`,
+  `none` or `~`.
   The model and the person see REDACTED in their place, and the model is
   told what it means.
 - The Ansible that `erpc` installs on a node is now ansible 12.3.0
