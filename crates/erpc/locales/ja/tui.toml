@@ -72,9 +72,9 @@ said_no_to = "{refused}：「いいえ」が選ばれました"
 said_always = "はい。erpc ai を終了するまで、このコマンドは確認せずに実行します。"
 said_every = "すべてのコマンドを許可する前に、もう一度確認します。"
 said_own_words = "下の入力欄に入力してください。"
-hint_yes_no = " ↑ で続ける · enter 決定 · n/esc やめる"
-hint_one = " ↑↓ 選択 · enter 決定 · 1-9 で選ぶ · esc 自分で入力"
-hint_several = " ↑↓ 移動 · space 選択/解除 · enter 決定 · esc 自分で入力"
+hint_yes_no = " ↑ で続ける · enter 決定 · n/esc やめる · PgUp/PgDn スクロール"
+hint_one = " ↑↓ 選択 · enter 決定 · 1-9 で選ぶ · esc 自分で入力 · PgUp/PgDn スクロール"
+hint_several = " ↑↓ 移動 · space 選択/解除 · enter 決定 · esc 自分で入力 · PgUp/PgDn スクロール"
 
 # `/model`: the size every turn goes to.
 [size]

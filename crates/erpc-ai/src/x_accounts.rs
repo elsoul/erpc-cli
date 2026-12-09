@@ -318,7 +318,10 @@ pub(crate) async fn link_account(
                 t!("confirm.label.permissions"),
                 t!("confirm.x.link_permissions"),
             ),
+            (t!("confirm.label.actions"), t!("confirm.x.link_actions")),
             (t!("confirm.label.note"), t!("confirm.x.link_note")),
+            (t!("confirm.label.data"), t!("confirm.x.link_data")),
+            (t!("confirm.label.privacy"), t!("confirm.x.link_privacy")),
         ],
     };
     if !confirm.confirm(&ask).await {
@@ -1101,5 +1104,59 @@ mod tests {
             .expect("join")
             .expect_err("state mismatch error");
         assert!(err.contains("state"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn linking_asks_for_consent_naming_the_actions_the_unlinking_xai_and_the_privacy_policy()
+    {
+        use std::cell::RefCell;
+
+        use crate::confirm::{Confirm, Confirmation};
+        use crate::dashboard::Browser;
+
+        struct Declines(RefCell<String>);
+        impl Confirm for Declines {
+            fn confirm<'a>(
+                &'a self,
+                ask: &'a Confirmation,
+            ) -> core::pin::Pin<Box<dyn Future<Output = bool> + 'a>> {
+                let mut shown = ask.title.clone();
+                for (label, line) in &ask.lines {
+                    shown = format!("{shown}\n{label}: {line}");
+                }
+                *self.0.borrow_mut() = shown;
+                Box::pin(std::future::ready(false))
+            }
+        }
+        struct NeverOpened;
+        impl Browser for NeverOpened {
+            fn open(&self, url: &str) -> Result<(), String> {
+                panic!("a declined link opened {url}");
+            }
+        }
+
+        let client = erpc_auth::AuthClient::new().expect("client");
+        let token = secrecy::SecretString::from("t");
+        let confirm = Declines(RefCell::new(String::new()));
+        let err = super::link_account(
+            &client,
+            &token,
+            &json!({}),
+            Some(&confirm),
+            Some(&NeverOpened),
+        )
+        .await
+        .expect_err("a declined link stops");
+        assert!(err.contains("declined"), "{err}");
+        let shown = confirm.0.into_inner();
+        for needed in [
+            "your ERPC account",
+            "only after you confirm each one here",
+            "until you unlink it",
+            "go to xAI",
+            "https://erpc.global/en/legal/privacy-policy/",
+        ] {
+            assert!(shown.contains(needed), "{needed} missing from: {shown}");
+        }
     }
 }

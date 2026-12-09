@@ -29,7 +29,14 @@ whose version has no entry below.
   delete, like, unlike, repost and unrepost). user-api decides whether a
   post holds a link; where `erpc` sees none, the confirmation shows both
   amounts. The console can be scrolled while it asks, so a long post can
-  be read from its first line before it is answered.
+  be read from its first line before it is answered. Linking asks for
+  consent to link the X account to the ERPC account: it names the actions,
+  each write only after its own yes; says ERPC keeps the authorization,
+  encrypted, until it is unlinked, which stops every action at once, and
+  that `x_search` questions go to xAI; and links the privacy policy. ERPC AI is told not to infer anyone's health,
+  political or religious views, sex life, trade-union membership, ethnicity,
+  financial hardship or criminal acts from X content, nor to profile, track
+  or monitor a person on X.
 
 - `erpc ai` `x_search` tool: searches live public X posts through
   `POST /v3/ai/x/search` on `user-api.erpc.global` (optional X handle and UTC

@@ -6,6 +6,9 @@
 # 英語と同じくはっきり伝えること。
 
 [label]
+actions = "操作"
+data = "データ"
+privacy = "プライバシーポリシー"
 product = "商品"
 price = "料金"
 setting = "設定"
@@ -101,9 +104,12 @@ charged_already = "送信先の有無にかかわらず、すでに時間単位�
 firewall = "erpc はファイアウォールを変更しません。サーバー側で、この回線の送信元アドレスから UDP ポート {port} への接続を許可する必要があります"
 
 [x]
-link_title = "X アカウントを ERPC AI に連携しますか？"
+link_title = "X アカウントを ERPC アカウントに連携しますか？"
 link_permissions = "ポストとプロフィールの読み取り、ポストの投稿・削除、いいね・リポスト、アカウントのフォロー・フォロー解除、連携を解除するまで使い続ける権限（ダイレクトメッセージ権限なし）"
-link_note = "ブラウザを開いて X で認可します。投稿・いいね・リポスト・削除の実行時は毎回あなたに確認します"
+link_actions = "ERPC AI は X の公開ポストとプロフィールを読み取ります。投稿（返信・引用を含む）、削除（削除したポストは元に戻せません）、いいね・いいねの取り消し、リポスト・リポストの取り消しは、ここであなたが 1 件ずつ確認した後にだけ行います"
+link_note = "ブラウザを開いて X で認可します"
+link_data = "ERPC は、連携を解除するまで、このアカウントの X の認可を暗号化して保持します。解除は ERPC AI に頼めば行え、X 側の認可を失効させて、すべての操作をすぐに止めます。x_search の質問は、連携の有無にかかわらず xAI に送られます"
+link_privacy = "https://erpc.global/ja/legal/privacy-policy/"
 default_title = "@{username} を読み取り時の既定の連携 X アカウントにしますか？"
 unlink_title = "X アカウント @{username} の連携を解除し、認可トークンを失効させますか？"
 create_post_title = "@{username} としてこの X ポストを投稿しますか？"

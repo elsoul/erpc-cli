@@ -384,8 +384,9 @@ ERPC's documentation (`read_skill`), asks the person to choose
   ask the person at the terminal before sending; `x_create_post` applies the
   same text secret checks as `x_search`, shows the complete post text without
   truncation (escaping control and invisible characters), and shows the
-  estimated ERPC AI token cost (`75,000` with a URL or bare domain vs `5,625`
-  plain).
+  estimated ERPC AI token cost: `75,000` when it sees a URL or bare domain,
+  and both `5,625` and `75,000` when it sees none, since `user-api` may count
+  a link `erpc` does not.
 - **Tools that act**: `start_hourly_product`, `end_hourly_product`,
   `point_udp_line`, `top_up_credit`, `create_credit_wallet`, `secure_vps`
   and `restrict_ssh` change the account, spend credit or EURC, or change a

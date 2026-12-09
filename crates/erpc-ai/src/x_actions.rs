@@ -462,9 +462,15 @@ fn write_outcome(
         || reply.status >= 500
         || matches!(code, "x_api_invalid_response" | "x_api_outcome_unknown");
     if unknown {
+        let answered = if code.is_empty() {
+            format!("HTTP {}", reply.status)
+        } else {
+            format!("HTTP {}, {code}", reply.status)
+        };
         Err(format!(
-            "{tool} may or may not have gone through, and may have been charged ({why}). Ask \
-             the user to check the account on X before trying it again."
+            "{tool} may or may not have gone through, and may have been charged: user-api \
+             answered {answered}, which does not say what X did. Ask the user to check the \
+             account on X before trying it again."
         ))
     } else {
         Err(why)
@@ -1074,24 +1080,34 @@ mod tests {
     fn a_write_user_api_could_not_settle_is_said_to_have_an_unknown_outcome() {
         let reply =
             |status: u16, body: serde_json::Value| erpc_api::ai::XSearchReply { status, body };
-        let invalid = reply(502, json!({ "error": "x_api_invalid_response" }));
-        let said = super::write_outcome("x_create_post", &invalid, Err("refused".to_owned()));
-        assert!(said.unwrap_err().contains("may or may not"));
-        let unreadable = reply(200, json!({}));
-        let said = super::write_outcome("x_create_post", &unreadable, Err("no account".to_owned()));
-        assert!(said.unwrap_err().contains("may or may not"));
-        let refused = reply(402, json!({ "error": "insufficient_tokens" }));
+        for unsettled in [
+            reply(502, json!({ "error": "x_api_invalid_response" })),
+            reply(502, json!({ "error": "x_api_upstream_error" })),
+            reply(524, serde_json::Value::Null),
+            reply(200, json!({})),
+        ] {
+            let said = super::write_outcome("x_create_post", &unsettled, Err("refused".to_owned()))
+                .unwrap_err();
+            assert!(said.contains("may or may not"), "{said}");
+            assert!(!said.contains("refused"), "{said}");
+        }
+        let refused = reply(403, json!({ "error": "insufficient_tokens" }));
         let said = super::write_outcome("x_create_post", &refused, Err("refused".to_owned()));
         assert_eq!(said, Err("refused".to_owned()));
     }
 
     #[test]
     fn a_write_with_no_readable_answer_is_said_to_have_an_unknown_outcome() {
-        let lost = super::write_unanswered(
-            "x_create_post",
+        for lost in [
+            erpc_api::ApiError::Http(erpc_auth::HttpError::Transport {
+                host: "user-api.erpc.global",
+                reason: "connection reset".to_owned(),
+            }),
             erpc_api::ApiError::Malformed("eof".to_owned()),
-        );
-        assert!(lost.contains("may or may not have gone through"), "{lost}");
+        ] {
+            let said = super::write_unanswered("x_create_post", lost);
+            assert!(said.contains("may or may not have gone through"), "{said}");
+        }
         let refused = super::write_unanswered("x_create_post", erpc_api::ApiError::Status(402));
         assert!(!refused.contains("may or may not"), "{refused}");
     }

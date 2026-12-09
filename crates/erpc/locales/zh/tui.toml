@@ -71,9 +71,9 @@ said_no_to = "{refused}：你选择了否"
 said_always = "是；在 erpc ai 退出之前，这条命令将直接运行，不再询问。"
 said_every = "所有命令：先再确认一次。"
 said_own_words = "请在下方输入你的回答。"
-hint_yes_no = " ↑ 继续 · enter 确定 · n/esc 否"
-hint_one = " ↑↓ 选择 · enter 确定 · 1-9 直接选 · esc 自己输入"
-hint_several = " ↑↓ 移动 · space 选中/取消 · enter 确定 · esc 自己输入"
+hint_yes_no = " ↑ 继续 · enter 确定 · n/esc 否 · PgUp/PgDn 滚动"
+hint_one = " ↑↓ 选择 · enter 确定 · 1-9 直接选 · esc 自己输入 · PgUp/PgDn 滚动"
+hint_several = " ↑↓ 移动 · space 选中/取消 · enter 确定 · esc 自己输入 · PgUp/PgDn 滚动"
 
 # `/model`: the size every turn goes to.
 [size]

@@ -518,10 +518,12 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            // The sample is not printed: only which one failed.
-            let err = build_request(&json!({ "query": secret_query }))
-                .expect_err(&format!("secret sample {n} was not refused"));
-            assert!(err.contains("secret"), "secret sample {n} gave another error");
+            // The sample is not printed, nor the request built from it:
+            // only which one failed.
+            match build_request(&json!({ "query": secret_query })) {
+                Ok(_) => panic!("secret sample {n} was not refused"),
+                Err(err) => assert!(err.contains("secret"), "secret sample {n} gave another error"),
+            }
         }
     }
 

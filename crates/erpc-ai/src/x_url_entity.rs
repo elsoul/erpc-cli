@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Detects whether an X post body carries a URL or bare-domain entity so the
-//! confirmation shown before `x_create_post` quotes the same ERPC AI token
-//! tier that `user-api` holds (`75,000` tokens with a URL/domain entity vs
-//! `5,625` tokens for a plain post).
+//! Detects whether an X post body carries a URL or bare-domain entity, so the
+//! confirmation shown before `x_create_post` can quote the ERPC AI token cost:
+//! `75,000` tokens when it finds one, and both `5,625` and `75,000` when it
+//! finds none, since `user-api` may count a link this does not.
 
 use crate::x_url_entity_tlds::{IANA_ASCII_TLDS, IANA_UNICODE_IDN_TLDS};
 

@@ -945,7 +945,7 @@ mod tests {
         let client = erpc_auth::AuthClient::new().expect("client");
         let token = secrecy::SecretString::from("not-sent");
         let account = || json!({ "account": "@alice" });
-        let post = || json!({ "account": "@alice", "postId": "1" });
+        let post = || json!({ "account": "@alice", "post_id": "1" });
         let links = crate::x_accounts::NO_TERMINAL_CONFIRM;
         let writes = crate::x_actions::NO_TERMINAL_FOR_WRITE;
         for (name, input, refusal) in [
