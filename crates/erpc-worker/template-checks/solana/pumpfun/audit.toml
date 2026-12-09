@@ -23,5 +23,11 @@ deny = ["warnings", "unmaintained", "unsound", "yanked"]
 quiet = false
 
 [yanked]
-enabled = true
+# 2026-12-09: off until the serde entries in deny.toml are removed (serde,
+# serde_core and serde_derive 1.0.229, yanked on 2026-12-08; 1.0.230 is 14
+# days old on 2026-12-22). cargo-audit cannot let one yanked crate through;
+# cargo-deny, which lets through only those three, still refuses any other
+# yanked crate in this lock. A test in src/template.rs turns this back on
+# when deny.toml has no yanked entry.
+enabled = false
 update_index = true

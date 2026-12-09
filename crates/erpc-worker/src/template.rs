@@ -588,7 +588,10 @@ mod tests {
     /// The exceptions the pumpfun template's lock is checked with in CI
     /// (`template-checks/`): cargo-deny and cargo-audit ignore the same
     /// advisories, and each says when it was written, so an exception
-    /// cannot be added to one tool alone, or without its date.
+    /// cannot be added to one tool alone, or without its date. A yanked
+    /// crate is let through by name in cargo-deny only; cargo-audit cannot
+    /// name one, so its yanked check is off exactly while cargo-deny names
+    /// one, and on again once none is named.
     #[test]
     fn the_exceptions_for_the_templates_lock_are_dated_and_the_same_for_both_tools() {
         fn dated(text: &str) -> bool {
@@ -605,7 +608,14 @@ mod tests {
             .parse()
             .expect("deny.toml");
         let mut for_deny = Vec::new();
+        let mut yanked = Vec::new();
         for entry in deny["advisories"]["ignore"].as_array().expect("ignores") {
+            if let Some(spec) = entry.get("crate").and_then(toml::Value::as_str) {
+                let reason = entry["reason"].as_str().expect("a reason");
+                assert!(dated(reason), "{spec}: its reason starts with its date");
+                yanked.push(spec);
+                continue;
+            }
             let id = entry["id"].as_str().expect("an id");
             let reason = entry["reason"].as_str().expect("a reason");
             assert!(dated(reason), "{id}: its reason starts with its date");
@@ -628,6 +638,14 @@ mod tests {
         for_deny.sort_unstable();
         for_audit.sort_unstable();
         assert_eq!(for_deny, for_audit);
+        let audit_checks_yanked = audit["yanked"]["enabled"]
+            .as_bool()
+            .expect("yanked.enabled");
+        assert_eq!(
+            audit_checks_yanked,
+            yanked.is_empty(),
+            "cargo-audit's yanked check is off exactly while deny.toml lets a yanked crate through: {yanked:?}"
+        );
         assert!(dated("2026-11-11: why") && !dated("soon: why") && !dated("2026-11-11 why"));
     }
 
