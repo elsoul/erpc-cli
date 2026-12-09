@@ -569,7 +569,7 @@ fn quote(arg: &str) -> String {
 
 /// Whether `c` takes no room, breaks the line, or reorders the text
 /// around it.
-const fn hidden(c: char) -> bool {
+pub(crate) const fn hidden(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'

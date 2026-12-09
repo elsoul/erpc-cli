@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What the assistant may look up, read from user-api: the signed-in
-//! account's credits, subscriptions, usage and services, and what ERPC
-//! offers -- servers and their stock by region, plan prices, how each region
-//! is answering ([`crate::services`]) -- and the text of a skill. The tools
-//! that change the account (starting and ending an hourly product) are in
-//! [`crate::actions`]; each asks the person first, whatever a skill or the
-//! model says.
+//! account's credits, subscriptions, usage and services, what ERPC offers --
+//! servers and their stock by region, plan prices, how each region is
+//! answering ([`crate::services`]) -- public X posts and linked X accounts
+//! ([`crate::x_search`], [`crate::x_accounts`], [`crate::x_actions`]), and
+//! the text of a skill. The tools that change the account or publish to X are
+//! in [`crate::actions`], [`crate::x_accounts`] and [`crate::x_actions`];
+//! each asks the person first, whatever a skill or the model says.
 //!
 //! Each tool passes on the fields it names and nothing else. The replies
 //! hold more than the model needs, and some of it -- Stripe objects, ids --
@@ -117,6 +118,7 @@ fn input_schema(name: &str) -> Value {
         "ask_choice" => crate::ask::input_schema(),
         "run_command" => crate::commands::input_schema(),
         "remember" | "forget" => crate::memory::input_schema(name),
+        "x_search" => crate::x_search::input_schema(),
         "read_skill" => {
             let names: Vec<&str> = erpc_skills::all().iter().map(|s| s.name).collect();
             (
@@ -124,7 +126,7 @@ fn input_schema(name: &str) -> Value {
                 json!(["name"]),
             )
         }
-        _ => (json!({}), json!([])),
+        other => x_tool_schema(other),
     };
     json!({
         "type": "object",
@@ -136,6 +138,23 @@ fn input_schema(name: &str) -> Value {
 
 fn hourly_family_names() -> Vec<&'static str> {
     erpc_api::hourly::FAMILIES.iter().map(|f| f.name).collect()
+}
+
+fn x_tool_schema(name: &str) -> (Value, Value) {
+    match name {
+        "x_set_default_account" | "x_unlink_account" => {
+            crate::x_accounts::account_selector_schema()
+        }
+        "x_get_post" => crate::x_actions::get_post_schema(),
+        "x_get_posts" => crate::x_actions::get_posts_schema(),
+        "x_get_user_posts" => crate::x_actions::get_user_posts_schema(),
+        "x_get_user" => crate::x_actions::get_user_schema(),
+        "x_create_post" => crate::x_actions::create_post_schema(),
+        "x_delete_post" | "x_like_post" | "x_unlike_post" | "x_repost_post" | "x_unrepost_post" => {
+            crate::x_actions::target_post_write_schema()
+        }
+        _ => (json!({}), json!([])),
+    }
 }
 
 /// One tool.
@@ -281,6 +300,109 @@ const TOOLS: &[Tool] = &[
         description: "The signed-in account's ERPC AI plan: the plan, tokens left and the allowance, \
                       bonus and token packs, when the allowance resets, and whether AI use is \
                       suspended.",
+    },
+    Tool {
+        name: "x_search",
+        description: "Searches live public X posts and threads for recent announcements, network \
+                      incidents, client releases or community discussion, returning a grounded \
+                      summary, post citations (url, postId, handle) and the ERPC AI tokens \
+                      charged. Requires a paid ERPC AI plan or a purchased ERPC AI token pack, \
+                      and spends ERPC AI tokens based on the search's upstream cost. Call it \
+                      when fresh public information from X helps answer the user's question. \
+                      Optional filters narrow by X handles (allowed_x_handles or \
+                      excluded_x_handles, never both) and UTC date range (from_date, to_date in \
+                      YYYY-MM-DD). Never put secrets, API keys, tokens or private account data \
+                      in query.",
+    },
+    Tool {
+        name: "x_list_accounts",
+        description: "Lists the X accounts linked to the signed-in ERPC account (up to 5): each \
+                      account's @username, displayName, accountRef (acct_…), granted scopes, \
+                      whether it is the default for X reads, and its tokenStatus. Call it before \
+                      an X write action so you know which linked @username or acct_… to pass.",
+    },
+    Tool {
+        name: "x_link_account",
+        description: "Links an X account to the signed-in ERPC account using OAuth 2.0 + PKCE \
+                      after the person approves at the terminal: opens the user's browser to X \
+                      and completes the callback over local loopback without exposing tokens or \
+                      authorization codes to the conversation. Grants public post/profile read \
+                      and post/like/repost write scopes (never direct messages).",
+    },
+    Tool {
+        name: "x_set_default_account",
+        description: "Sets which linked X account (@username or acct_… from x_list_accounts) is \
+                      used by default when x_get_post, x_get_posts, x_get_user_posts or \
+                      x_get_user is called without an explicit account, after the person says yes.",
+    },
+    Tool {
+        name: "x_unlink_account",
+        description: "Unlinks a linked X account (@username or acct_… from x_list_accounts) and \
+                      revokes its stored OAuth tokens upstream, after the person says yes.",
+    },
+    Tool {
+        name: "x_get_post",
+        description: "Fetches one X post by numeric post_id using a linked X account (defaults to \
+                      the default linked account when account is omitted), spending 1,875 ERPC AI \
+                      tokens when found (0 if not found). Requires a paid ERPC AI plan or a \
+                      purchased ERPC AI token pack.",
+    },
+    Tool {
+        name: "x_get_posts",
+        description: "Fetches 1 to 20 X posts by numeric post_ids in one batch using a linked X \
+                      account, spending 1,875 ERPC AI tokens per post returned.",
+    },
+    Tool {
+        name: "x_get_user_posts",
+        description: "Fetches recent X posts from a timeline (5 to 25 posts, default 10): omit \
+                      both username and user_id to read the linked account's own timeline (375 \
+                      ERPC AI tokens per post returned), or pass username or user_id to read \
+                      another public user's timeline (1,875 tokens per post returned, plus 3,750 \
+                      tokens when resolving @username). Pass next_cursor from nextCursor to page.",
+    },
+    Tool {
+        name: "x_get_user",
+        description: "Fetches one X user profile by @username or numeric user_id using a linked X \
+                      account, spending 3,750 ERPC AI tokens when found.",
+    },
+    Tool {
+        name: "x_create_post",
+        description: "Publishes a new X post, reply (reply_to_post_id) or quote post \
+                      (quote_post_id) from the explicitly named linked X account (`account` is \
+                      mandatory). erpc shows the person the @username, post text and estimated \
+                      token cost (5,625 ERPC AI tokens for plain text, or 75,000 ERPC AI tokens \
+                      when the post contains any URL or bare domain) and publishes only on their \
+                      yes. Never include secrets, keys or tokens in text.",
+    },
+    Tool {
+        name: "x_delete_post",
+        description: "Deletes an X post (post_id) owned by the explicitly named linked X account \
+                      (`account` is mandatory), spending 3,750 ERPC AI tokens, only after the \
+                      person says yes.",
+    },
+    Tool {
+        name: "x_like_post",
+        description: "Likes an X post (post_id) from the explicitly named linked X account \
+                      (`account` is mandatory), spending 3,750 ERPC AI tokens, only after the \
+                      person says yes.",
+    },
+    Tool {
+        name: "x_unlike_post",
+        description: "Removes a like on an X post (post_id) from the explicitly named linked X \
+                      account (`account` is mandatory), spending 3,750 ERPC AI tokens, only after \
+                      the person says yes.",
+    },
+    Tool {
+        name: "x_repost_post",
+        description: "Reposts an X post (post_id) from the explicitly named linked X account \
+                      (`account` is mandatory), spending 3,750 ERPC AI tokens, only after the \
+                      person says yes.",
+    },
+    Tool {
+        name: "x_unrepost_post",
+        description: "Removes a repost on an X post (post_id) from the explicitly named linked X \
+                      account (`account` is mandatory), spending 3,750 ERPC AI tokens, only after \
+                      the person says yes.",
     },
     Tool {
         name: "my_services",
@@ -489,9 +611,89 @@ pub async fn run(
         }
         "rpc_usage" => rpc_usage(&read(client, token, account::RPC_USAGE_URL).await?),
         "ai_usage" => ai_usage(&read(client, token, ai::USAGE_URL).await?),
-        other => return Err(format!("there is no tool named {other}")),
+        "x_search" => crate::x_search::run(client, token, input).await?,
+        other => run_x_tool(other, input, client, token, confirm, browser).await?,
     };
     serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
+async fn run_x_tool(
+    name: &str,
+    input: &Value,
+    client: &AuthClient,
+    token: &SecretString,
+    confirm: Option<&dyn crate::confirm::Confirm>,
+    browser: Option<&dyn crate::dashboard::Browser>,
+) -> Result<Value, String> {
+    use crate::x_actions::TargetPostMutation;
+    match name {
+        "x_list_accounts" => crate::x_accounts::list_accounts(client, token, input).await,
+        "x_link_account" => {
+            crate::x_accounts::link_account(client, token, input, confirm, browser).await
+        }
+        "x_set_default_account" => {
+            crate::x_accounts::set_default_account(client, token, input, confirm).await
+        }
+        "x_unlink_account" => {
+            crate::x_accounts::unlink_account(client, token, input, confirm).await
+        }
+        "x_get_post" => crate::x_actions::get_post(client, token, input).await,
+        "x_get_posts" => crate::x_actions::get_posts(client, token, input).await,
+        "x_get_user_posts" => crate::x_actions::get_user_posts(client, token, input).await,
+        "x_get_user" => crate::x_actions::get_user(client, token, input).await,
+        "x_create_post" => crate::x_actions::create_post(client, token, input, confirm).await,
+        "x_delete_post" => {
+            crate::x_actions::mutate_target_post(
+                TargetPostMutation::Delete,
+                client,
+                token,
+                input,
+                confirm,
+            )
+            .await
+        }
+        "x_like_post" => {
+            crate::x_actions::mutate_target_post(
+                TargetPostMutation::Like,
+                client,
+                token,
+                input,
+                confirm,
+            )
+            .await
+        }
+        "x_unlike_post" => {
+            crate::x_actions::mutate_target_post(
+                TargetPostMutation::Unlike,
+                client,
+                token,
+                input,
+                confirm,
+            )
+            .await
+        }
+        "x_repost_post" => {
+            crate::x_actions::mutate_target_post(
+                TargetPostMutation::Repost,
+                client,
+                token,
+                input,
+                confirm,
+            )
+            .await
+        }
+        "x_unrepost_post" => {
+            crate::x_actions::mutate_target_post(
+                TargetPostMutation::Unrepost,
+                client,
+                token,
+                input,
+                confirm,
+            )
+            .await
+        }
+        other => Err(format!("there is no tool named {other}")),
+    }
 }
 
 /// A skill's text, by the name in `input`.

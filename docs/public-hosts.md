@@ -215,10 +215,14 @@ code as authoritative if the two ever disagree.
   port, or `http`, `https`, `ws` and `wss` with any port on general loopback.
   - Every request URL `erpc` builds is a constant, and a test runs each one
     through it.
-  - At runtime it is called before `erpc` opens a page in a browser. The only
-    such page is the issuer's verification page, and `erpc-auth` has already
-    required that to be an `https` URL on the issuer's own host, made of a
-    narrow set of characters.
+  - At runtime it is called before `erpc` opens a page in a browser: the
+    issuer's verification page (which `erpc-auth` has already required to be an
+    `https` URL on the issuer's own host, made of a narrow set of characters),
+    the ERPC dashboard (`dashboard.erpc.global`), or the local `127.0.0.1`
+    `/start?nonce=…` link during `erpc ai` `x_link_account`, which redirects
+    the browser to `x.com` (`/i/oauth2/authorize`) after checking the URL with
+    `ensure_service_url` and verifying that only public X OAuth 2.0 scopes are
+    requested.
   - Where the access token and the refresh token may each be sent is
     narrower than this list, and is set out in `SECURITY.md`.
 - `scripts/check-oss-hygiene.sh` additionally blocks cloud account
@@ -248,6 +252,7 @@ services listed below.
 | `edge.erpc.global`, `eth.erpc.global` | Shared Solana and Ethereum RPC and WebSocket subscriptions | RPC API key for the signed-in account |
 | `dashboard.erpc.global` | opened in the browser for signup and payment setup | none |
 | `erpc.global` | project home page, linked from package metadata | none |
+| `x.com` | X OAuth 2.0 authorization page (`/i/oauth2/authorize`), reached by browser redirect from the local `127.0.0.1` listener during `erpc ai` `x_link_account`; also projected in public X post links | none |
 | `solana-snapshot-*.erpc.global` | snapshot mirrors | none |
 | `install.erpc.global` | installer script, and its `/.well-known/security.txt` contact file | none |
 | the Sentry ingest host its DSN names: `o*.ingest.sentry.io`, `o*.ingest.de.sentry.io` or `o*.ingest.us.sentry.io` (`WORKER_REPORT_HOST_PATTERNS`; the worker refuses a DSN naming any other host) | installer worker error reports, only when its `SENTRY_DSN` secret is set ([Install counts](install-counts.md#error-reports)); the `erpc` CLI sends nothing there | the DSN's public key |
@@ -266,7 +271,7 @@ services listed below.
 | `api.anthropic.com` | Claude, called by the scheduled maintenance workflow (`maintenance/`) to triage dependency pull requests; also the audience of the GitHub OIDC token it exchanges | a short-lived Anthropic token from Workload Identity Federation, in CI only; never contacted by `erpc` |
 | `discord.com` | the scheduled maintenance workflow's notice that its report issue was updated, posted to an incoming webhook | the webhook URL, an Actions secret, in CI only; never contacted by `erpc` |
 | `ai.erpc.global` | ERPC AI, called by the scheduled maintenance workflows (`maintenance/`) to write the report and review fix pull requests when an ERPC federation rule is set, and by workflows through the federation GitHub Action (`.github/actions/federation`), which exchanges the job's GitHub OIDC token here and leaves the credential for the steps after it; also the audience of the GitHub OIDC token they exchange | a short-lived ERPC credential from Workload Identity Federation, in CI only; never contacted by `erpc` |
-| `127.0.0.1`, `localhost`, `[::1]` | operator-supplied RPC, WebSocket or webhook callback; local plaintext `http`/`ws` permitted; planned OAuth redirect listener and local MCP server | user-supplied URL credentials for local RPC or callbacks; session token planned for the local MCP server |
+| `127.0.0.1`, `localhost`, `[::1]` | operator-supplied RPC, WebSocket or webhook callback; local plaintext `http`/`ws` permitted; local `127.0.0.1` OAuth 2.0 + PKCE redirect listener during `erpc ai` `x_link_account`; planned local MCP server | user-supplied URL credentials for local RPC or callbacks; one-time `/start` nonce and X OAuth `state` + authorization `code` on the local `127.0.0.1` OAuth callback (never ERPC session tokens); session token planned for the local MCP server |
 | `127.0.0.10`, `127.0.0.11`, `127.0.0.12`, `127.0.0.13`, `127.0.0.14` | reserved fixed Polygon validator TLS authorities for Ethereum parent, Bor, Heimdall REST, Comet RPC and AMQP; distinct IP certificate SANs prevent one service leaf from impersonating another; no general loopback-range exception | public native requests and signed checkpoint transactions; AMQP authentication stays within its TLS connection |
 
 `ETH_VALIDATOR_LOCAL_HOSTS` contains `127.0.0.2` and `127.0.0.3` for the

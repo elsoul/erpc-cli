@@ -1128,6 +1128,11 @@ pub(crate) fn token_shaped(word: &str) -> bool {
     prefixed_token(word) || uuid_shaped(word.as_bytes())
 }
 
+/// Whether `text` holds anything the text rules of this module mask.
+pub(crate) fn masks_text(text: &str) -> bool {
+    masked(text) != text
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
