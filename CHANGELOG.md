@@ -30,13 +30,16 @@ whose version has no entry below.
   post holds a link; where `erpc` sees none, the confirmation shows both
   amounts. The console can be scrolled while it asks, so a long post can
   be read from its first line before it is answered. Linking asks for
-  consent to link the X account to the ERPC account: it names the actions,
-  each write only after its own yes; says ERPC keeps the authorization,
-  encrypted, until it is unlinked, which stops every action at once, and
-  that `x_search` questions go to xAI; and links the privacy policy. ERPC AI is told not to infer anyone's health,
-  political or religious views, sex life, trade-union membership, ethnicity,
-  financial hardship or criminal acts from X content, nor to profile, track
-  or monitor a person on X.
+  consent to link the X account to the ERPC account. It says the read tools
+  see what that account can see on X, protected posts included, and that
+  each write happens only after its own yes. It says ERPC keeps the
+  authorization, encrypted, until it is unlinked, which deletes ERPC's copy,
+  stops every action at once and asks X to revoke it; that `x_search`
+  questions go to xAI; and it links the privacy policy. ERPC AI is told not
+  to infer anyone's health, political or religious views, sex life or
+  sexual orientation, trade-union membership, ethnicity, financial hardship
+  or criminal acts from X content, nor to profile, track or monitor a
+  person on X.
 
 - `erpc ai` `x_search` tool: searches live public X posts through
   `POST /v3/ai/x/search` on `user-api.erpc.global` (optional X handle and UTC

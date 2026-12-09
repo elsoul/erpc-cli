@@ -364,9 +364,11 @@ ERPC's documentation (`read_skill`), asks the person to choose
   tokens or numeric X user IDs) from `GET /v3/ai/x/accounts` on
   `user-api.erpc.global`. `x_get_post`, `x_get_posts`, `x_get_user_posts` and
   `x_get_user` call `/v3/ai/x/posts/*` and `/v3/ai/x/users/*` on `user-api`,
-  spending the account's ERPC AI tokens, and pass on only the projected public
-  post, profile, media (`media_key` renamed to `mediaId`), pagination cursor
-  (`nextPaginationToken` renamed to `nextCursor`) and `usage` fields.
+  spending the account's ERPC AI tokens, and pass on only the projected post,
+  profile, media (`media_key` renamed to `mediaId`), pagination cursor
+  (`nextPaginationToken` renamed to `nextCursor`) and `usage` fields. They
+  read with the linked account's own authorization, so what that account can
+  see on X, protected posts included, can reach the conversation.
   `x_link_account` runs OAuth 2.0 + PKCE after terminal confirmation: it
   checks that `POST /v3/ai/x/oauth/start` returned an `http://127.0.0.1:<port>`
   callback URI and an `https://x.com/i/oauth2/authorize` URL requesting only

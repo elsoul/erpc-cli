@@ -326,8 +326,9 @@ const TOOLS: &[Tool] = &[
         description: "Links an X account to the signed-in ERPC account using OAuth 2.0 + PKCE \
                       after the person approves at the terminal: opens the user's browser to X \
                       and completes the callback over local loopback without exposing tokens or \
-                      authorization codes to the conversation. Grants public post/profile read, \
-                      post/like/repost write and follow/unfollow scopes, kept until the account \
+                      authorization codes to the conversation. Grants read of the posts and \
+                      profiles the account can see (its own protected posts and those of \
+                      protected accounts it follows included), post/like/repost write and follow/unfollow scopes, kept until the account \
                       is unlinked (offline access; never direct messages).",
     },
     Tool {
@@ -338,8 +339,9 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "x_unlink_account",
-        description: "Unlinks a linked X account (@username or acct_… from x_list_accounts) and \
-                      revokes its stored OAuth tokens upstream, after the person says yes.",
+        description: "Unlinks a linked X account (@username or acct_… from x_list_accounts) after \
+                      the person says yes: user-api deletes its stored OAuth tokens and asks X \
+                      to revoke them.",
     },
     Tool {
         name: "x_get_post",

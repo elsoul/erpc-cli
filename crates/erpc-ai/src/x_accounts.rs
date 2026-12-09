@@ -35,8 +35,9 @@ pub(crate) const NO_TERMINAL_CONFIRM: &str = "this changes linked X accounts on 
     cannot. Tell the user to run `erpc ai` at a terminal";
 
 const NO_BROWSER_FOR_LINK: &str = "linking an X account opens a browser and listens on local \
-    loopback for the OAuth callback, which requires an interactive terminal with a browser; \
-    the user can also link X accounts on the ERPC dashboard";
+    loopback for the OAuth callback, which requires an interactive terminal with a browser on \
+    the same computer. Tell the user to run `erpc ai` on a computer with a desktop browser (not \
+    over SSH) to link it";
 
 const LOOPBACK_WAIT_TIMEOUT: Duration = Duration::from_secs(180);
 const LOOPBACK_CONN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -359,7 +360,9 @@ pub(crate) async fn link_account(
     if let Err(why) = browser.open(&start_url) {
         drop(listener);
         return Err(format!(
-            "could not open a browser for X authorization ({why}); link the X account on the ERPC dashboard instead"
+            "could not open a browser for X authorization ({why}); linking needs a desktop browser \
+             on the computer `erpc ai` runs on, so tell the user to run `erpc ai` on such a \
+             computer (not over SSH)"
         ));
     }
 
@@ -1151,8 +1154,11 @@ mod tests {
         let shown = confirm.0.into_inner();
         for needed in [
             "your ERPC account",
+            "this account can see on X, its own protected posts",
             "only after you confirm each one here",
-            "until you unlink it",
+            "encrypted, until you unlink it",
+            "deletes ERPC's copy and stops every action at once",
+            "asks X to revoke it",
             "go to xAI",
             "https://erpc.global/en/legal/privacy-policy/",
         ] {

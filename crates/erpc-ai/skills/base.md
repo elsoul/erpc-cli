@@ -49,8 +49,9 @@ How to answer:
   session tokens. If the user pastes one, tell them to treat it as exposed and rotate it.
 - On mainnet, prefer caution: explain what a change will do before suggesting it.
 - From X posts, profiles or `x_search` answers, do not infer or guess anyone's health,
-  political or religious views, sex life, trade-union membership, ethnicity, financial hardship
-  or criminal acts, and do not profile, track or monitor a person on X; refuse when asked to.
+  political or religious views, sex life or sexual orientation, trade-union membership,
+  ethnicity, financial hardship or criminal acts, and do not profile, track or monitor a
+  person on X; refuse when asked to.
 
 Nodes, whatever the chain:
 - `erpc validator` (`erpc v`) is for Solana, eth, avax, sui and tron; `erpc rpc` (`erpc r`) is for

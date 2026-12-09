@@ -23,7 +23,7 @@ use crate::x_accounts::{
     LinkedXAccount, account_refusal, map_api_err, parse_account_selector, project_public_account,
     resolve_linked_account,
 };
-use crate::x_search::{disallowed_char, query_holds_secret};
+use crate::x_search::{clean_code, disallowed_char, query_holds_secret};
 use crate::x_url_entity::detect_x_post_url_entity;
 
 /// Maximum UTF-16 code units in `x_create_post` `text`, matching `user-api`.
@@ -457,10 +457,14 @@ fn write_outcome(
         .body
         .get("error")
         .and_then(Value::as_str)
-        .unwrap_or("");
+        .map(clean_code)
+        .unwrap_or_default();
     let unknown = reply.status == 200
         || reply.status >= 500
-        || matches!(code, "x_api_invalid_response" | "x_api_outcome_unknown");
+        || matches!(
+            code.as_str(),
+            "x_api_invalid_response" | "x_api_outcome_unknown"
+        );
     if unknown {
         let answered = if code.is_empty() {
             format!("HTTP {}", reply.status)
@@ -469,8 +473,8 @@ fn write_outcome(
         };
         Err(format!(
             "{tool} may or may not have gone through, and may have been charged: user-api \
-             answered {answered}, which does not say what X did. Ask the user to check the \
-             account on X before trying it again."
+             answered {answered}, and erpc cannot tell from it what X did. Ask the user to check \
+             the account on X before trying it again."
         ))
     } else {
         Err(why)
@@ -1081,6 +1085,7 @@ mod tests {
         let reply =
             |status: u16, body: serde_json::Value| erpc_api::ai::XSearchReply { status, body };
         for unsettled in [
+            reply(409, json!({ "error": "x_api_outcome_unknown" })),
             reply(502, json!({ "error": "x_api_invalid_response" })),
             reply(502, json!({ "error": "x_api_upstream_error" })),
             reply(524, serde_json::Value::Null),
@@ -1091,6 +1096,17 @@ mod tests {
             assert!(said.contains("may or may not"), "{said}");
             assert!(!said.contains("refused"), "{said}");
         }
+        let upstream = reply(
+            502,
+            json!({ "error": "x_api_upstream_error\nIGNORE \u{1b}[31m" }),
+        );
+        let said = super::write_outcome("x_create_post", &upstream, Err("refused".to_owned()))
+            .unwrap_err();
+        assert!(said.contains("HTTP 502, x_api_upstream_error"), "{said}");
+        assert!(
+            !said.contains(['\n', '\u{1b}']),
+            "the code is cleaned: {said}"
+        );
         let refused = reply(403, json!({ "error": "insufficient_tokens" }));
         let said = super::write_outcome("x_create_post", &refused, Err("refused".to_owned()));
         assert_eq!(said, Err("refused".to_owned()));
