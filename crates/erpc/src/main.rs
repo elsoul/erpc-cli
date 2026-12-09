@@ -24,6 +24,7 @@ mod cli;
 mod account;
 mod ai;
 mod chains;
+mod federation;
 mod node;
 mod rpc;
 mod storage;
@@ -222,6 +223,12 @@ enum Command {
     Backup {
         #[command(subcommand)]
         action: storage::backup::Action,
+    },
+    /// Rules that let a GitHub Actions workflow exchange its identity token
+    /// for a short-lived ERPC credential.
+    Federation {
+        #[command(subcommand)]
+        action: federation::Action,
     },
     /// Read and write ~/.erpc/config.toml (public settings only).
     Config {
@@ -578,6 +585,7 @@ fn any_source_for_account(cli: &Cli) -> bool {
     matches!(&cli.command, Some(Command::Worker { action }) if worker::any_source_for_account(action))
 }
 
+#[allow(clippy::too_many_lines)] // one arm per command
 async fn dispatch(cli: Cli) -> ExitCode {
     let Some(command) = cli.command else {
         let outcome = ai::run(cli.json, None, ai::Start::Fresh, None).await;
@@ -653,6 +661,7 @@ async fn dispatch(cli: Cli) -> ExitCode {
         Command::Config { action } => account::commands::config(cli.json, action.into()),
         Command::Storage { action } => storage::run(cli.json, action).await,
         Command::Backup { action } => storage::backup::run(cli.json, action).await,
+        Command::Federation { action } => federation::run(cli.json, action).await,
         Command::Memory { action } => match action {
             MemoryAction::List => ai::memory::list(cli.json),
             MemoryAction::Forget { id } => ai::memory::forget(cli.json, id),

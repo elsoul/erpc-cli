@@ -19,6 +19,12 @@ code as authoritative if the two ever disagree.
   that are not prose, for the installer Worker's error reports. Hosts in
   `CI_HOSTS` are accepted only in files under `maintenance/` that are not
   prose; the scheduled maintenance workflows reach them, erpc never does.
+  Hosts in `ACTION_HOSTS` are accepted only in files under
+  `.github/actions/federation/` that are not prose; the federation GitHub
+  Action reaches them from other people's CI jobs, erpc never does. Each of
+  the two lists is its own: a host in only one of them is refused in the
+  other's files. `ai.erpc.global` is in both, because both reach it, and in
+  `DOCUMENTATION_HOSTS`, so prose may link it too.
   There is no heuristic about code blocks or command verbs; earlier versions
   had one and every review round found both a bypass and a false positive in
   it.
@@ -245,7 +251,7 @@ services listed below.
 | `solana-snapshot-*.erpc.global` | snapshot mirrors | none |
 | `install.erpc.global` | installer script, and its `/.well-known/security.txt` contact file | none |
 | the Sentry ingest host its DSN names: `o*.ingest.sentry.io`, `o*.ingest.de.sentry.io` or `o*.ingest.us.sentry.io` (`WORKER_REPORT_HOST_PATTERNS`; the worker refuses a DSN naming any other host) | installer worker error reports, only when its `SENTRY_DSN` secret is set ([Install counts](install-counts.md#error-reports)); the `erpc` CLI sends nothing there | the DSN's public key |
-| `github.com`, `api.github.com` | releases, attestations, the pinned restic `erpc backup` installs | none |
+| `github.com`, `api.github.com` | releases, attestations, the pinned restic `erpc backup` installs; the repository ids `erpc federation create` reads, anonymously | none |
 | `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | release artifact downloads | none |
 | `bitcoincore.org` | Bitcoin Core signed checksum manifests and official release archives | none |
 | `chain.base.org` | Base public snapshot discovery and protocol documentation | none |
@@ -259,7 +265,7 @@ services listed below.
 | `docs.jito.wtf` | Jito's region table, read by the scheduled job that checks erpc's copy of it | none |
 | `api.anthropic.com` | Claude, called by the scheduled maintenance workflow (`maintenance/`) to triage dependency pull requests; also the audience of the GitHub OIDC token it exchanges | a short-lived Anthropic token from Workload Identity Federation, in CI only; never contacted by `erpc` |
 | `discord.com` | the scheduled maintenance workflow's notice that its report issue was updated, posted to an incoming webhook | the webhook URL, an Actions secret, in CI only; never contacted by `erpc` |
-| `ai.erpc.global` | ERPC AI, called by the scheduled maintenance workflows (`maintenance/`) to write the report and review fix pull requests when an ERPC federation rule is set; also the audience of the GitHub OIDC token they exchange | a short-lived ERPC credential from Workload Identity Federation, in CI only; never contacted by `erpc` |
+| `ai.erpc.global` | ERPC AI, called by the scheduled maintenance workflows (`maintenance/`) to write the report and review fix pull requests when an ERPC federation rule is set, and by workflows through the federation GitHub Action (`.github/actions/federation`), which exchanges the job's GitHub OIDC token here and leaves the credential for the steps after it; also the audience of the GitHub OIDC token they exchange | a short-lived ERPC credential from Workload Identity Federation, in CI only; never contacted by `erpc` |
 | `127.0.0.1`, `localhost`, `[::1]` | operator-supplied RPC, WebSocket or webhook callback; local plaintext `http`/`ws` permitted; planned OAuth redirect listener and local MCP server | user-supplied URL credentials for local RPC or callbacks; session token planned for the local MCP server |
 | `127.0.0.10`, `127.0.0.11`, `127.0.0.12`, `127.0.0.13`, `127.0.0.14` | reserved fixed Polygon validator TLS authorities for Ethereum parent, Bor, Heimdall REST, Comet RPC and AMQP; distinct IP certificate SANs prevent one service leaf from impersonating another; no general loopback-range exception | public native requests and signed checkpoint transactions; AMQP authentication stays within its TLS connection |
 
@@ -409,6 +415,7 @@ an instruction a reader will run.
 | `near.org` | NEAR validator requirements in `docs/chains/` |
 | `snapshots.node.kaia.io` | Official Kaia snapshot manifests in `docs/chains/` |
 | `tronprotocol.github.io` | Official TRON deployment reference in `docs/chains/` |
+| `ai.erpc.global` | `SECURITY.md` and the federation Action's `README.md` (`.github/actions/federation/`), which name the address the Action exchanges the job's identity token at; also in `CI_HOSTS` and `ACTION_HOSTS`, because CI code calls it, and never contacted by `erpc` |
 
 Each row names a file that links the host today. Four hosts were removed from
 this list, for two different reasons, neither of them "we might need it".

@@ -33,6 +33,7 @@ RUST_JOBS = {
 EXPECTED = RUST_JOBS | {
     "changes",
     "maintenance",
+    "federation-action",
     "reuse",
     "secrets",
     "gates-bash32",

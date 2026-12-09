@@ -36,9 +36,9 @@ pre-release.
 
 ## Scope
 
-In scope: the `erpc` binary and the crates in this repository, the installer
-script served at `install.erpc.global`, the release artifacts and their
-signatures.
+In scope: the `erpc` binary and the crates in this repository, the GitHub
+Action in `.github/actions/federation`, the installer script served at
+`install.erpc.global`, the release artifacts and their signatures.
 
 Out of scope: the ERPC backend services (report those through the ERPC
 dashboard support channel), third-party node clients that `erpc` installs on
@@ -70,12 +70,25 @@ temporary file in the configuration directory while restic runs, and a process t
 
 When it uses a 1Password
 service account, it reads `OP_SERVICE_ACCOUNT_TOKEN` from its environment and
-passes it to the `op` processes it starts, and to no other process: the
-browser `erpc login` opens is started without any variable whose name begins
-with `OP_`, in any case. It does not write that token anywhere. A session the
-operator opened with `op signin`, on a machine without the 1Password app, is
-handled the same way: its `OP_SESSION_<account>` variable goes to `op` and
-nowhere else.
+passes it to the `op` processes it starts. It does not write that token
+anywhere. A session the operator opened with `op signin`, on a machine without
+the 1Password app, is passed to `op` the same way, as its
+`OP_SESSION_<account>` variable. `op` gets an environment `erpc` builds: `HOME`,
+`PATH`, `USER`, `LANG`, `TMPDIR`, `XDG_CONFIG_HOME` and `OP_ACCOUNT` where set,
+`OP_CACHE` set to `false`, and what the mode in use needs.
+
+A process `erpc` starts inherits its environment as the operator's shell has
+it, `OP_` variables included, unless the code clears or filters it. It filters
+the browser `erpc login` opens, which is started without any variable whose name
+begins with `OP_`, in any case. It clears the environment of the OpenSSH tools,
+`restic`, the `gpg` and `gpgv` that check a Bitcoin node download, and the app
+`erpc worker run` starts, and builds a new one with no `OP_` variable taken from
+its own. The processes that inherit it include the commands `erpc ai` runs for
+the assistant; the `cargo`, `rustup`, `rustc` and `git` that `erpc worker`
+starts, and the build command an app's manifest names; the `git` that `erpc
+federation setup` starts; the Solana CLI; and small system tools such as
+`hostname` and `mkfifo`, and on macOS `security`, `launchctl`, `defaults` and
+`scutil`.
 
 ### Where the session is kept
 
@@ -154,13 +167,47 @@ they are in.
   audience in `crates/erpc-auth/src/allowlist.rs`.
 - The refresh token is sent only to its issuer's token and revoke endpoints,
   checked against the issuer's host before each request.
-- Every request URL's host is a compile-time constant, and so is its path
-  up to the one value a path may carry: a storage access key id, an
-  integer, or a gasless session id, checked to be a UUID before the URL is
-  built. Query values are percent-encoded. On the account routes they are
-  a region, a bare metal category, a page cursor or a product id, and are
-  letters, digits, `-` and `_` only, checked before the request is sent;
+- Every request that carries the session has a URL whose host is a
+  compile-time constant, and so is its path up to the one value a path may
+  carry: a storage access key id, an integer, a gasless session id,
+  checked to be a UUID before the URL is built, or a federation rule id,
+  checked to be `erpcfr_` and 26 of `a-z` and `2-7`. Query values are
+  percent-encoded. On the account routes they are a region, a bare metal
+  category, a page cursor or a product id, and are letters, digits, `-`
+  and `_` only, checked before the request is sent;
   `erpc storage` sends the file path or prefix the operator named, encoded.
+- `erpc federation create` reads a repository's ids from GitHub's API with
+  no credential: no token from the environment or `gh`, and no
+  `Authorization` header. A test checks the headers the request itself
+  adds (`Accept` and `X-GitHub-Api-Version`, and no other). The URL's path
+  carries the owner and repository the operator named, checked to be
+  letters, digits, `_`, `.` and `-`. A redirect is followed only to
+  another `https://api.github.com/` URL, at most three times (tested with
+  a stand-in for GitHub). The client is configured with a `User-Agent` and
+  no other header of its own, to accept `https` only, and not to follow
+  redirects itself. None of those three settings is covered by a test,
+  since a client applies them only when a request is sent; the reasons are
+  given beside them in `crates/erpc/src/federation/github.rs`. A private
+  repository's ids are given with `--repository-id` and
+  `--repository-owner-id` instead.
+- `erpc federation setup` reads the repository from git, in the directory
+  it is run in, with `git rev-parse --show-toplevel`, `git remote`, `git
+  remote get-url -- <name>` and `git symbolic-ref --short
+  refs/remotes/<name>/HEAD`. The arguments are fixed, `<name>` is a remote
+  name from git's own list that does not start with `-`, git is started
+  without a shell and with no input, and its error output is discarded.
+  They read and change nothing, and git runs with the environment `erpc`
+  has, so the operator's git configuration applies. A remote's URL can
+  carry a token. It is held as a secret value, and nothing is taken from it
+  but the github.com `owner/repo` it names: no other part of the URL is
+  printed, logged, put in an error or sent, and a remote that is not on
+  github.com is named, never shown. The `owner/repo` is shown, and sent to
+  GitHub's API and to the account as `erpc federation create` sends it.
+  Tests cover reading each form of URL, that the URL is in no message,
+  error or `Debug` output, and the filter on remote names; a test that runs
+  git for real, and is ignored by default, covers the arguments. No test
+  covers the discarded error output. The lookup of the ids and the request
+  that makes the rule are `create`'s, and `setup` writes no file.
 - The HTTP client is configured to accept `https` only and not to follow
   redirects. Neither setting is covered by a test; the reasons are given
   beside them in `crates/erpc-auth/src/client.rs`.
@@ -318,13 +365,59 @@ ERPC's documentation (`read_skill`), asks the person to choose
   including one that spends money or changes a server when given `--yes`,
   until erpc ai ends or a new conversation starts (`/new`, `/clear`).
 
+### The GitHub Action
+
+The Action in `.github/actions/federation` gives a job a short-lived ERPC AI
+credential in exchange for the identity token GitHub issues to that job. Its
+`README.md` has the details.
+
+- It asks GitHub for the job's identity token with the audience
+  `https://ai.erpc.global`. The request token the runner gives the job goes to
+  the identity token URL the runner gives it; the request to ERPC AI carries
+  no `Authorization` header. The identity token, the rule id and the account
+  id go to `https://ai.erpc.global/v1/oauth/token`, an address that is a
+  constant in the Action's code: to choose it, the Action reads no input,
+  environment variable or argument. It does not follow a redirect from there.
+  The identity token is masked as soon as it is read, is written to no file,
+  and appears in the log only in its mask command.
+- That is a source gate, not a sandbox. Node reads `NODE_OPTIONS` from the
+  step's environment, and `--import` can load code that replaces `fetch` before
+  the Action runs. Node's proxy and certificate variables (`HTTPS_PROXY` with
+  `NODE_USE_ENV_PROXY`, and `NODE_EXTRA_CA_CERTS`) change where a request is
+  sent through and whom it trusts. Whoever can set the step's environment
+  already runs code in a job that has `id-token: write`, so this gives that
+  person nothing the job does not already have.
+- The credential is masked before it is written. It is written only to the
+  job's environment file (`GITHUB_ENV`), as `ANTHROPIC_AUTH_TOKEN` and
+  `ERPC_AI_TOKEN`, and it appears in the log only in its mask command. Every
+  later step of the job can read it. The step's outputs, `expires-at` and
+  `scope`, carry no secret.
+- It stops before any request when `ANTHROPIC_API_KEY` is set in its
+  environment. It sees only its own environment, which is the workflow's, the
+  job's, its own step's and what earlier steps wrote to `GITHUB_ENV`, not the
+  `env:` of a later step, another variable name or code. It writes
+  `ANTHROPIC_BASE_URL` for every later step, and the Anthropic TypeScript SDK
+  (measured with 1.11.0 and 1.18.0) sent a key given to it in code to that base
+  URL, which is ERPC AI. So no Anthropic API key, however it is passed, belongs
+  in a job that runs the Action. The README says what that leaves.
+- Tests with loopback fakes, in `.github/actions/federation/test/`, cover the
+  request and its audience, the mask coming before the write, the credential
+  and the identity token each appearing once in the log, the refusal of a
+  redirect, and the stop on `ANTHROPIC_API_KEY`. They run in the
+  `federation action tests` job of `.github/workflows/ci.yml`, which the
+  `ci result` check waits for, so a change that breaks them does not merge.
+
 ### What to report
 
 Report any of the following as a vulnerability, through the channel above:
 
 - secret material written to disk in any way not described above;
 - secret material in a log, an error message, or other output;
-- a token sent anywhere not described above.
+- a token sent anywhere not described above;
+- the federation Action sending or writing a credential or an identity token
+  anywhere not described under "The GitHub Action", showing one in the log other
+  than in its mask command, or going on to a request while `ANTHROPIC_API_KEY`
+  is set in its environment.
 
 Do not infer from this repository which protections are already in force. What
 the code does today is what the code in this repository does today.

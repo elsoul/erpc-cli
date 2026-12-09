@@ -504,6 +504,7 @@ An account at [dashboard.erpc.global](https://dashboard.erpc.global) unlocks the
 | `erpc ai` | | ✅ |
 | `erpc worker` | | ✅ |
 | `erpc storage`, `erpc backup` | | ✅ |
+| `erpc federation`, `erpc federation setup` | | ✅ |
 
 ```bash
 erpc signup     # opens the sign-up page
@@ -523,6 +524,7 @@ commands the flag has to go before the command.
 | `ai`, `resume`, `memory`, `skills` | [The assistant](docs/ai.md), its saved conversations, memory and skills |
 | `worker` (`w`) | [Your own apps](docs/worker.md) on a server |
 | `storage` (`st`), `backup` | [ERPC Global Storage](docs/storage-encryption.md) and [machine backups](docs/backup.md) |
+| `federation` | Rules that let a GitHub Actions workflow exchange its identity token for a short-lived ERPC credential, with per-run and monthly caps; `federation setup` makes one step by step and prints the workflow lines that use the [GitHub Action](.github/actions/federation) |
 | `wallet` | The Base wallet that buys ERPC Credit with EURC ([details](docs/ai.md#wallet-erpc-wallet)) |
 | `signup`, `login`, `logout`, `whoami` | Your ERPC account |
 | `doctor` | Report how this machine stores your session |
