@@ -1156,7 +1156,7 @@ mod tests {
         for needed in [
             "your ERPC account",
             "without asking each time",
-            "this account can see on X, its own protected posts",
+            "this account can see on X, its own protected posts included but not other people's",
             "ERPC sends to its AI model provider",
             "only after you confirm each one here",
             "encrypted, until you unlink it",
