@@ -327,8 +327,8 @@ const TOOLS: &[Tool] = &[
                       after the person approves at the terminal: opens the user's browser to X \
                       and completes the callback over local loopback without exposing tokens or \
                       authorization codes to the conversation. Grants read of the posts and \
-                      profiles the account can see (its own protected posts and those of \
-                      protected accounts it follows included), post/like/repost write and follow/unfollow scopes, kept until the account \
+                      profiles the account can see (its own protected posts included, other \
+                      people's protected posts left out by user-api), post/like/repost write and follow/unfollow scopes, kept until the account \
                       is unlinked (offline access; never direct messages).",
     },
     Tool {
@@ -347,13 +347,15 @@ const TOOLS: &[Tool] = &[
         name: "x_get_post",
         description: "Fetches one X post by numeric post_id using a linked X account (defaults to \
                       the default linked account when account is omitted), spending 1,875 ERPC AI \
-                      tokens when found (0 if not found). Requires a paid ERPC AI plan or a \
-                      purchased ERPC AI token pack.",
+                      tokens when found (0 if not found; another account's protected post \
+                      reads as not found). Requires a paid ERPC AI plan or a purchased ERPC AI \
+                      token pack.",
     },
     Tool {
         name: "x_get_posts",
         description: "Fetches 1 to 20 X posts by numeric post_ids in one batch using a linked X \
-                      account, spending 1,875 ERPC AI tokens per post returned.",
+                      account, spending 1,875 ERPC AI tokens per post returned. Other \
+                      accounts' protected posts are left out and not charged.",
     },
     Tool {
         name: "x_get_user_posts",
@@ -361,7 +363,9 @@ const TOOLS: &[Tool] = &[
                       both username and user_id to read the linked account's own timeline (375 \
                       ERPC AI tokens per post returned), or pass username or user_id to read \
                       another user's timeline (1,875 tokens per post returned, plus 3,750 \
-                      tokens when resolving @username). Pass next_cursor from nextCursor to page.",
+                      tokens when resolving @username). Another account's protected timeline is \
+                      refused (x_protected_account), and other accounts' protected posts are \
+                      left out of a public timeline. Pass next_cursor from nextCursor to page.",
     },
     Tool {
         name: "x_get_user",
