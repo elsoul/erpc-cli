@@ -30,7 +30,7 @@ use crate::i18n::t;
 use crate::tools::pick;
 use crate::x_search::clean_code;
 
-const NO_TERMINAL_CONFIRM: &str = "this changes linked X accounts on the ERPC account, and only \
+pub(crate) const NO_TERMINAL_CONFIRM: &str = "this changes linked X accounts on the ERPC account, and only \
     the person at the terminal can approve it; erpc ai without a terminal (-m in a script, --json) \
     cannot. Tell the user to run `erpc ai` at a terminal";
 

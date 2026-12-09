@@ -103,7 +103,7 @@ firewall = "erpc changes no firewall: the server has to let in the addresses the
 
 [x]
 link_title = "Link an X account to ERPC AI?"
-link_permissions = "read posts and profiles, publish and delete posts, like and repost (no direct messages)"
+link_permissions = "read posts and profiles, publish and delete posts, like and repost, follow and unfollow accounts, and stay linked until you unlink it (no direct messages)"
 link_note = "opens your browser to authorize on X; every post, like, repost or delete still asks you first"
 default_title = "Make @{username} your default linked X account for reads?"
 unlink_title = "Unlink X account @{username} from ERPC AI and revoke its authorization?"
@@ -115,3 +115,4 @@ repost_post_title = "Repost X post {post_id} as @{username}?"
 unrepost_post_title = "Undo repost of X post {post_id} as @{username}?"
 tokens_plain = "{tokens} ERPC AI tokens"
 tokens_url = "{tokens} ERPC AI tokens (includes URL/domain entity fee)"
+tokens_plain_or_url = "{tokens} ERPC AI tokens, or {url_tokens} if user-api finds a link or domain in the post"

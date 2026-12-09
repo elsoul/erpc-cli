@@ -102,7 +102,7 @@ firewall = "erpc はファイアウォールを変更しません。サーバー
 
 [x]
 link_title = "X アカウントを ERPC AI に連携しますか？"
-link_permissions = "ポストとプロフィールの読み取り、ポストの投稿・削除、いいね・リポスト（ダイレクトメッセージ権限なし）"
+link_permissions = "ポストとプロフィールの読み取り、ポストの投稿・削除、いいね・リポスト、アカウントのフォロー・フォロー解除、連携を解除するまで使い続ける権限（ダイレクトメッセージ権限なし）"
 link_note = "ブラウザを開いて X で認可します。投稿・いいね・リポスト・削除の実行時は毎回あなたに確認します"
 default_title = "@{username} を読み取り時の既定の連携 X アカウントにしますか？"
 unlink_title = "X アカウント @{username} の連携を解除し、認可トークンを失効させますか？"
@@ -114,3 +114,4 @@ repost_post_title = "@{username} として X ポスト {post_id} をリポスト
 unrepost_post_title = "@{username} として X ポスト {post_id} のリポストを取り消しますか？"
 tokens_plain = "{tokens} ERPC AI トークン"
 tokens_url = "{tokens} ERPC AI トークン（URL・ドメイン加算込み）"
+tokens_plain_or_url = "{tokens} ERPC AI トークン。user-api がポストにリンクかドメインを見つけた場合は {url_tokens}"

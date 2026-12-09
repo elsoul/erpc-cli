@@ -730,13 +730,23 @@ impl App {
 
     fn on_input(&mut self, event: &Event) -> Option<Action> {
         match event {
-            // While a tool waits, only its answer is taken; Ctrl still works.
+            // While a tool waits, only its answer is taken; Ctrl still works,
+            // and so does scrolling: a question taller than the screen (a
+            // long post) must be readable from its title before it is
+            // answered.
             Event::Key(key)
                 if key.kind != KeyEventKind::Release
                     && self.picker.is_some()
                     && !key.modifiers.contains(KeyModifiers::CONTROL) =>
             {
-                self.answer(key.code);
+                let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+                match key.code {
+                    KeyCode::PageUp => self.scroll_up(self.page),
+                    KeyCode::PageDown => self.scroll_down(self.page),
+                    KeyCode::Up if shift => self.scroll_up(3),
+                    KeyCode::Down if shift => self.scroll_down(3),
+                    code => self.answer(code),
+                }
                 None
             }
             Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(*key),
@@ -1573,6 +1583,33 @@ mod tests {
         app.on_event(&crossterm::event::Event::Key(KeyEvent::new(
             code, modifiers,
         )))
+    }
+
+    #[test]
+    fn a_question_can_be_scrolled_while_it_waits_for_its_answer() {
+        let mut app = app();
+        app.max_top = 50;
+        app.page = 20;
+        let (reply, mut answer) = tokio::sync::oneshot::channel();
+        app.ask(Asking::YesNo(
+            erpc_ai::confirm::Confirmation {
+                title: "Publish this X post as @alice?".to_owned(),
+                lines: vec![("post".to_owned(), "word ".repeat(2000))],
+            },
+            reply,
+        ));
+        key(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+        assert_eq!(
+            app.top,
+            Some(30),
+            "PageUp scrolls up to the question's title"
+        );
+        key(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+        assert_eq!(app.top, Some(27));
+        key(&mut app, KeyCode::PageDown, KeyModifiers::NONE);
+        assert_eq!(app.top, Some(47));
+        assert!(answer.try_recv().is_err(), "scrolling does not answer");
+        assert!(app.picker.is_some(), "the question still waits");
     }
 
     fn typed(app: &mut App, text: &str) {

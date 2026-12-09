@@ -502,7 +502,7 @@ mod tests {
         let pem = format!("-----BEGIN {}----- MIIEvgIBADANBg", "PRIVATE KEY");
         let keypair: String = (0..32).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
 
-        for secret_query in [
+        for (n, secret_query) in [
             "check 3f2a9c1e-7b4d-4e8a-9f10-2c3d4e5f6a7b",
             "api_key=supersecretvalue123",
             "\"password\": \"Tr0ub4dor&3\"",
@@ -514,9 +514,14 @@ mod tests {
             &erpc_wif,
             &xai_key,
             &bearer,
-        ] {
-            let err = build_request(&json!({ "query": secret_query })).expect_err(secret_query);
-            assert!(err.contains("secret"), "{secret_query} -> {err}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // The sample is not printed: only which one failed.
+            let err = build_request(&json!({ "query": secret_query }))
+                .expect_err(&format!("secret sample {n} was not refused"));
+            assert!(err.contains("secret"), "secret sample {n} gave another error");
         }
     }
 

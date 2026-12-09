@@ -316,7 +316,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "x_list_accounts",
-        description: "Lists the X accounts linked to the signed-in ERPC account (up to 5): each \
+        description: "Lists the X accounts linked to the signed-in ERPC account (user-api sets the limit and returns it as maxAccounts): each \
                       account's @username, displayName, accountRef (acct_…), granted scopes, \
                       whether it is the default for X reads, and its tokenStatus. Call it before \
                       an X write action so you know which linked @username or acct_… to pass.",
@@ -326,8 +326,9 @@ const TOOLS: &[Tool] = &[
         description: "Links an X account to the signed-in ERPC account using OAuth 2.0 + PKCE \
                       after the person approves at the terminal: opens the user's browser to X \
                       and completes the callback over local loopback without exposing tokens or \
-                      authorization codes to the conversation. Grants public post/profile read \
-                      and post/like/repost write scopes (never direct messages).",
+                      authorization codes to the conversation. Grants public post/profile read, \
+                      post/like/repost write and follow/unfollow scopes, kept until the account \
+                      is unlinked (offline access; never direct messages).",
     },
     Tool {
         name: "x_set_default_account",
@@ -372,37 +373,44 @@ const TOOLS: &[Tool] = &[
                       mandatory). erpc shows the person the @username, post text and estimated \
                       token cost (5,625 ERPC AI tokens for plain text, or 75,000 ERPC AI tokens \
                       when the post contains any URL or bare domain) and publishes only on their \
-                      yes. Never include secrets, keys or tokens in text.",
+                      yes. Never include secrets, keys or tokens in text. \
+                      If erpc says the outcome is unknown, ask the person to check X before \
+                      calling it again.",
     },
     Tool {
         name: "x_delete_post",
         description: "Deletes an X post (post_id) owned by the explicitly named linked X account \
                       (`account` is mandatory), spending 3,750 ERPC AI tokens, only after the \
-                      person says yes.",
+                      person says yes. If erpc says the outcome is unknown, ask the person to \
+                      check X before calling it again.",
     },
     Tool {
         name: "x_like_post",
         description: "Likes an X post (post_id) from the explicitly named linked X account \
                       (`account` is mandatory), spending 3,750 ERPC AI tokens, only after the \
-                      person says yes.",
+                      person says yes. If erpc says the outcome is unknown, ask the person to \
+                      check X before calling it again.",
     },
     Tool {
         name: "x_unlike_post",
         description: "Removes a like on an X post (post_id) from the explicitly named linked X \
                       account (`account` is mandatory), spending 3,750 ERPC AI tokens, only after \
-                      the person says yes.",
+                      the person says yes. If erpc says the outcome is unknown, ask the person to \
+                      check X before calling it again.",
     },
     Tool {
         name: "x_repost_post",
         description: "Reposts an X post (post_id) from the explicitly named linked X account \
                       (`account` is mandatory), spending 3,750 ERPC AI tokens, only after the \
-                      person says yes.",
+                      person says yes. If erpc says the outcome is unknown, ask the person to \
+                      check X before calling it again.",
     },
     Tool {
         name: "x_unrepost_post",
         description: "Removes a repost on an X post (post_id) from the explicitly named linked X \
                       account (`account` is mandatory), spending 3,750 ERPC AI tokens, only after \
-                      the person says yes.",
+                      the person says yes. If erpc says the outcome is unknown, ask the person to \
+                      check X before calling it again.",
     },
     Tool {
         name: "my_services",
@@ -931,6 +939,45 @@ fn unix_now() -> i64 {
 mod tests {
     use erpc_core::i18n::Lang;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn no_x_write_or_link_runs_without_someone_to_ask() {
+        let client = erpc_auth::AuthClient::new().expect("client");
+        let token = secrecy::SecretString::from("not-sent");
+        let account = || json!({ "account": "@alice" });
+        let post = || json!({ "account": "@alice", "postId": "1" });
+        let links = crate::x_accounts::NO_TERMINAL_CONFIRM;
+        let writes = crate::x_actions::NO_TERMINAL_FOR_WRITE;
+        for (name, input, refusal) in [
+            ("x_link_account", json!({}), links),
+            ("x_set_default_account", account(), links),
+            ("x_unlink_account", account(), links),
+            (
+                "x_create_post",
+                json!({ "account": "@alice", "text": "hello" }),
+                writes,
+            ),
+            ("x_delete_post", post(), writes),
+            ("x_like_post", post(), writes),
+            ("x_unlike_post", post(), writes),
+            ("x_repost_post", post(), writes),
+            ("x_unrepost_post", post(), writes),
+        ] {
+            let helpers = super::Helpers {
+                confirm: None,
+                wallet: None,
+                servers: None,
+                memory: None,
+                shell: None,
+                allowed: None,
+                browser: None,
+            };
+            let refused = super::run(name, &input, &client, &token, helpers)
+                .await
+                .expect_err(name);
+            assert!(refused.contains(refusal), "{name}: {refused}");
+        }
+    }
 
     #[test]
     fn every_tool_is_defined_once_with_an_empty_input() {

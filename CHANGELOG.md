@@ -18,7 +18,7 @@ whose version has no entry below.
   `x_link_account`, `x_set_default_account`, `x_unlink_account`, `x_get_post`,
   `x_get_posts`, `x_get_user_posts`, `x_get_user`, `x_create_post`,
   `x_delete_post`, `x_like_post`, `x_unlike_post`, `x_repost_post`,
-  `x_unrepost_post`): links up to five X accounts per ERPC account via OAuth
+  `x_unrepost_post`): links X accounts (up to 16 per ERPC account) via OAuth
   2.0 + PKCE over local loopback without exposing OAuth tokens or authorization
   codes to the conversation, reads X posts, timelines and profiles, and
   performs public X write actions paid from ERPC AI tokens at 1.5x upstream X
@@ -26,7 +26,10 @@ whose version has no entry below.
   an interactive terminal confirmation showing the `@username`, target or post
   text, and estimated ERPC AI token cost (`75,000` tokens when a URL or bare
   domain is detected vs `5,625` tokens for a plain post, `3,750` tokens for
-  delete, like, unlike, repost and unrepost).
+  delete, like, unlike, repost and unrepost). user-api decides whether a
+  post holds a link; where `erpc` sees none, the confirmation shows both
+  amounts. The console can be scrolled while it asks, so a long post can
+  be read from its first line before it is answered.
 
 - `erpc ai` `x_search` tool: searches live public X posts through
   `POST /v3/ai/x/search` on `user-api.erpc.global` (optional X handle and UTC

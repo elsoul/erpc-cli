@@ -43,7 +43,7 @@ pub(crate) const CREATE_POST_URL_TOKENS: &str = "75,000";
 /// `unrepost` (`$0.010 * 1.5`).
 pub(crate) const MUTATION_TOKENS: &str = "3,750";
 
-const NO_TERMINAL_FOR_WRITE: &str = "this publishes or changes content on X and spends ERPC AI \
+pub(crate) const NO_TERMINAL_FOR_WRITE: &str = "this publishes or changes content on X and spends ERPC AI \
     tokens, and only the person at the terminal can say yes to each action; erpc ai without a \
     terminal (-m in a script, --json) cannot. Tell the user to ask in `erpc ai` at a terminal";
 
@@ -373,8 +373,8 @@ pub(crate) async fn create_post(
         ai::X_ACTION_TIMEOUT,
     )
     .await
-    .map_err(map_api_err)?;
-    project_create_post_reply(&reply)
+    .map_err(|err| write_unanswered("x_create_post", err))?;
+    write_outcome("x_create_post", &reply, project_create_post_reply(&reply))
 }
 
 /// Runs one of `x_delete_post`, `x_like_post`, `x_unlike_post`, `x_repost_post`,
@@ -418,8 +418,57 @@ pub(crate) async fn mutate_target_post(
         ai::X_ACTION_TIMEOUT,
     )
     .await
-    .map_err(map_api_err)?;
-    project_target_mutation_reply(mutation, &reply)
+    .map_err(|err| write_unanswered(tool, err))?;
+    write_outcome(
+        tool,
+        &reply,
+        project_target_mutation_reply(mutation, &reply),
+    )
+}
+
+/// What the model is told when a write the person said yes to got no answer:
+/// it may have gone through and been charged, so it is not to be sent again
+/// before the person looks on X. A refused session is said as such.
+fn write_unanswered(tool: &str, err: erpc_api::ApiError) -> String {
+    match err {
+        err @ (erpc_api::ApiError::Http(_) | erpc_api::ApiError::Malformed(_)) => format!(
+            "{tool} may or may not have gone through, and may have been charged: user-api did \
+             not answer in a way erpc can read ({err}). Ask the user to check the account on X \
+             before trying it again."
+        ),
+        other => map_api_err(other),
+    }
+}
+
+/// A write user-api answered: a definite refusal (4xx with its reason) is
+/// said as one; a reply erpc cannot read, a 5xx, or user-api saying X's own
+/// answer was unreadable or unknown means the write may have gone through
+/// and been charged, so it is not to be sent again before the person looks.
+fn write_outcome(
+    tool: &str,
+    reply: &ai::XSearchReply,
+    projected: Result<Value, String>,
+) -> Result<Value, String> {
+    let why = match projected {
+        Ok(value) => return Ok(value),
+        Err(why) => why,
+    };
+    let code = reply
+        .body
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let unknown = reply.status == 200
+        || reply.status >= 500
+        || matches!(code, "x_api_invalid_response" | "x_api_outcome_unknown");
+    if unknown {
+        Err(format!(
+            "{tool} may or may not have gone through, and may have been charged ({why}). Ask \
+             the user to check the account on X before trying it again."
+        ))
+    } else {
+        Err(why)
+    }
 }
 
 fn ensure_account_grants_scope(account: &LinkedXAccount, required: &str) -> Result<(), String> {
@@ -456,10 +505,17 @@ pub(crate) fn build_create_post_confirmation(
     if let Some(quote_id) = &prepared.quote_post_id {
         lines.push((t!("confirm.label.quote_post"), quote_id.clone()));
     }
+    // user-api decides whether the post holds a link or a domain, and so
+    // what it costs. Where erpc sees none, the higher amount is shown too,
+    // so the person never sees less than may be charged.
     let cost_line = if prepared.url_entity_detected {
         t!("confirm.x.tokens_url", tokens = CREATE_POST_URL_TOKENS)
     } else {
-        t!("confirm.x.tokens_plain", tokens = CREATE_POST_PLAIN_TOKENS)
+        t!(
+            "confirm.x.tokens_plain_or_url",
+            tokens = CREATE_POST_PLAIN_TOKENS,
+            url_tokens = CREATE_POST_URL_TOKENS
+        )
     };
     lines.push((t!("confirm.label.estimated_tokens"), cost_line));
 
@@ -1014,6 +1070,32 @@ mod tests {
     };
     use crate::x_accounts::LinkedXAccount;
 
+    #[test]
+    fn a_write_user_api_could_not_settle_is_said_to_have_an_unknown_outcome() {
+        let reply =
+            |status: u16, body: serde_json::Value| erpc_api::ai::XSearchReply { status, body };
+        let invalid = reply(502, json!({ "error": "x_api_invalid_response" }));
+        let said = super::write_outcome("x_create_post", &invalid, Err("refused".to_owned()));
+        assert!(said.unwrap_err().contains("may or may not"));
+        let unreadable = reply(200, json!({}));
+        let said = super::write_outcome("x_create_post", &unreadable, Err("no account".to_owned()));
+        assert!(said.unwrap_err().contains("may or may not"));
+        let refused = reply(402, json!({ "error": "insufficient_tokens" }));
+        let said = super::write_outcome("x_create_post", &refused, Err("refused".to_owned()));
+        assert_eq!(said, Err("refused".to_owned()));
+    }
+
+    #[test]
+    fn a_write_with_no_readable_answer_is_said_to_have_an_unknown_outcome() {
+        let lost = super::write_unanswered(
+            "x_create_post",
+            erpc_api::ApiError::Malformed("eof".to_owned()),
+        );
+        assert!(lost.contains("may or may not have gone through"), "{lost}");
+        let refused = super::write_unanswered("x_create_post", erpc_api::ApiError::Status(402));
+        assert!(!refused.contains("may or may not"), "{refused}");
+    }
+
     fn sample_account() -> LinkedXAccount {
         LinkedXAccount {
             account_ref: "acct_111111111111111111111111".to_owned(),
@@ -1104,6 +1186,12 @@ mod tests {
         assert!(plain_confirm.contains("@erpc_official"), "{plain_confirm}");
         assert!(
             plain_confirm.contains(CREATE_POST_PLAIN_TOKENS),
+            "{plain_confirm}"
+        );
+        // user-api decides the charge: where erpc sees no link, the link
+        // price is shown too, so the person never sees less than it may be.
+        assert!(
+            plain_confirm.contains(CREATE_POST_URL_TOKENS),
             "{plain_confirm}"
         );
 
