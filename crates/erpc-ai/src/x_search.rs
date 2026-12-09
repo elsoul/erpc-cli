@@ -508,6 +508,7 @@ mod tests {
             "check 3f2a9c1e-7b4d-4e8a-9f10-2c3d4e5f6a7b",
             "api_key=supersecretvalue123",
             "\"password\": \"Tr0ub4dor&3\"",
+            "[Note] A temporary password is generated for root@localhost: k;Lp3#xQ",
             &pem,
             &format!("[{keypair}]"),
             "posts about abandon ability able about above absent absorb abstract absurd abuse access accident today",

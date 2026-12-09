@@ -605,8 +605,9 @@ async fn once(session: &mut Session<StoreAccess>, json: bool, text: &str) -> Out
         return Outcome::Usage(t!("ai.empty_question"));
     }
     // That the answer comes from an AI system, once, on stderr: stdout
-    // carries the answer (or the --json events) and nothing else.
-    eprintln!("{}", t!("ai.disclosure"));
+    // carries the answer (or the --json events) and nothing else. Written
+    // with `say`, so a stderr nobody reads does not abort the answer.
+    crate::cli::interrupt::say(&t!("ai.disclosure"));
     let mut events = Vec::new();
     let mut failure = None;
     // Whether the answer so far ends a line, so a tool's line on stderr

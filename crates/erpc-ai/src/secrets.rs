@@ -1741,6 +1741,9 @@ mod tests {
             "Trading key made for bot: 11111111111111111111111111111111",
             // 10. Only the clause right before the `: ` counts.
             "A temporary password was generated, ask admin: bob",
+            // 10. A word with no letter or digit, or one that means nothing.
+            "A temporary password is generated for root@localhost: ***",
+            "Generated password: none",
             // 2. Fewer than 32 numbers, or one above 255.
             "[1, 2, 3,\n]",
             // 3. A phrase sharing its line, and 11 words.
