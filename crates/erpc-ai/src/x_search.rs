@@ -169,7 +169,9 @@ pub(crate) const fn disallowed_char(c: char) -> bool {
 /// - any pattern masked by the text rules of `crates/erpc-ai/src/secrets.rs`
 ///   (private key blocks, 32+ byte arrays, recovery-phrase lines, values under
 ///   a secret's name, `Bearer` credentials, URL passwords, known token
-///   prefixes, and UUIDs such as ERPC RPC API keys);
+///   prefixes, UUIDs such as ERPC RPC API keys, the values after
+///   `api-key=`, `api_key=`, `apikey=` and `token=`, and a password a line
+///   says was made);
 /// - an ERPC personal access token (`erpcat_`), federated credential
 ///   (`erpcwif_`) or xAI key (`xai-`) with 16 or more characters after the
 ///   prefix;
@@ -506,6 +508,7 @@ mod tests {
             "check 3f2a9c1e-7b4d-4e8a-9f10-2c3d4e5f6a7b",
             "api_key=supersecretvalue123",
             "\"password\": \"Tr0ub4dor&3\"",
+            "[Note] A temporary password is generated for root@localhost: k;Lp3#xQ",
             &pem,
             &format!("[{keypair}]"),
             "posts about abandon ability able about above absent absorb abstract absurd abuse access accident today",

@@ -14,6 +14,11 @@ whose version has no entry below.
 
 ### Added
 
+- `erpc ai` says that ERPC AI is an AI system whose answers are generated
+  by a model and can be wrong: under the console's first screen, wrapped
+  to its width, and once on stderr before the answer of `erpc ai -m`
+  (stdout, and `--json`'s events, are unchanged).
+
 - `erpc ai` linked X account and X API v2 tools (`x_list_accounts`,
   `x_link_account`, `x_set_default_account`, `x_unlink_account`, `x_get_post`,
   `x_get_posts`, `x_get_user_posts`, `x_get_user`, `x_create_post`,
@@ -101,6 +106,14 @@ whose version has no entry below.
   counts as prose after an article only when the article is a word of its
   own, so a name such as `node-a` before a label no longer leaves its
   value. The module doc gives the order the rules run in.
+
+- `erpc ai`'s secret filter masks a password a line says was made: one
+  word that ends a line after its last `: `, whatever character it starts
+  with, when the clause right before that `: ` holds the word `password`,
+  `passwd` or `passphrase` and the word `generated`, `temporary` or
+  `random`, as MySQL prints the temporary password it made (rule 10 of
+  the module doc of `crates/erpc-ai/src/secrets.rs`). Through
+  `masks_text`, an X post or search holding such a line is refused.
 
 ## [0.1.0-rc.11] - 2026-12-08
 

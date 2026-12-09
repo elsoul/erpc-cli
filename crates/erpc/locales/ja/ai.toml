@@ -20,6 +20,7 @@ declined_because = "モデルが回答を断りました：{why}"
 size_refused = "ERPC AI は今 {size} を提供していません。代わりに既定のサイズが答え、次からはサイズを自動で選びます。"
 declined = "モデルが回答を断りました（理由は示されていません）"
 stopped = "中断しました"
+disclosure = "ERPC AI は AI システムです。答えはモデルが生成したもので、誤りを含むことがあります。"
 
 [choose]
 one = "番号、または回答を入力："

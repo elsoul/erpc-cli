@@ -1333,6 +1333,15 @@ impl App {
                 .collect()
         };
         let mut out = framed(rows, width);
+        // That the other side is an AI system, before anything is asked,
+        // wrapped so a narrow terminal shows all of it.
+        out.push(Line::default());
+        push_wrapped(
+            &mut out,
+            &Span::raw("  "),
+            &[Span::styled(t!("ai.disclosure"), dim())],
+            width.saturating_sub(2),
+        );
         out.push(Line::default());
         out.push(Line::from(Span::styled(
             format!("  {}", t!("tui.intro.try")),
@@ -1577,6 +1586,51 @@ mod tests {
                 plan: Some("Developer · 3.2M tokens left".to_owned()),
             },
         )
+    }
+
+    #[test]
+    fn the_intro_says_erpc_ai_is_an_ai_system_in_full_on_a_narrow_terminal() {
+        // 78 is what an 80-column terminal leaves inside the conversation.
+        let intro = app().intro_lines(78);
+        let rows: Vec<String> = intro
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect();
+        let at = rows
+            .iter()
+            .position(|r| r.contains("ERPC AI is an AI system"))
+            .expect("the disclosure is shown");
+        let count = rows[at..]
+            .iter()
+            .take_while(|r| !r.trim().is_empty())
+            .count();
+        for line in &intro[at..at + count] {
+            assert!(line.width() <= 78, "every row of the disclosure fits");
+        }
+        let joined = rows[at..at + count]
+            .iter()
+            .map(|r| r.trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(joined.ends_with("can be wrong."), "{joined}");
+    }
+
+    #[test]
+    fn the_intro_says_erpc_ai_is_an_ai_system() {
+        let intro = app().intro_lines(100);
+        let text: Vec<String> = intro
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert!(
+            text.iter().any(|l| l.contains("ERPC AI is an AI system")),
+            "{text:?}"
+        );
     }
 
     fn key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> Option<Action> {
