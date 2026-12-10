@@ -12,6 +12,8 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+## [0.1.0-rc.12] - 2026-12-10
+
 ### Added
 
 - `erpc ai` says that ERPC AI is an AI system whose answers are generated
@@ -91,6 +93,11 @@ whose version has no entry below.
   14 days old. The Worker templates' locks go on to 1.0.230, since
   solana-rpc-client 4.4.1 needs 1.0.229 or later; this is an exception
   to the 14-day rule, recorded in the templates' PROVENANCE.md.
+- ecdsa 0.17.0 was yanked on crates.io. Both the workspace lock and the
+  `solana/pumpfun` Worker template lock move on to 0.17.1, since k256
+  0.14.0 needs 0.17 and no older 0.17 release exists; this is an
+  exception to the 14-day rule, recorded in `scripts/check-lockfile-age.py`
+  and the templates' PROVENANCE.md.
 
 ### Fixed
 
@@ -1898,7 +1905,8 @@ version.
 - `docs/verify-release.md`: verify signatures against a key saved once from
   `main`, not against `pubkey.txt` at the tag being checked.
 
-[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.11...HEAD
+[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.12...HEAD
+[0.1.0-rc.12]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.12
 [0.1.0-rc.11]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.11
 [0.1.0-rc.10]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.10
 [0.1.0-rc.9]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.9
