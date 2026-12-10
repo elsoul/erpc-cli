@@ -8,7 +8,9 @@
 # API and a fixed "now", and checks:
 #
 #   - a new crate, or a new version of one already locked, younger than 14
-#     days fails, and an old one passes; exactly 14 days passes;
+#     days fails, and an old one passes; exactly 14 days passes; an exact
+#     (name, version) in EXCEPTIONS passes with a dated reason while still
+#     requiring a valid crates.io API answer and refusing other versions;
 #   - packages already in the base, removed packages, and git or path
 #     packages are not looked up; an unknown registry fails;
 #   - a lockfile outside the layout cargo writes fails, with and without
@@ -76,6 +78,8 @@ PUBLISHED = {
     ("edge", "2.0.1"): "2026-11-21T12:00:01Z",       # one second short
     ("bumped", "1.0.0"): "2026-01-01T00:00:00Z",
     ("bumped", "1.0.1"): "2026-12-01T00:00:00Z",
+    ("ecdsa", "0.17.1"): "2026-12-04T20:37:03.573938Z",
+    ("ecdsa", "0.17.2"): "2026-12-04T21:00:00Z",
 }
 for (name, version), when in PUBLISHED.items():
     d = os.path.join(api, "crates", name)
@@ -163,6 +167,10 @@ case("a second, young version beside the locked one fails",
      BASE + "\n" + pkg("bumped", "1.0.1"), False, needle="bumped 1.0.1")
 case("exactly 14 days passes", BASE + "\n" + pkg("edge", "2.0.0"), True)
 case("one second short of 14 days fails", BASE + "\n" + pkg("edge", "2.0.1"), False, needle="edge 2.0.1")
+case("an audited exception passes and prints its reason",
+     BASE + "\n" + pkg("ecdsa", "0.17.1"), True, needle="EXCEPT  Cargo.lock: ecdsa 0.17.1")
+case("another young version of an excepted crate still fails",
+     BASE + "\n" + pkg("ecdsa", "0.17.2"), False, needle="ecdsa 0.17.2")
 case("a removed crate is not looked up", lock(pkg("ws", "0.1.0", None), pkg("old", "1.0.0")), True)
 case("a git or path package is not looked up",
      BASE + "\n" + pkg("gitdep", "9.9.9", "git+https://github.com/rust-lang/cargo?rev=1#1") + "\n" + pkg("member", "9.9.9", None), True)
@@ -315,6 +323,24 @@ ok(seen and seen[0][0] == "https://crates.io/api/v1/crates/toml_edit/0.25.21%2Bs
    "the version is URL-encoded")
 ok(seen and seen[0][1] and "@" not in seen[0][1], "requests carry a User-Agent with no address in it")
 
+# --- EXCEPTIONS validation and API fail-closed checks ---
+no_ecdsa_api = os.path.join(work, "api-no-ecdsa")
+os.makedirs(os.path.join(no_ecdsa_api, "crates"), exist_ok=True)
+code_missing_exc, out_missing_exc = run(repo_with(BASE + "\n" + pkg("ecdsa", "0.17.1")), api_dir=no_ecdsa_api)
+ok(code_missing_exc != 0 and "cannot check" in out_missing_exc,
+   "an excepted package missing from the API still fails closed")
+for bad_label, bad_exc in [
+    ("undated reason", {("ecdsa", "0.17.1"): "yanked upstream"}),
+    ("empty reason", {("ecdsa", "0.17.1"): "2026-12-10:   "}),
+    ("bad key", {("ecdsa",): "2026-12-10: reason"}),
+]:
+    try:
+        mod0.validate_exceptions(bad_exc)
+        rejected = False
+    except mod0.CheckError:
+        rejected = True
+    ok(rejected, f"EXCEPTIONS with {bad_label} is refused")
+
 # --- weakened copies must fail ---
 with open(SCRIPT) as f:
     source = f.read()
@@ -330,6 +356,7 @@ MUTANTS = {
                               '        continue\n    if in_deps'),
     "a checksum without source allowed": ('        if "checksum" in fields:\n            raise', '        if False:\n            raise'),
     "quoted paths": ('git("diff", "-z", ', 'git("diff", '),
+    "exception matches any version of crate": ("exceptions.get((name, version))", 'next((v for (k, v) in exceptions.items() if k[0] == name), None)'),
 }
 for label, (old, new) in MUTANTS.items():
     if old not in source:

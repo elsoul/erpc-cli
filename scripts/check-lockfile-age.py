@@ -15,7 +15,11 @@ For every tracked Cargo.lock that differs between BASE_REV and HEAD_REV
 (default HEAD), it lists the (name, version) pairs from the crates.io
 registry that HEAD_REV has and BASE_REV does not: a new crate, or a new
 version of one already there. Each is looked up on the crates.io API and
-must have been published at least MIN_DAYS (14) days before now. Removed
+must have been published at least MIN_DAYS (14) days before now, unless
+EXCEPTIONS carries an explicit YYYY-MM-DD dated reason for that exact
+(name, version) pair (for example, when every older compatible release on
+crates.io was yanked). Excepted packages are still looked up on the API so
+a missing or unreadable answer fails closed. Removed
 packages, packages with no source (workspace and path members) and git
 packages are not checked; cargo-deny refuses git and unknown-registry
 sources. A lockfile missing at BASE_REV counts every crates.io package in
@@ -62,6 +66,17 @@ except ImportError:  # Python < 3.11 (macOS's /usr/bin/python3)
     tomllib = None
 
 MIN_DAYS = 14
+RE_REASON = re.compile(r"\d{4}-\d{2}-\d{2}: \S.*")
+# Dated exceptions to MIN_DAYS where no older compatible release exists on
+# crates.io (for example, every older compatible release was yanked). Each
+# package is still looked up on the crates.io API so a missing or unreadable
+# answer fails closed, and its dated reason must match RE_REASON.
+EXCEPTIONS = {
+    ("ecdsa", "0.17.1"): (
+        "2026-12-10: ecdsa 0.17.0, the only older 0.17 release required by "
+        "k256 0.14.0, was yanked on crates.io on 2026-12-09"
+    ),
+}
 CRATES_IO_SOURCES = {
     "registry+https://github.com/rust-lang/crates.io-index",
     "sparse+https://index.crates.io/",
@@ -283,8 +298,23 @@ def now_utc():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
-def check(base, head, api, pause, now):
+def validate_exceptions(exceptions):
+    if not isinstance(exceptions, dict):
+        raise CheckError("EXCEPTIONS is not a dict")
+    for key, reason in exceptions.items():
+        if (
+            not isinstance(key, tuple)
+            or len(key) != 2
+            or not all(isinstance(part, str) and part for part in key)
+        ):
+            raise CheckError(f"invalid exception key {key!r}")
+        if not isinstance(reason, str) or not RE_REASON.fullmatch(reason):
+            raise CheckError(f"exception {key[0]} {key[1]} lacks a YYYY-MM-DD: dated reason")
+
+
+def check(base, head, api, pause, now, exceptions=EXCEPTIONS):
     """Exit status message, or None on pass. Raises CheckError."""
+    validate_exceptions(exceptions)
     git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
     git("rev-parse", "--verify", "--quiet", f"{head}^{{commit}}")
     todo = []
@@ -300,9 +330,14 @@ def check(base, head, api, pause, now):
             time.sleep(pause)
         published = fetch_created_at(api, name, version)
         age = (now - published).total_seconds() / 86400
-        mark = "TOO NEW" if too_young(published, now) else "ok"
-        print(f"{mark:7} {path}: {name} {version} published {published:%Y-%m-%d %H:%M}Z ({age:.1f} days)")
-        if too_young(published, now):
+        too_new = too_young(published, now)
+        reason = exceptions.get((name, version)) if too_new else None
+        mark = "EXCEPT" if reason else ("TOO NEW" if too_new else "ok")
+        line = f"{mark:7} {path}: {name} {version} published {published:%Y-%m-%d %H:%M}Z ({age:.1f} days)"
+        if reason:
+            line += f" — {reason}"
+        print(line)
+        if too_new and not reason:
             young.append(f"{name} {version}")
     if young:
         return (
@@ -310,7 +345,7 @@ def check(base, head, api, pause, now):
             + ", ".join(young)
             + "\nPin an older version (cargo update -p NAME --precise VERSION) until it is old enough."
         )
-    print(f"lockfile age: every new package is at least {MIN_DAYS} days old")
+    print(f"lockfile age: every new package is at least {MIN_DAYS} days old (or carries an audited exception)")
     return None
 
 

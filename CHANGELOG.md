@@ -93,6 +93,11 @@ whose version has no entry below.
   14 days old. The Worker templates' locks go on to 1.0.230, since
   solana-rpc-client 4.4.1 needs 1.0.229 or later; this is an exception
   to the 14-day rule, recorded in the templates' PROVENANCE.md.
+- ecdsa 0.17.0 was yanked on crates.io. Both the workspace lock and the
+  `solana/pumpfun` Worker template lock move on to 0.17.1, since k256
+  0.14.0 needs 0.17 and no older 0.17 release exists; this is an
+  exception to the 14-day rule, recorded in `scripts/check-lockfile-age.py`
+  and the templates' PROVENANCE.md.
 
 ### Fixed
 
