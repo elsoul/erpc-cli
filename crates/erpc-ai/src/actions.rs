@@ -82,8 +82,13 @@ pub(crate) async fn hourly_catalog(
             // A family this version does not know how to start.
             continue;
         };
+        let gpu = family.name == "gpu";
         let mut out_plans = Vec::new();
         for plan in plans(entry) {
+            if gpu {
+                out_plans.push(crate::gpu::catalog_plan(plan));
+                continue;
+            }
             let mut p = pick(plan, &["productId", "tier"]);
             if let Some(cents) = plan.get("hourlyCents").and_then(Value::as_f64) {
                 p["eurPerHour"] = json!(cents / 100.0);
@@ -95,12 +100,16 @@ pub(crate) async fn hourly_catalog(
             }
             out_plans.push(p);
         }
-        families.push(json!({
+        let mut out = json!({
             "family": name,
             "requiredFields": family.required,
             "optionalFields": family.optional,
             "plans": out_plans,
-        }));
+        });
+        if gpu {
+            out["note"] = json!(crate::gpu::START_NOTE);
+        }
+        families.push(out);
     }
     Ok(json!({ "families": families }))
 }
@@ -196,7 +205,7 @@ fn unanswered(e: &erpc_api::ApiError) -> StartError {
     }
 }
 
-const NO_ONE_TO_ASK: &str = "this changes what the account pays for, and only the person at the \
+pub(crate) const NO_ONE_TO_ASK: &str = "this changes what the account pays for, and only the person at the \
      terminal can say yes to that; erpc ai without a terminal (-m in a script, --json) cannot. \
      Tell the user to ask in `erpc ai` at a terminal";
 
@@ -216,10 +225,23 @@ fn outcome(reply: &hourly::Reply, done: &str) -> Value {
     );
     if let Some(fields) = body.as_object() {
         for (key, value) in fields {
-            if key.ends_with("Id") && !key.starts_with("stripe") && !key.contains("Subscription") {
+            if key.ends_with("Id")
+                && !key.starts_with("stripe")
+                && !key.contains("Subscription")
+                && key != "workflowId"
+            {
                 out[key] = value.clone();
             }
         }
+    }
+    // A GPU's start and end answer with the GPU as `instance`, whose
+    // `userGpuInstanceId` is what waiting for it, adding to its time and
+    // ending it take.
+    if let Some(instance) = crate::gpu::instance_of(body) {
+        if let Some(id) = instance.get("userGpuInstanceId") {
+            out["userGpuInstanceId"] = id.clone();
+        }
+        out["gpu"] = instance;
     }
     // A UDP Forwarding start answers with the line as `subscription`, whose
     // `id` is what its end route and its `my` list know it by.
@@ -290,21 +312,14 @@ pub async fn start_hourly_product_with_key(
     let catalog = read(client, token, hourly::CATALOG_URL).await?;
     let entry = catalog_family(&catalog, family.name)
         .ok_or_else(|| format!("{} is not offered hourly now", family.name))?;
-    let product_id = fields.get("productId").and_then(Value::as_str);
-    let plan = match product_id {
-        Some(id) => plans(entry)
-            .iter()
-            .find(|p| p.get("productId").and_then(Value::as_str) == Some(id))
-            .ok_or_else(|| {
-                format!(
-                    "{id} is not a {} product open for sale; see hourly_catalog",
-                    family.name
-                )
-            })?,
-        None => match plans(entry) {
-            [only] => only,
-            _ => return Err(format!("{} needs productId", family.name).into()),
-        },
+    // A GPU is priced by its tier, region and Spot or on demand, and has a
+    // question of its own: how long it runs and the most it may cost.
+    let gpu = (family.name == "gpu")
+        .then(|| crate::gpu::Start::read(plans(entry), fields))
+        .transpose()?;
+    let plan = match &gpu {
+        Some(start) => start.plan,
+        None => plan_of(family, entry, fields)?,
     };
     let hourly_cents = plan
         .get("hourlyCents")
@@ -314,34 +329,104 @@ pub async fn start_hourly_product_with_key(
         .get("productId")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let product = product_name(client, token, id)
-        .await
-        .unwrap_or_else(|| id.to_owned());
+    let product = match &gpu {
+        Some(start) => start.product(),
+        None => product_name(client, token, id)
+            .await
+            .unwrap_or_else(|| id.to_owned()),
+    };
     let credit = credit(client, token).await?;
+    let ask = start_question(&product, gpu.as_ref(), fields, hourly_cents, &credit);
+    if !confirm.confirm(&ask).await {
+        return Err("the user said no; nothing was started".into());
+    }
+    // A GPU is sent the budget the person was just shown.
+    let body = match &gpu {
+        Some(start) => start.body(body),
+        None => body,
+    };
+    let key = key()?;
+    let reply = hourly::start(client, token, family, &body, &key)
+        .await
+        .map_err(|e| unanswered(&e))?;
+    let mut out = outcome(&reply, &format!("start {product}"));
+    if out["done"] == json!(true) {
+        if family.name == "vps" && out.get("userVpsId").is_some() {
+            out["next"] = json!(
+                "Tell the user it was started and that you are waiting for it to be ready, \
+                 then call wait_until_ready with family vps and this userVpsId."
+            );
+        }
+        if gpu.is_some() && out.get("userGpuInstanceId").is_some() {
+            out["next"] = json!(
+                "Tell the user it was started and that you are waiting for it to be ready (it \
+                 is not charged until it is), then call wait_until_ready with family gpu and \
+                 this userGpuInstanceId."
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// The catalogue's plan for a start: the one `fields` name by `productId`,
+/// or the family's only one.
+fn plan_of<'a>(
+    family: &hourly::Family,
+    entry: &'a Value,
+    fields: &Map<String, Value>,
+) -> Result<&'a Value, String> {
+    match fields.get("productId").and_then(Value::as_str) {
+        Some(id) => plans(entry)
+            .iter()
+            .find(|p| p.get("productId").and_then(Value::as_str) == Some(id))
+            .ok_or_else(|| {
+                format!(
+                    "{id} is not a {} product open for sale; see hourly_catalog",
+                    family.name
+                )
+            }),
+        None => match plans(entry) {
+            [only] => Ok(only),
+            _ => Err(format!("{} needs productId", family.name)),
+        },
+    }
+}
+
+/// What the person is asked before a start: the product, what it costs and
+/// what it was asked with, then the balance and how long it lasts with
+/// this product running too.
+fn start_question(
+    product: &str,
+    gpu: Option<&crate::gpu::Start<'_>>,
+    fields: &Map<String, Value>,
+    hourly_cents: f64,
+    credit: &Credit,
+) -> Confirmation {
     let burn_after = credit.burn_cents_per_hour + hourly_cents;
     let hours = if burn_after > 0.0 {
         credit.balance_cents / burn_after
     } else {
         0.0
     };
-
-    let mut lines = vec![
-        (t!("confirm.label.product"), product.clone()),
-        (
+    let mut lines = vec![(t!("confirm.label.product"), product.to_owned())];
+    if let Some(start) = gpu {
+        lines.extend(start.lines());
+    } else {
+        lines.push((
             t!("confirm.label.price"),
             t!(
                 "confirm.start.price",
                 hourly = euros(hourly_cents),
                 daily = euros(hourly_cents * 24.0)
             ),
-        ),
-    ];
-    for (key, value) in fields {
-        if key != "productId" {
-            let shown = value
-                .as_str()
-                .map_or_else(|| value.to_string(), ToOwned::to_owned);
-            lines.push((t!("confirm.label.setting"), format!("{key} = {shown}")));
+        ));
+        for (key, value) in fields {
+            if key != "productId" {
+                let shown = value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), ToOwned::to_owned);
+                lines.push((t!("confirm.label.setting"), format!("{key} = {shown}")));
+            }
         }
     }
     lines.push((t!("confirm.label.credit"), euros(credit.balance_cents)));
@@ -353,25 +438,13 @@ pub async fn start_hourly_product_with_key(
             rate = euros(burn_after)
         ),
     ));
-    let ask = Confirmation {
-        title: t!("confirm.start.title", product),
+    Confirmation {
+        title: match gpu {
+            Some(start) => start.title(product),
+            None => t!("confirm.start.title", product),
+        },
         lines,
-    };
-    if !confirm.confirm(&ask).await {
-        return Err("the user said no; nothing was started".into());
     }
-    let key = key()?;
-    let reply = hourly::start(client, token, family, &body, &key)
-        .await
-        .map_err(|e| unanswered(&e))?;
-    let mut out = outcome(&reply, &format!("start {product}"));
-    if family.name == "vps" && out["done"] == json!(true) && out.get("userVpsId").is_some() {
-        out["next"] = json!(
-            "Tell the user it was started and that you are waiting for it to be ready, then \
-             call wait_until_ready with family vps and this userVpsId."
-        );
-    }
-    Ok(out)
 }
 
 /// `end_hourly_product`: ends one of the account's hourly products, after
@@ -424,18 +497,23 @@ pub async fn end_hourly_product(
         .get("hourlyCents")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
+    let mut lines = vec![
+        (
+            t!("confirm.label.product"),
+            format!("{product} ({product_type} {user_product_id})"),
+        ),
+        (
+            t!("confirm.label.price_now"),
+            t!("confirm.end.price", hourly = euros(cents)),
+        ),
+    ];
+    if family.name == "gpu" {
+        // What is on a GPU's disk goes with it.
+        lines.push((t!("confirm.label.note"), t!("confirm.gpu.disk")));
+    }
     let ask = Confirmation {
         title: t!("confirm.end.title", product),
-        lines: vec![
-            (
-                t!("confirm.label.product"),
-                format!("{product} ({product_type} {user_product_id})"),
-            ),
-            (
-                t!("confirm.label.price_now"),
-                t!("confirm.end.price", hourly = euros(cents)),
-            ),
-        ],
+        lines,
     };
     if !confirm.confirm(&ask).await {
         return Err("the user said no; nothing was ended".to_owned());
@@ -1723,6 +1801,31 @@ mod tests {
         assert_eq!(out["done"], json!(false));
         assert_eq!(out["code"], json!("OUT_OF_STOCK"));
         assert!(out.get("subscriptionId").is_none());
+    }
+
+    #[test]
+    fn an_outcome_surfaces_a_gpu_by_its_id_and_drops_what_runs_it() {
+        // A GPU start: the GPU comes back as `instance`.
+        let reply = Reply {
+            status: 202,
+            body: json!({
+                "success": true, "replayed": false, "workflowId": "wf-101",
+                "instance": {
+                    "userGpuInstanceId": 101, "status": "provisioning", "priceId": "p1",
+                    "maxBudgetEurCents": 156, "expiresAt": "2026-12-11T12:00:00.000Z",
+                    "machineName": "vm-1"
+                }
+            }),
+        };
+        let out = outcome(&reply, "start ERPC GPU");
+        assert_eq!(out["done"], json!(true));
+        assert_eq!(out["userGpuInstanceId"], json!(101));
+        assert_eq!(out["gpu"]["status"], json!("provisioning"));
+        assert_eq!(out["gpu"]["maxBudgetEurCents"], json!(156));
+        assert!(out.get("workflowId").is_none());
+        assert!(out.get("instance").is_none());
+        assert!(out["gpu"].get("priceId").is_none());
+        assert!(out["gpu"].get("machineName").is_none());
     }
 
     #[test]

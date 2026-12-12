@@ -16,6 +16,19 @@ whose version has no entry below.
 
 ### Added
 
+- `erpc ai` starts, watches, extends and ends ERPC GPU, the NVIDIA GPU
+  machines rented by the hour from ERPC Credit for training and fine-tuning
+  models. `hourly_catalog` lists the family `gpu` (each plan a GPU in a
+  region, Spot or on demand, with its price per hour);
+  `start_hourly_product` starts one for the minutes asked, after showing the
+  person the GPU, the region, the price, how long it runs, the most it may
+  cost (the budget, which is the one sent) and that its disk is deleted when
+  it ends; `wait_until_ready` waits for it (up to ten minutes) and gives the
+  login; the new `extend_gpu` adds time, asking first; `my_services` lists a
+  GPU that is being set up, running or stopping; `end_hourly_product` ends
+  it. The skill `erpc-services` says when to propose which. An SSH public
+  key is still registered in the dashboard.
+
 - `erpc ai` says that ERPC AI is an AI system whose answers are generated
   by a model and can be wrong: under the console's first screen, wrapped
   to its width, and once on stderr before the answer of `erpc ai -m`

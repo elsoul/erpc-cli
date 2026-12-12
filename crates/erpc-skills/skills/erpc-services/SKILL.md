@@ -1,6 +1,6 @@
 ---
 name: erpc-services
-description: What ERPC sells and which to recommend -- shared RPC, Unlimited RPC, Dedicated RPC, Geyser gRPC, Shreds, UDP Forwarding, bundles, SWQoS, VPS, Super VPS, Premium VPS and bare metal -- with their prices, the stock by region, hourly billing from ERPC Credit, and what erpc can start for the user.
+description: What ERPC sells and which to recommend -- shared RPC, Unlimited RPC, Dedicated RPC, Geyser gRPC, Shreds, UDP Forwarding, bundles, SWQoS, VPS, Super VPS, Premium VPS, bare metal and ERPC GPU (NVIDIA GPUs by the hour for training and fine-tuning models) -- with their prices, the stock by region, hourly billing from ERPC Credit, and what erpc can start for the user.
 ---
 
 # ERPC services: what to recommend, and where to get it
@@ -78,6 +78,65 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
 - End one only when the user asked (`end_hourly_product`, with productType and userProductId
   from the credit balance's `hourlyResources`). It stops and stops being charged, and cannot be
   undone; when the balance says it cannot be ended now, say why.
+- A GPU (`gpu`) is started the same way and differs in what it takes and how it ends: see
+  "ERPC GPU" below.
+
+## ERPC GPU: training and fine-tuning by the hour
+
+- ERPC GPU is an NVIDIA GPU machine rented by the hour from ERPC Credit, for work that needs a
+  GPU for hours and not for months: fine-tuning or distilling an open-weight model, training a
+  model of the user's own (a ranker, a classifier, a model for a trading strategy), batch
+  inference or evaluation. It comes with Ubuntu 24.04, CUDA, PyTorch and `uv`, and is used over
+  SSH. It is the hourly family `gpu`.
+- The plans, with today's prices, are in `hourly_catalog` with family `gpu`: each is a GPU
+  (`gpu`, for example NVIDIA L4 24GB, A100 40GB or H100 80GB) in a region (`regionName`), `spot`
+  or `on_demand`. Say `gpu` and `regionName` to the user, never `tier` or `region`. A plan that
+  is not listed cannot be started now. Which GPU: the model and its batch have to fit the GPU's
+  memory; when the user does not know, ask what they train and how large it is, and say what you
+  assume.
+- `spot` costs less and can be stopped at any moment, and a stopped one does not come back:
+  right for a job that saves checkpoints somewhere else and can start again. `on_demand` is not
+  stopped early. Say which you propose and why.
+- A GPU runs for the time its start gives (`maxRunDurationMinutes`, 30 to 1440) and then ends by
+  itself; it also ends when its budget (`maxBudgetEurCents`) is spent, or when the user ends it.
+  Ask how long they need when they did not say, with `ask_choice`. It is charged by the whole
+  hour from when it is ready, not while it is being set up, and an hour that has begun is not
+  refunded.
+- When it ends, its disk is deleted for good. Say so before the start and again when it is
+  ready: results and checkpoints have to be copied off the machine first (`scp`, `rsync`, or an
+  upload to storage of the user's own).
+- Before a start the account needs the card authorisation, credit for at least the first hour,
+  and an SSH public key registered on the account. erpc cannot register the key: when the start
+  is refused with `SSH_KEY_REQUIRED` (or `SSH_KEY_INCOMPATIBLE`), call `open_dashboard`, tell
+  the user to add their public key in the dashboard's settings, and start again once they have.
+- Start it with `start_hourly_product`, family `gpu`, and the fields `tier`, `region` and
+  `provisioningModel` as the plan lists them, and `maxRunDurationMinutes`; add
+  `maxBudgetEurCents` only when the user named a budget. erpc shows the person the GPU, the
+  region, the price, how long it runs, the most it may cost and that its disk is deleted, and
+  starts it only on their yes.
+- Then say you are waiting and call `wait_until_ready` with family `gpu` and the
+  `userGpuInstanceId` of the result (up to ten minutes; not ready by then is not a failure, and
+  it is not charged yet: ask whether to keep waiting). Once ready, give the user the login:
+  `ssh` to its `sshHost`, with their registered key.
+- The user runs the training themselves on the GPU, or with an agent of their own that has
+  their SSH key. `run_command` can run `ssh` and `scp` from the user's computer when they ask
+  (each asks first); erpc has no tool that trains a model or fetches results by itself.
+- More time: `extend_gpu` with the `userGpuInstanceId` (from `my_services`) and the minutes to
+  add, while it is being set up or running. user-api adds at most what its limits allow (two
+  hours past the time first asked for, 24 hours in all; `clampedAdditionalMinutes` is what was
+  added) and refuses time the budget does not cover (`GPU_BUDGET_CAP_EXCEEDED`, with the budget
+  it takes): tell the user that amount and call it again with `maxBudgetEurCents` only when
+  they agree. A budget is raised, never lowered.
+- How it is doing: `my_services` lists a GPU that is being set up, running or stopping, with
+  what it has cost (`spentEurCents`), its budget, when it ends (`expiresAt`, UTC) and where it
+  is logged in to. One that is no longer listed has ended.
+- End it sooner with `end_hourly_product` (productType `gpu` and its `userProductId` from
+  `credit_balance`): suggest it when the user says the job is done, since the rest of the time
+  is otherwise still charged by the hour.
+- Refusals carry user-api's code: `GPU_SKU_LAUNCH_UNAVAILABLE` (that GPU cannot be started in
+  that region now: offer another region or the other of `spot` and `on_demand`),
+  `INSUFFICIENT_HEADROOM` (the credit does not cover it: buy credit), `PAYMENT_AUTH_REQUIRED`.
+  Say which and what fixes it; never retry on your own.
 
 ## Logging in to a VPS
 

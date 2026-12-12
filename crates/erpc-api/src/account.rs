@@ -155,6 +155,7 @@ pub const SERVICE_STATUS_URLS: &[(&str, &str)] = &[
         "dedicated_rpc",
         "https://user-api.erpc.global/v3/rpc-index/status",
     ),
+    ("gpu", crate::gpu::STATUS_URL),
     ("grpc", "https://user-api.erpc.global/v3/grpc/status"),
     (
         "dedicated_grpc",

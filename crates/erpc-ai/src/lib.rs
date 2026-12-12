@@ -13,6 +13,7 @@ pub mod commands;
 pub mod compact;
 pub mod confirm;
 pub mod dashboard;
+mod gpu;
 mod i18n;
 pub mod memory;
 pub mod next;

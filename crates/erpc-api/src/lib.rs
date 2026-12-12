@@ -19,6 +19,7 @@ pub mod account;
 pub mod ai;
 pub mod federation;
 pub mod gasless;
+pub mod gpu;
 pub mod hourly;
 #[cfg(feature = "node-check-pilot")]
 pub mod node_check;

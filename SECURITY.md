@@ -329,6 +329,10 @@ ERPC's documentation (`read_skill`), asks the person to choose
   plans, regions, states and dates, and a service endpoint only when it is
   an ERPC host with no query, fragment or user in it; for each of the
   account's VPSs, its IP and login user, so the person can ask where it is;
+  for each of its GPUs that is being set up, running or stopping, its id,
+  what it is, what it has cost and may cost, when it ends and where it is
+  logged in to (`sshHost`, as `user@ip`), and nothing of the machine under
+  it;
   for each of its UDP Forwarding lines, its id, where it sends to (the
   `destination`, the user's server and port), the addresses ERPC sends it
   from (`sourceIp`, `sourceIps`) and user-api's last error text for it
@@ -393,18 +397,22 @@ ERPC's documentation (`read_skill`), asks the person to choose
   and both `5,625` and `75,000` when it sees none, since `user-api` may count
   a link `erpc` does not.
 - **Tools that act**: `start_hourly_product`, `end_hourly_product`,
-  `point_udp_line`, `top_up_credit`, `create_credit_wallet`, `secure_vps`
-  and `restrict_ssh` change the account, spend credit or EURC, or change a
-  server. `point_udp_line` sends one of the account's UDP Forwarding lines
+  `extend_gpu`, `point_udp_line`, `top_up_credit`, `create_credit_wallet`,
+  `secure_vps` and `restrict_ssh` change the account, spend credit or EURC,
+  or change a server. A GPU's start shows the person how long it runs and
+  the most it may cost, and sends that budget; `extend_gpu` adds time to a
+  GPU that is being set up or running, which is charged for it.
+  `point_udp_line` sends one of the account's UDP Forwarding lines
   to a public IPv4 address and port the person confirms (pointing it changes
   where the line sends, not what it costs: the account bills a UDP
   Forwarding line, Standard or Premium, from its purchase); it changes no
   firewall. Each asks
   the person first, with the cursor on no, every time; allowing every
   command (below) does not change that.
-- **A new VPS's address reaches the model.** `wait_until_ready` returns the
-  VPS's state and, once it runs, its IP and login user (never its
-  password). `secure_vps` returns the server as `user@ip`, its host key
+- **A new VPS's or GPU's address reaches the model.** `wait_until_ready`
+  returns the VPS's or GPU's state and, once it is ready, its IP and login
+  user (never a password; a GPU has none and takes the SSH keys registered
+  on the account, which erpc neither reads nor sets). `secure_vps` returns the server as `user@ip`, its host key
   fingerprint and the user's own public address; `restrict_ssh` returns
   the addresses SSH is allowed from, the user's included.
 - **`run_command`** runs a command on the user's own computer, and **what it

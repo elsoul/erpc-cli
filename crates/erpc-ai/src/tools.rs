@@ -78,12 +78,13 @@ fn input_schema(name: &str) -> Value {
                 "family": { "type": "string", "enum": hourly_family_names() },
                 "fields": {
                     "type": "object",
-                    "description": "The start's fields, as hourly_catalog lists them for the family: productId from the catalogue, and region, ip and the rest as the user chose them.",
+                    "description": "The start's fields, as hourly_catalog lists them for the family: productId from the catalogue, and region, ip and the rest as the user chose them. A gpu takes no productId: tier, region and provisioningModel as one of its plans lists them, and maxRunDurationMinutes.",
                 },
             }),
             json!(["family", "fields"]),
         ),
         "end_hourly_product" => crate::actions::end_hourly_product_schema(),
+        "extend_gpu" => crate::gpu::extend_gpu_schema(),
         "create_credit_wallet" => (
             json!({
                 "vault": { "type": "string", "description": "The 1Password vault id to keep it in, if the user named one; otherwise the one erpc login uses." },
@@ -110,10 +111,11 @@ fn input_schema(name: &str) -> Value {
         ),
         "wait_until_ready" => (
             json!({
-                "family": { "type": "string", "enum": ["vps"] },
-                "userVpsId": { "type": "integer", "description": "userVpsId from the start's result." },
+                "family": { "type": "string", "enum": ["vps", "gpu"] },
+                "userVpsId": { "type": "integer", "description": "For a vps: userVpsId from the start's result." },
+                "userGpuInstanceId": { "type": "integer", "description": "For a gpu: userGpuInstanceId from the start's result." },
             }),
-            json!(["family", "userVpsId"]),
+            json!(["family"]),
         ),
         "ask_choice" => crate::ask::input_schema(),
         "run_command" => crate::commands::input_schema(),
@@ -234,11 +236,12 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "wait_until_ready",
-        description: "Waits, up to five minutes, for a VPS just started to be running, reading \
-                      its state every 15 seconds; the result says whether it is ready (with its \
-                      IP and login user) or what went wrong. Call it right after \
-                      start_hourly_product starts a VPS with provisioningPending, having told \
-                      the user in a sentence that you are waiting. The password is never given.",
+        description: "Waits for a VPS (up to five minutes) or a GPU (up to ten) just started to \
+                      be ready, reading its state every 15 seconds; the result says whether it \
+                      is ready (with its IP and login user) or what went wrong. Call it right \
+                      after start_hourly_product starts a VPS with provisioningPending or a \
+                      GPU, having told the user in a sentence that you are waiting. The \
+                      password is never given.",
     },
     Tool {
         name: "ask_choice",
@@ -420,7 +423,9 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "my_services",
-        description: "Every service the signed-in account runs, by kind: VPS, bare metal, Unlimited \
+        description: "Every service the signed-in account runs, by kind: VPS, bare metal, GPU \
+                      (gpu: one being set up, running or stopping, with what it has cost and \
+                      may cost, when it ends by itself and where it is logged in to), Unlimited \
                       RPC, dedicated RPC, shared and dedicated Geyser gRPC, shared and dedicated \
                       shreds, Epic Shreds Direct, UDP Forwarding Standard and Premium \
                       (udp_forwarding, udp_forwarding_premium). Product, plan, region, status and \
@@ -461,7 +466,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "hourly_catalog",
         description: concat!(
-            "What can be started hourly from ERPC Credit, by family, with each product's price              per hour in euros and the fields its start takes. Given a family, its products'              names too. Read it before proposing a start.",
+            "What can be started hourly from ERPC Credit, by family, with each product's price              per hour in euros and the fields its start takes. Given a family, its products'              names too. Read it before proposing a start. The family gpu is ERPC GPU: NVIDIA GPU machines for training and fine-tuning models, each plan a GPU in a region, spot or on_demand.",
             credits!()
         ),
     },
@@ -472,7 +477,20 @@ const TOOLS: &[Tool] = &[
                       and how long the credit lasts, and starts it only if they say yes; the \
                       result says whether user-api started it or why not (no card \
                       authorisation, not enough credit, no stock). Call it only when the user \
-                      asked for this product; say what it costs first.",
+                      asked for this product; say what it costs first. A gpu runs for the \
+                      minutes given and ends by itself, and erpc shows the person that time, \
+                      the most it may cost and that its disk is deleted when it ends.",
+    },
+    Tool {
+        name: "extend_gpu",
+        description: "Adds minutes to the time a GPU of the signed-in account runs before it \
+                      ends by itself (userGpuInstanceId from my_services), while it is being \
+                      set up or running. erpc shows the person the GPU, the price per hour, \
+                      when it ends now and its budget, and asks; only a yes adds the time. \
+                      user-api may add less than asked (clampedAdditionalMinutes) and refuses \
+                      what its budget does not cover (GPU_BUDGET_CAP_EXCEEDED, with the budget \
+                      it takes): tell the user that amount and, if they agree, call it again \
+                      with maxBudgetEurCents. Call it only when the user asked for more time.",
     },
     Tool {
         name: "point_udp_line",
@@ -595,6 +613,7 @@ pub async fn run(
             actions::start_hourly_product(client, token, input, confirm).await?
         }
         "end_hourly_product" => actions::end_hourly_product(client, token, input, confirm).await?,
+        "extend_gpu" => crate::gpu::extend_gpu(client, token, input, confirm).await?,
         "point_udp_line" => actions::point_udp_line(client, token, input, confirm).await?,
         "top_up_credit" => actions::top_up_credit(client, token, input, confirm, wallet).await?,
         "create_credit_wallet" => actions::create_credit_wallet(input, confirm, wallet).await?,

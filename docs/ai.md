@@ -12,7 +12,13 @@ ERPC's documentation and your account, and with your approval it can act:
   server (it changes no firewall: `erpc worker deploy --udp` does both for
   an app of erpc worker's);
 - buy ERPC Credit with EURC from your wallet;
-- wait for a new VPS to come up;
+- start an ERPC GPU (an NVIDIA GPU machine by the hour, for training and
+  fine-tuning models) for the time and budget you name, add time to it, and
+  end it; before a start it shows the price, how long it runs, the most it
+  may cost and that its disk is deleted when it ends, before more time the
+  price, when it ends as it is now and the most it may cost, and before an
+  end the price per hour and that its disk is deleted;
+- wait for a new VPS or GPU to come up;
 - log in to the VPS once with the password ERPC set, put your key in place
   and turn password logins off for good;
 - allow SSH only from your address;

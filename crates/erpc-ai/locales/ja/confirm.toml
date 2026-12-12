@@ -49,6 +49,10 @@ reply_to = "返信先"
 quote_post = "引用元"
 post_id = "ポスト ID"
 estimated_tokens = "消費トークン目安"
+region = "リージョン"
+runs_for = "稼働時間"
+at_most = "上限額"
+ends_at = "終了予定"
 
 [start]
 title = "{product} を時間課金で開始しますか？終了するまで課金されます。"
@@ -121,3 +125,17 @@ unrepost_post_title = "@{username} として X ポスト {post_id} のリポス�
 tokens_plain = "{tokens} ERPC AI トークン"
 tokens_url = "{tokens} ERPC AI トークン（URL・ドメイン加算込み）"
 tokens_plain_or_url = "{tokens} ERPC AI トークン。user-api がポストにリンクかドメインを見つけた場合は {url_tokens}"
+
+[gpu]
+start_title = "{product} を {time} 開始しますか？終了するまで時間単位で課金されます。"
+price = "1 時間あたり {hourly}、ERPC クレジットから支払い。準備ができた時点から、始まった 1 時間は 1 時間分として課金されます"
+runs_for = "{time}。経過すると自動で終了します"
+at_most = "{budget}。この額に達すると終了します"
+spot = "Spot: 予告なく停止されることがあり、停止すると再開されません"
+disk = "終了するとディスクは削除されます。必要なものは先に外へコピーしてください"
+hours = "{h} 時間"
+minutes = "{m} 分"
+hours_minutes = "{h} 時間 {m} 分"
+extend_title = "{product} に {time} 追加しますか？追加した時間も課金されます。"
+ends_now = "現在は {at}。ここに時間が加わります"
+budget_raised = "{to}（現在は {from}）"

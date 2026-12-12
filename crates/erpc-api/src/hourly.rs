@@ -99,6 +99,23 @@ pub const FAMILIES: &[Family] = &[
         "userBareMetalId",
         true,
     ),
+    // A GPU is one product sold as a tier in a region, Spot or on demand, so
+    // its start names those and no productId. It runs for the minutes given
+    // and ends by itself; `maxBudgetEurCents` is the most it may cost.
+    family(
+        "gpu",
+        "/v3/gpu/start-hourly",
+        "/v3/gpu/end-hourly",
+        &[
+            "tier",
+            "region",
+            "provisioningModel",
+            "maxRunDurationMinutes",
+        ],
+        &["maxBudgetEurCents"],
+        "userGpuInstanceId",
+        true,
+    ),
     family(
         "grpc",
         "/v3/grpc/start-hourly",
@@ -241,6 +258,7 @@ pub fn for_product_type(product_type: &str) -> Option<&'static Family> {
     let name = match product_type {
         "vps" => "vps",
         "bare_metal" => "baremetal",
+        "gpu" => "gpu",
         "grpc" => "grpc",
         "shreds" => "shreds-shared",
         "unlimited" => "user-unlimited",
@@ -444,6 +462,41 @@ mod tests {
             );
             assert!(!family.optional.contains(&"identityPubkey"), "{name}");
         }
+    }
+
+    #[test]
+    fn a_gpu_start_names_a_tier_a_region_and_its_time_and_never_a_product_id() {
+        let gpu = find("gpu").expect("gpu");
+        assert_eq!(gpu.start_path, "/v3/gpu/start-hourly");
+        assert_eq!(gpu.end_id, "userGpuInstanceId");
+        assert!(gpu.idempotent);
+        assert_eq!(super::for_product_type("gpu"), Some(gpu));
+        let ok = json!({
+            "tier": "l4_24gb",
+            "region": "europe",
+            "provisioningModel": "spot",
+            "maxRunDurationMinutes": 120,
+            "maxBudgetEurCents": 156,
+        });
+        assert_eq!(
+            gpu.start_body(ok.as_object().expect("object")),
+            Ok(ok.clone())
+        );
+        // user-api's start route is strict: a productId is refused there, so
+        // it is refused here before anything is sent.
+        let mut named = ok.clone();
+        named["productId"] = json!("prod_x");
+        assert!(gpu.start_body(named.as_object().expect("object")).is_err());
+        // With no time given it would have no end of its own.
+        let mut untimed = ok;
+        untimed
+            .as_object_mut()
+            .expect("object")
+            .remove("maxRunDurationMinutes");
+        assert_eq!(
+            gpu.start_body(untimed.as_object().expect("object")),
+            Err("gpu needs maxRunDurationMinutes".to_owned())
+        );
     }
 
     #[test]

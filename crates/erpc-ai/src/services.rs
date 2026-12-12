@@ -350,6 +350,9 @@ const SERVICE_FIELDS: &[(&str, &[&str])] = &[
             "isCanceled",
         ],
     ),
+    // What wait_until_ready, extend_gpu and end_hourly_product take, and
+    // where the person logs in to it.
+    ("gpu", crate::gpu::INSTANCE_FIELDS),
     ("unlimited_rpc", &["productName", "region", "status"]),
     (
         "dedicated_rpc",
@@ -447,6 +450,9 @@ fn service_rows(kind: &str, reply: &Value) -> Vec<Value> {
         .find_map(Value::as_array);
     rows.into_iter()
         .flatten()
+        // user-api lists every GPU the account has had; only one that is
+        // being set up, running or stopping is a service it runs.
+        .filter(|row| kind != "gpu" || crate::gpu::is_live(row))
         .map(|row| {
             let mut out = pick(row, fields);
             if let Some(endpoint) = row
@@ -683,6 +689,33 @@ mod tests {
             url("https", ".erpc.global"),
         ] {
             assert_eq!(super::public_endpoint(&endpoint), None, "{endpoint}");
+        }
+    }
+
+    #[test]
+    fn a_gpu_is_listed_while_it_is_the_accounts_and_without_the_machine_under_it() {
+        let reply = json!({ "success": true, "totalCount": 2, "data": [
+            { "userGpuInstanceId": 100, "status": "terminated", "tier": "l4_24gb" },
+            { "userGpuInstanceId": 101, "status": "active", "tier": "l4_24gb",
+              "region": "europe", "provisioningModel": "spot", "priceId": "price_1",
+              "hourlyCents": 78, "spentEurCents": 78, "maxBudgetEurCents": 156,
+              "expiresAt": "2026-12-11T12:00:00.000Z", "machineName": "vm-1",
+              "remainingSeconds": 3000, "publicIp": "203.0.113.20", "sshUser": "erpc",
+              "sshHost": "erpc@203.0.113.20" },
+        ]});
+        let rows = super::service_rows("gpu", &reply);
+        // One that has ended is no longer a service the account runs.
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0]["userGpuInstanceId"], 101,
+            "the id the GPU tools take"
+        );
+        assert_eq!(rows[0]["sshHost"], "erpc@203.0.113.20");
+        assert_eq!(rows[0]["expiresAt"], "2026-12-11T12:00:00.000Z");
+        assert_eq!(rows[0]["maxBudgetEurCents"], 156);
+        let text = serde_json::to_string(&rows).expect("json");
+        for hidden in ["price_1", "machineName", "vm-1"] {
+            assert!(!text.contains(hidden), "{hidden} in {text}");
         }
     }
 
