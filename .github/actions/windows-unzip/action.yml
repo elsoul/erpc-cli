@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Puts an `unzip` on PATH for taiki-e/install-action on a Windows runner
+# that has none. The pinned install-action extracts a .zip release (the
+# Windows builds of cargo-zigbuild, cargo-auditable and cargo-binstall) with
+# `unzip -q`, and found it in Git for Windows. Git for Windows 2.56.1(2)
+# stopped shipping unzip (git-for-windows/git#6585), so windows-2022 from
+# image 20261207 on has none (actions/runner-images#15504) and the install
+# fails after the download. install-action 2.90.19 extracts with 7z in that
+# case; until that version is old enough to pin, this does the same.
+#
+# Where unzip is on PATH it does nothing. Otherwise it needs 7z on PATH and
+# adds a directory to GITHUB_PATH whose `unzip` runs `7z x` and accepts only
+# the form install-action uses. install-action has checked the archive's
+# SHA-256 before it extracts. scripts/tests/windows-unzip.test.sh tests it.
+
+name: unzip for install-action on Windows
+description: Provide a 7z-backed unzip where the Windows runner image has none
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/provide-unzip.sh"
