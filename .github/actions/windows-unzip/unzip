@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# The `unzip` provide-unzip.sh puts on PATH where a Windows runner has none.
+# It accepts only `unzip -q <archive>`, the form taiki-e/install-action
+# runs, and extracts into the current directory with 7z, as install-action
+# 2.90.19 does. Any other form is refused rather than guessed at.
+set -euo pipefail
+
+if [ "$#" -ne 2 ] || [ "$1" != -q ]; then
+  echo "unzip (7z): only 'unzip -q <archive>' is supported, not: unzip $*" >&2
+  exit 2
+fi
+exec 7z x -tzip -y -bso0 -bsp0 -- "$2"

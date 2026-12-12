@@ -158,6 +158,9 @@ jobs:
           "use-cache": false
           "use-tool-cache": false
           "version": "0.14.1"
+      - name: "Provide unzip for install-action (Windows)"
+        uses: "./.github/actions/windows-unzip"
+        if: "runner.os == 'Windows'"
       - name: "Install cargo-zigbuild, for the worker agents"
         uses: "taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c"
         if: "runner.environment == 'github-hosted'"
