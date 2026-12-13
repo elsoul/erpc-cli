@@ -218,6 +218,23 @@ pub(crate) struct LocalSecrets {
     keypair: Option<erpc_chain_solana::identity::Keypair>,
 }
 
+#[cfg(test)]
+impl LocalSecrets {
+    pub(crate) fn with_entries(
+        entries: &[(&str, &str)],
+        keypair: Option<erpc_chain_solana::identity::Keypair>,
+    ) -> Self {
+        let quoted_secrets = entries
+            .iter()
+            .map(|(k, v)| (serde_json::to_string(k).expect("key json"), json_string(v)))
+            .collect();
+        Self {
+            quoted_secrets,
+            keypair,
+        }
+    }
+}
+
 /// Reads all `[secrets]` and `[wallet]` referenced by `m` from their local
 /// stores.
 pub(crate) fn read_local_secrets(m: &Manifest) -> Result<LocalSecrets, CliError> {
@@ -367,14 +384,15 @@ pub(crate) fn patch_secrets_request(
 }
 
 /// Encodes a `patch-secrets` request combining already-read `local` `[secrets]`
-/// and `extra` `[access]` secrets with `unset: []` (preserving existing agent
-/// RAM secrets during pre-activation health checks), or `None` when both are
-/// empty.
+/// (plus any local `[wallet]` keypair) and `extra` `[access]` secrets with
+/// `unset: []` (preserving existing agent RAM secrets and keys during
+/// pre-activation health checks), or `None` when all three are empty.
 pub(crate) fn encode_patch_with_local(
     local: &LocalSecrets,
     extra: &[(String, Zeroizing<String>)],
 ) -> Result<Option<Zeroizing<Vec<u8>>>, CliError> {
-    if local.quoted_secrets.is_empty() && extra.is_empty() {
+    use core::fmt::Write as _;
+    if local.quoted_secrets.is_empty() && extra.is_empty() && local.keypair.is_none() {
         return Ok(None);
     }
     let mut quoted_extra: Vec<(String, Zeroizing<String>)> = Vec::with_capacity(extra.len());
@@ -388,7 +406,11 @@ pub(crate) fn encode_patch_with_local(
             .iter()
             .chain(quoted_extra.iter())
             .map(|(n, v)| n.len() + v.len() + 2)
-            .sum::<usize>();
+            .sum::<usize>()
+        + local
+            .keypair
+            .as_ref()
+            .map_or(0, |k| k.bytes().len() * 4 + 16);
     let mut line = Zeroizing::new(String::with_capacity(size));
     line.push_str("{\"op\":\"patch-secrets\",\"set\":{");
     for (i, (name, quoted)) in local
@@ -404,7 +426,19 @@ pub(crate) fn encode_patch_with_local(
         line.push(':');
         line.push_str(quoted);
     }
-    line.push_str("},\"unset\":[]}\n");
+    match &local.keypair {
+        Some(keypair) => {
+            line.push_str("},\"unset\":[],\"key\":[");
+            for (i, b) in keypair.bytes().iter().enumerate() {
+                if i > 0 {
+                    line.push(',');
+                }
+                let _ = write!(line, "{b}");
+            }
+            line.push_str("]}\n");
+        }
+        None => line.push_str("},\"unset\":[]}\n"),
+    }
     debug_assert!(
         line.len() <= size,
         "the patch-secrets buffer was sized too small"
@@ -541,14 +575,25 @@ pub(crate) async fn issue_access_waiting(
 }
 
 /// Whether the running `erpc-worker-agent` already holds the operator's
-/// `[wallet]` key (if any) and every user-defined `[secrets]` entry in `m`.
+/// `[wallet]` key matching `wallet.pubkey` (if any) and every user-defined
+/// `[secrets]` entry in `m`.
 pub(crate) fn agent_holds_user_secrets(m: &Manifest, status: &Value) -> bool {
     if status.get("ok").and_then(Value::as_bool) == Some(false) || !status["agent"].is_object() {
         return false;
     }
-    let key_ok = status["agent"]["key_held"].as_bool().unwrap_or(false) || m.wallet.is_none();
-    if !key_ok {
-        return false;
+    if let Some(wallet) = &m.wallet {
+        let Some(expected_pk) = wallet.pubkey.as_deref() else {
+            return false;
+        };
+        let holds_pk = status["agent"]["held_pubkeys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|pk| pk == expected_pk);
+        if !holds_pk {
+            return false;
+        }
     }
     let held: std::collections::BTreeSet<&str> = status["agent"]["secrets_held"]
         .as_array()
@@ -6020,5 +6065,58 @@ mod an_environment_kept_in_the_account {
         .await
         .expect("started with local vars override");
         assert!(vars_unlock_payload.contains("SOLANA_RPC_ENDPOINT"));
+
+        // 7. `agent_holds_user_secrets` verifies `wallet.pubkey` in `held_pubkeys`,
+        //    and `encode_patch_with_local` stages `keypair` even when `set` is empty.
+        let kp_a = erpc_chain_solana::identity::Keypair::generate().expect("keypair A");
+        let kp_b = erpc_chain_solana::identity::Keypair::generate().expect("keypair B");
+        let pk_a = kp_a.pubkey();
+        let pk_b = kp_b.pubkey();
+        assert_eq!(
+            erpc_worker::server::base58_pubkey(&kp_b.bytes()[32..]),
+            pk_b
+        );
+        let m_wallet = Manifest::parse(&format!(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [wallet]\nsource = \"keystore:erpc-worker/bot.wallet\"\n\
+             pubkey = \"{pk_b}\"\n\
+             [env.prod]\naccount = true\n"
+        ))
+        .expect("wallet manifest");
+        let stale_key_status = json!({
+            "agent": {
+                "state": "running",
+                "key_held": true,
+                "held_pubkeys": [pk_a],
+                "secrets_held": []
+            }
+        });
+        assert!(!agent_holds_user_secrets(&m_wallet, &stale_key_status));
+        assert!(status_is_locked(&m_wallet, None, &stale_key_status));
+        let matching_key_status = json!({
+            "agent": {
+                "state": "running",
+                "key_held": true,
+                "held_pubkeys": [pk_b],
+                "secrets_held": []
+            }
+        });
+        assert!(agent_holds_user_secrets(&m_wallet, &matching_key_status));
+        assert!(!status_is_locked(&m_wallet, None, &matching_key_status));
+
+        let local_key_only = LocalSecrets::with_entries(&[], Some(kp_b));
+        let encoded = encode_patch_with_local(&local_key_only, &[])
+            .expect("encode")
+            .expect("some patch when keypair present");
+        let decoded: erpc_worker::server::Request =
+            serde_json::from_slice(&encoded).expect("valid patch-secrets request");
+        assert!(matches!(
+            decoded,
+            erpc_worker::server::Request::PatchSecrets {
+                ref set,
+                ref unset,
+                key: Some(ref k),
+            } if set.is_empty() && unset.is_empty() && k.len() == 64
+        ));
     }
 }

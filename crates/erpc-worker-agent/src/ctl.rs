@@ -1444,6 +1444,7 @@ mod tests {
             healthy: false,
             wanted: true,
             key_held: true,
+            held_pubkeys: Vec::new(),
             secrets_held: Vec::new(),
             release: None,
             pid: None,

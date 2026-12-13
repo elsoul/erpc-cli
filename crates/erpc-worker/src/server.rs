@@ -982,8 +982,8 @@ pub enum Request {
         #[serde(default)]
         key: Option<zeroize::Zeroizing<Vec<u8>>>,
     },
-    /// Updates named secrets in memory without touching the trading key or
-    /// other secrets already held.
+    /// Updates named secrets in memory (and optionally stages a trading key by
+    /// public key) without discarding secrets or keys already held.
     PatchSecrets {
         /// Secret settings to set or replace.
         #[serde(default)]
@@ -991,6 +991,11 @@ pub enum Request {
         /// Secret settings to remove.
         #[serde(default)]
         unset: Vec<String>,
+        /// Optional trading key, as the 64 numbers `solana-keygen` writes,
+        /// staged alongside any key already held until an `unlock` or `lock`
+        /// replaces the held set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<zeroize::Zeroizing<Vec<u8>>>,
     },
     /// Forgets the key and the secrets, and stops the app.
     Lock {},
@@ -1020,6 +1025,10 @@ pub struct Status {
     pub wanted: bool,
     /// Whether a key is held.
     pub key_held: bool,
+    /// Base58 public keys of the trading keys held in memory (derived from the
+    /// public half of each 64-byte Ed25519 keypair).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_pubkeys: Vec<String>,
     /// The secrets held, by name.
     pub secrets_held: Vec<String>,
     /// The release the app was started from.
@@ -1039,6 +1048,36 @@ pub struct Status {
     /// Why it cannot run, when it cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+const BASE58_ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+/// Encodes `bytes` (such as the trailing 32-byte Ed25519 public half of a
+/// 64-byte Solana keypair) in Bitcoin/Solana base58.
+#[must_use]
+pub fn base58_pubkey(bytes: &[u8]) -> String {
+    let zeros = bytes.iter().take_while(|&&b| b == 0).count();
+    let mut digits: Vec<u8> = Vec::with_capacity(bytes.len() * 2);
+    for &byte in &bytes[zeros..] {
+        let mut carry = u32::from(byte);
+        for digit in &mut digits {
+            carry += u32::from(*digit) << 8;
+            *digit = u8::try_from(carry % 58).unwrap_or(0);
+            carry /= 58;
+        }
+        while carry > 0 {
+            digits.push(u8::try_from(carry % 58).unwrap_or(0));
+            carry /= 58;
+        }
+    }
+    let mut out = "1".repeat(zeros);
+    out.extend(
+        digits
+            .iter()
+            .rev()
+            .map(|&d| char::from(BASE58_ALPHABET[usize::from(d)])),
+    );
+    out
 }
 
 /// The agent's answer to a request. As with [`Status`], an older agent's
@@ -1868,7 +1907,18 @@ table inet erpc_worker {
         )
         .expect("patch-secrets");
         assert!(
-            matches!(patch, Request::PatchSecrets { ref set, ref unset } if set.len() == 1 && unset == &["ERPC_AI_TOKEN"])
+            matches!(patch, Request::PatchSecrets { ref set, ref unset, ref key } if set.len() == 1 && unset == &["ERPC_AI_TOKEN"] && key.is_none())
+        );
+        let patch_with_key: Request =
+            serde_json::from_str(r#"{"op":"patch-secrets","set":{},"unset":[],"key":[9,8,7]}"#)
+                .expect("patch-secrets with key");
+        assert!(
+            matches!(patch_with_key, Request::PatchSecrets { ref key, .. } if key.as_ref().is_some_and(|k| k.as_slice() == [9, 8, 7]))
+        );
+        assert_eq!(super::base58_pubkey(&[0_u8; 32]), "1".repeat(32));
+        assert_eq!(
+            super::base58_pubkey(&[1_u8; 32]),
+            "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi"
         );
         assert!(serde_json::from_str::<Request>(r#"{"op":"status"}"#).is_ok());
         assert!(serde_json::from_str::<Request>(r#"{"op":"dump-key"}"#).is_err());

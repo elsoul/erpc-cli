@@ -1181,10 +1181,11 @@ pub(crate) async fn rotate_and_activate<A: Account>(
             };
             // When `[access]` is being removed or narrowed on a running agent
             // (`drops_access && !restart_agent`), keep the previous release's
-            // `[access]` secrets in agent RAM across `Verb::Activate` (via
-            // `PatchSecrets` with `unset: []`) so health-check rollback to the
-            // previous release still has its credentials; prune via `Unlock`
-            // only after the new release activates healthy.
+            // `[access]` secrets and any held key in agent RAM across
+            // `Verb::Activate` (via `PatchSecrets` with `unset: []` and
+            // optional `key`) so health-check rollback to the previous release
+            // still has its credentials; prune via `Unlock` only after the new
+            // release activates healthy.
             let can_preserve_for_rollback = !restart_agent
                 && drops_access
                 && matches!(
@@ -1192,8 +1193,6 @@ pub(crate) async fn rotate_and_activate<A: Account>(
                     CtlCallResult::Answered(st)
                         if st.get("ok").and_then(Value::as_bool) != Some(false)
                             && st["agent"].is_object()
-                            && (st["agent"]["key_held"].as_bool() == Some(true)
-                                || m.wallet.is_none())
                 );
             if can_preserve_for_rollback {
                 let patch_opt = match encode_patch_with_local(&local, &extra) {
@@ -3313,6 +3312,7 @@ mod tests {
                         "agent": {
                             "state": "running",
                             "key_held": true,
+                            "held_pubkeys": ["7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"],
                             "secrets_held": ["CUSTOM_TOKEN"]
                         }
                     })),
@@ -3746,6 +3746,272 @@ mod tests {
                     .iter()
                     .any(|l| l.starts_with("commit_access")),
                 "{:?}",
+                fake.log.borrow()
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "covers wallet rotation, watch-only-to-wallet addition, and CI stale-pubkey refusal under [access]"
+    )]
+    async fn wallet_transitions_stage_key_on_patch_and_verify_pubkey_on_federation() {
+        let m_full = access_manifest();
+        let full_policy = m_full.effective_access("prod").map(|r| policy_of(&r));
+        let rel = release_id();
+
+        let kp_a = erpc_chain_solana::identity::Keypair::generate().expect("kp A");
+        let pk_a = kp_a.pubkey();
+
+        // 1. Key rotation (`Pubkey_A` -> `Pubkey_B`) while narrowing `[access]`
+        //    (`ai+rpc` -> `rpc` only): pre-activate `PatchSecrets` delivers `Key_B`
+        //    with `unset: []`; on rollback `Unlock` does not run (leaving `Key_A`
+        //    and R1's AI secrets intact); on healthy activation `deferred_unlock`
+        //    runs `Unlock` with `Key_B` to prune `Key_A` and retired AI secrets.
+        for activate_ok in [false, true] {
+            let kp_b = erpc_chain_solana::identity::Keypair::generate().expect("kp B");
+            let pk_b = kp_b.pubkey();
+            let first_byte_b = kp_b.bytes()[0];
+
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access.clone_from(&full_policy);
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            let mut rpc_only_issue = issued_fixture(20, "lease-wallet-rot");
+            rpc_only_issue.ai = None;
+            fake.access_issues.borrow_mut().push(Ok(rpc_only_issue));
+
+            let m_rot = Manifest::parse(&format!(
+                "name = \"bot\"\nchain = \"solana\"\n\
+                 [wallet]\nsource = \"keystore:erpc-worker/bot.wallet\"\n\
+                 pubkey = \"{pk_b}\"\n\
+                 [access]\nrpc = true\n\
+                 [env.prod]\naccount = true\n"
+            ))
+            .expect("rotated wallet manifest");
+            let resolved = m_rot.effective_access("prod");
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+
+            let mut patch_seen = String::new();
+            let mut unlock_seen = String::new();
+            let mut kp_slot = Some(kp_b);
+            let res = rotate_and_activate(
+                &mut d,
+                &m_rot,
+                &app(),
+                resolved.as_ref(),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                |_| {
+                    Ok(crate::worker::remote::LocalSecrets::with_entries(
+                        &[],
+                        Some(kp_slot.take().expect("kp B")),
+                    ))
+                },
+                || {},
+                |_| {},
+                |verb, stdin| match verb {
+                    Verb::Status => CtlCallResult::Answered(json!({
+                        "agent": {
+                            "state": "running",
+                            "key_held": true,
+                            "held_pubkeys": [pk_a],
+                            "secrets_held": ["ANTHROPIC_AUTH_TOKEN", "ERPC_AI_TOKEN", "ERPC_API_KEY"]
+                        }
+                    })),
+                    Verb::PatchSecrets => {
+                        patch_seen =
+                            String::from_utf8(stdin.expect("stdin").to_vec()).expect("utf8");
+                        CtlCallResult::Answered(json!({ "ok": true }))
+                    }
+                    Verb::Unlock => {
+                        assert!(activate_ok, "Unlock must not run when R2 rolls back");
+                        unlock_seen =
+                            String::from_utf8(stdin.expect("stdin").to_vec()).expect("utf8");
+                        CtlCallResult::Answered(json!({ "ok": true }))
+                    }
+                    Verb::Activate(_) => {
+                        assert!(
+                            !patch_seen.is_empty(),
+                            "PatchSecrets must stage Key_B before Activate"
+                        );
+                        if activate_ok {
+                            CtlCallResult::Answered(json!({ "ok": true }))
+                        } else {
+                            CtlCallResult::Answered(json!({
+                                "ok": false,
+                                "rolled_back": true,
+                                "running": "20261029T154037Z-6914df5f",
+                                "running_healthy": true
+                            }))
+                        }
+                    }
+                    other => panic!("unexpected verb {other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("rolled back".to_owned()),
+            )
+            .await;
+
+            let parsed_patch: Value = serde_json::from_str(&patch_seen).expect("patch json");
+            assert_eq!(parsed_patch["unset"], json!([]));
+            assert_eq!(parsed_patch["key"][0], json!(first_byte_b));
+            assert_eq!(parsed_patch["set"]["ERPC_API_KEY"], "rpc-key-g20");
+
+            if activate_ok {
+                res.expect("healthy activation succeeds");
+                let parsed_unlock: Value = serde_json::from_str(&unlock_seen).expect("unlock json");
+                assert_eq!(parsed_unlock["key"][0], json!(first_byte_b));
+                assert!(parsed_unlock["secrets"].get("ERPC_AI_TOKEN").is_none());
+            } else {
+                res.expect_err("rollback returns error");
+                assert!(unlock_seen.is_empty());
+                assert_eq!(fake.env.borrow().facts.access, full_policy);
+            }
+        }
+
+        // 2. Watch-only R1 (`key_held: false`) + `[access]` adding `[wallet]`
+        //    (`Pubkey_B`) while removing `[access]`, and failing health check:
+        //    pre-activate sends `PatchSecrets` carrying `Key_B` with `unset: []`
+        //    (never `Unlock`), preserving R1's `[access]` secrets on rollback!
+        {
+            let kp_b = erpc_chain_solana::identity::Keypair::generate().expect("kp B");
+            let pk_b = kp_b.pubkey();
+            let first_byte_b = kp_b.bytes()[0];
+
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access.clone_from(&full_policy);
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            let m_add_wallet = Manifest::parse(&format!(
+                "name = \"bot\"\nchain = \"solana\"\n\
+                 [wallet]\nsource = \"keystore:erpc-worker/bot.wallet\"\n\
+                 pubkey = \"{pk_b}\"\n\
+                 [env.prod]\naccount = true\n"
+            ))
+            .expect("add wallet manifest");
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            let mut patch_seen = String::new();
+            let mut kp_slot = Some(kp_b);
+            let _ = rotate_and_activate(
+                &mut d,
+                &m_add_wallet,
+                &app(),
+                None,
+                false,
+                false,
+                &rel,
+                " --env prod",
+                |_| {
+                    Ok(crate::worker::remote::LocalSecrets::with_entries(
+                        &[],
+                        Some(kp_slot.take().expect("kp B")),
+                    ))
+                },
+                || {},
+                |_| {},
+                |verb, stdin| match verb {
+                    Verb::Status => CtlCallResult::Answered(json!({
+                        "agent": {
+                            "state": "running",
+                            "key_held": false,
+                            "secrets_held": ["ANTHROPIC_AUTH_TOKEN", "ERPC_API_KEY"]
+                        }
+                    })),
+                    Verb::PatchSecrets => {
+                        patch_seen =
+                            String::from_utf8(stdin.expect("stdin").to_vec()).expect("utf8");
+                        CtlCallResult::Answered(json!({ "ok": true }))
+                    }
+                    Verb::Unlock => {
+                        panic!("Unlock must not wipe watch-only R1 secrets before R2 activates")
+                    }
+                    Verb::Activate(_) => CtlCallResult::Answered(json!({
+                        "ok": false,
+                        "rolled_back": true,
+                        "running": "20261029T154037Z-6914df5f",
+                        "running_healthy": true
+                    })),
+                    other => panic!("unexpected verb {other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("rolled back".to_owned()),
+            )
+            .await
+            .expect_err("failed health check");
+            let parsed_patch: Value = serde_json::from_str(&patch_seen).expect("patch json");
+            assert_eq!(parsed_patch["set"], json!({}));
+            assert_eq!(parsed_patch["unset"], json!([]));
+            assert_eq!(parsed_patch["key"][0], json!(first_byte_b));
+            assert_eq!(fake.env.borrow().facts.access, full_policy);
+        }
+
+        // 3. Federated CI deploy when `wallet.pubkey` in `erpc.toml` was rotated
+        //    to `Pubkey_B` while the agent still holds `Pubkey_A`: refuses
+        //    preflight fail-closed BEFORE `record_runs_for` or `issue_access`!
+        {
+            let kp_b = erpc_chain_solana::identity::Keypair::generate().expect("kp B");
+            let pk_b = kp_b.pubkey();
+
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access.clone_from(&full_policy);
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            *fake.federation.borrow_mut() = true;
+            fake.access_issues
+                .borrow_mut()
+                .push(Ok(issued_fixture(21, "never-minted")));
+            let m_ci_rot = Manifest::parse(&format!(
+                "name = \"bot\"\nchain = \"solana\"\n\
+                 [wallet]\nsource = \"keystore:erpc-worker/bot.wallet\"\n\
+                 pubkey = \"{pk_b}\"\n\
+                 [access]\nai = true\nai_monthly_cap_tokens = 2000000\nrpc = true\n\
+                 [env.prod]\naccount = true\n"
+            ))
+            .expect("ci rotated wallet manifest");
+            let resolved = m_ci_rot.effective_access("prod");
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            let err = rotate_and_activate(
+                &mut d,
+                &m_ci_rot,
+                &app(),
+                resolved.as_ref(),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                |_| panic!("CI never reads local keystore"),
+                || {},
+                |_| {},
+                |verb, _| match verb {
+                    Verb::Status => CtlCallResult::Answered(json!({
+                        "agent": {
+                            "state": "running",
+                            "key_held": true,
+                            "held_pubkeys": [pk_a],
+                            "secrets_held": ["ERPC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
+                        }
+                    })),
+                    other => panic!("unexpected verb {other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("activation".to_owned()),
+            )
+            .await
+            .expect_err("stale key on CI refuses preflight");
+            assert!(err.message.contains("is locked"), "{}", err.message);
+            assert!(
+                fake.log.borrow().is_empty(),
+                "must not touch account or mint credentials when wallet pubkey mismatches: {:?}",
                 fake.log.borrow()
             );
         }
