@@ -216,6 +216,7 @@ pub fn facts(fields: &BTreeMap<String, String>) -> Result<Env, String> {
         lines,
         starting,
         backup,
+        access: None,
     })
 }
 
@@ -236,6 +237,7 @@ pub fn deployed(fields: &BTreeMap<String, String>) -> Option<Deployed> {
 pub fn stripped(env: &Env) -> Env {
     Env {
         inventory: env.inventory.clone(),
+        access: env.access.clone(),
         ..Env::default()
     }
 }
@@ -245,6 +247,7 @@ pub fn stripped(env: &Env) -> Env {
 pub fn merged(inventory: &Env, facts: Env) -> Env {
     Env {
         inventory: inventory.inventory.clone(),
+        access: inventory.access.clone(),
         ..facts
     }
 }
@@ -310,6 +313,7 @@ mod tests {
                 restic_key: "0a".repeat(32),
                 host: "erpc-worker-bot-default-0a1b2c3d".to_owned(),
             }),
+            access: None,
         }
     }
 

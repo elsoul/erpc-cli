@@ -877,6 +877,21 @@ impl Launch {
         m: &crate::manifest::Manifest,
         env: &crate::manifest::Env,
     ) -> Result<Self, String> {
+        let access = m.resolve_access_for(env.access.as_ref());
+        Self::for_app_with_access(m, env, access.as_ref())
+    }
+
+    /// [`Self::for_app`] with an explicit effective `[access]` policy (such
+    /// as the stored account policy on a federated CI deploy).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::for_app`].
+    pub fn for_app_with_access(
+        m: &crate::manifest::Manifest,
+        env: &crate::manifest::Env,
+        access: Option<&crate::manifest::ResolvedAccess>,
+    ) -> Result<Self, String> {
         let pubkey = match &m.wallet {
             Some(wallet) => Some(wallet.pubkey.clone().ok_or(
                 "wallet.pubkey is not set in erpc.toml; the app checks the key it is handed \
@@ -893,12 +908,28 @@ impl Launch {
         for (name, endpoint) in env.line_vars() {
             vars.insert(name.to_owned(), endpoint.to_owned());
         }
+        let mut secrets: std::collections::BTreeSet<String> = m.secrets.keys().cloned().collect();
+        if let Some(access) = access {
+            if access.ai {
+                secrets.insert("ANTHROPIC_AUTH_TOKEN".to_owned());
+                secrets.insert("ERPC_AI_TOKEN".to_owned());
+                if !vars.contains_key("ANTHROPIC_BASE_URL") {
+                    secrets.insert("ANTHROPIC_BASE_URL".to_owned());
+                }
+            }
+            if access.rpc {
+                secrets.insert("ERPC_API_KEY".to_owned());
+                if !vars.contains_key("SOLANA_RPC_ENDPOINT") {
+                    secrets.insert("SOLANA_RPC_ENDPOINT".to_owned());
+                }
+            }
+        }
         Ok(Self {
             format: LAUNCH_FORMAT,
             bin: m.bin().to_owned(),
             args: m.run.args.clone(),
             vars,
-            secrets: m.secrets.keys().cloned().collect(),
+            secrets: secrets.into_iter().collect(),
             pubkey,
             health: Health {
                 http: health.and_then(|h| h.http.clone()),
@@ -951,6 +982,21 @@ pub enum Request {
         #[serde(default)]
         key: Option<zeroize::Zeroizing<Vec<u8>>>,
     },
+    /// Updates named secrets in memory (and optionally stages a trading key by
+    /// public key) without discarding secrets or keys already held.
+    PatchSecrets {
+        /// Secret settings to set or replace.
+        #[serde(default)]
+        set: BTreeMap<String, zeroize::Zeroizing<String>>,
+        /// Secret settings to remove.
+        #[serde(default)]
+        unset: Vec<String>,
+        /// Optional trading key, as the 64 numbers `solana-keygen` writes,
+        /// staged alongside any key already held until an `unlock` or `lock`
+        /// replaces the held set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<zeroize::Zeroizing<Vec<u8>>>,
+    },
     /// Forgets the key and the secrets, and stops the app.
     Lock {},
     /// Runs the app from `current`, and keeps it running.
@@ -979,6 +1025,10 @@ pub struct Status {
     pub wanted: bool,
     /// Whether a key is held.
     pub key_held: bool,
+    /// Base58 public keys of the trading keys held in memory (derived from the
+    /// public half of each 64-byte Ed25519 keypair).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_pubkeys: Vec<String>,
     /// The secrets held, by name.
     pub secrets_held: Vec<String>,
     /// The release the app was started from.
@@ -998,6 +1048,36 @@ pub struct Status {
     /// Why it cannot run, when it cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+const BASE58_ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+/// Encodes `bytes` (such as the trailing 32-byte Ed25519 public half of a
+/// 64-byte Solana keypair) in Bitcoin/Solana base58.
+#[must_use]
+pub fn base58_pubkey(bytes: &[u8]) -> String {
+    let zeros = bytes.iter().take_while(|&&b| b == 0).count();
+    let mut digits: Vec<u8> = Vec::with_capacity(bytes.len() * 2);
+    for &byte in &bytes[zeros..] {
+        let mut carry = u32::from(byte);
+        for digit in &mut digits {
+            carry += u32::from(*digit) << 8;
+            *digit = u8::try_from(carry % 58).unwrap_or(0);
+            carry /= 58;
+        }
+        while carry > 0 {
+            digits.push(u8::try_from(carry % 58).unwrap_or(0));
+            carry /= 58;
+        }
+    }
+    let mut out = "1".repeat(zeros);
+    out.extend(
+        digits
+            .iter()
+            .rev()
+            .map(|&d| char::from(BASE58_ALPHABET[usize::from(d)])),
+    );
+    out
 }
 
 /// The agent's answer to a request. As with [`Status`], an older agent's
@@ -1822,9 +1902,88 @@ table inet erpc_worker {
         assert!(
             matches!(r, Request::Unlock { ref secrets, ref key } if secrets.len() == 1 && key.as_ref().is_some_and(|k| k.len() == 2))
         );
+        let patch: Request = serde_json::from_str(
+            r#"{"op":"patch-secrets","set":{"ERPC_API_KEY":"k1"},"unset":["ERPC_AI_TOKEN"]}"#,
+        )
+        .expect("patch-secrets");
+        assert!(
+            matches!(patch, Request::PatchSecrets { ref set, ref unset, ref key } if set.len() == 1 && unset == &["ERPC_AI_TOKEN"] && key.is_none())
+        );
+        let patch_with_key: Request =
+            serde_json::from_str(r#"{"op":"patch-secrets","set":{},"unset":[],"key":[9,8,7]}"#)
+                .expect("patch-secrets with key");
+        assert!(
+            matches!(patch_with_key, Request::PatchSecrets { ref key, .. } if key.as_ref().is_some_and(|k| k.as_slice() == [9, 8, 7]))
+        );
+        assert_eq!(super::base58_pubkey(&[0_u8; 32]), "1".repeat(32));
+        assert_eq!(
+            super::base58_pubkey(&[1_u8; 32]),
+            "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi"
+        );
         assert!(serde_json::from_str::<Request>(r#"{"op":"status"}"#).is_ok());
         assert!(serde_json::from_str::<Request>(r#"{"op":"dump-key"}"#).is_err());
         assert!(serde_json::from_str::<Request>(r#"{"op":"status","x":1}"#).is_err());
+    }
+
+    #[test]
+    fn launch_includes_access_secret_names_sorted_and_deduped() {
+        use crate::manifest::{Manifest, ResolvedAccess};
+        let m = Manifest::parse(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [secrets]\nCUSTOM_SECRET = \"keystore:erpc-worker/bot.CUSTOM_SECRET\"\n\
+             [access]\nai = true\nai_monthly_cap_tokens = 100000\nrpc = true\n\
+             [env.prod]\naccount = true\n",
+        )
+        .expect("manifest");
+        let env = m.env("prod").expect("prod");
+        let launch = Launch::for_app(&m, env).expect("launch");
+        assert_eq!(
+            launch.secrets,
+            vec![
+                "ANTHROPIC_AUTH_TOKEN",
+                "ANTHROPIC_BASE_URL",
+                "CUSTOM_SECRET",
+                "ERPC_AI_TOKEN",
+                "ERPC_API_KEY",
+                "SOLANA_RPC_ENDPOINT",
+            ]
+        );
+        let rpc_only = ResolvedAccess {
+            ai: false,
+            ai_monthly_cap_tokens: None,
+            rpc: true,
+        };
+        let overridden = Launch::for_app_with_access(&m, env, Some(&rpc_only)).expect("launch");
+        assert_eq!(
+            overridden.secrets,
+            vec!["CUSTOM_SECRET", "ERPC_API_KEY", "SOLANA_RPC_ENDPOINT"]
+        );
+        let no_access = Launch::for_app_with_access(&m, env, None).expect("launch");
+        assert_eq!(no_access.secrets, vec!["CUSTOM_SECRET"]);
+
+        // When `[vars]` overrides ANTHROPIC_BASE_URL or SOLANA_RPC_ENDPOINT,
+        // `Launch.vars` holds the override and `Launch.secrets` omits it.
+        let rpc_override = ["https", "custom-rpc.example.net"].join("://");
+        let ai_override = ["https", "custom-ai.example.net"].join("://");
+        let m_vars = Manifest::parse(&format!(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [vars]\nANTHROPIC_BASE_URL = \"{ai_override}\"\nSOLANA_RPC_ENDPOINT = \"{rpc_override}\"\n\
+             [access]\nai = true\nai_monthly_cap_tokens = 100000\nrpc = true\n\
+             [env.prod]\naccount = true\n"
+        ))
+        .expect("manifest with vars overrides");
+        let launch_vars = Launch::for_app(&m_vars, m_vars.env("prod").expect("prod")).expect("ok");
+        assert_eq!(
+            launch_vars.secrets,
+            vec!["ANTHROPIC_AUTH_TOKEN", "ERPC_AI_TOKEN", "ERPC_API_KEY"]
+        );
+        assert_eq!(
+            launch_vars
+                .vars
+                .get("SOLANA_RPC_ENDPOINT")
+                .map(String::as_str),
+            Some(rpc_override.as_str())
+        );
     }
 
     #[test]

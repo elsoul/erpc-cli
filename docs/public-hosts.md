@@ -213,8 +213,12 @@ code as authoritative if the two ever disagree.
   by `all_hosts()` and application host patterns. Documentation links and scoped
   node/validator lists are excluded. It accepts `https` or `wss` with no explicit
   port, or `http`, `https`, `ws` and `wss` with any port on general loopback.
-  - Every request URL `erpc` builds is a constant, and a test runs each one
-    through it.
+  - Every ERPC request URL `erpc` builds is a constant, and a test runs each one
+    through it. The one non-ERPC URL read from the environment in CI is
+    `ACTIONS_ID_TOKEN_REQUEST_URL`, supplied by the GitHub Actions runner during
+    direct OIDC exchange in `erpc worker deploy` (`https` required, no userinfo,
+    redirects disabled, receiving only `ACTIONS_ID_TOKEN_REQUEST_TOKEN` to mint
+    an assertion for `https://user-api.erpc.global/v1/oauth/token`).
   - At runtime it is called before `erpc` opens a page in a browser: the
     issuer's verification page (which `erpc-auth` has already required to be an
     `https` URL on the issuer's own host, made of a narrow set of characters),
@@ -233,7 +237,10 @@ code as authoritative if the two ever disagree.
   (`.gitleaks.toml`). Read the script for what each rule actually matches.
 
 What this buys: ERPC endpoints are compile-time constants and are never read
-from configuration or environment variables, so a tampered configuration
+from configuration or environment variables (in CI, only the GitHub Actions
+runner's `ACTIONS_ID_TOKEN_REQUEST_URL` is read from the environment when
+requesting a GitHub OIDC assertion for
+`https://user-api.erpc.global/v1/oauth/token`), so a tampered configuration
 cannot redirect ERPC traffic, and a new destination cannot enter the source
 unreviewed. What it does not buy: this is not an egress sandbox, and it does
 not constrain what a malicious dependency does at runtime.
@@ -246,7 +253,7 @@ services listed below.
 | Host | Purpose | Credentials that may be sent |
 |---|---|---|
 | `auth-api.erpc.global` | OAuth device flow: issue, refresh, revoke; its verification page is opened in the browser | the device code, and the refresh token to the token and revoke endpoints only; never the access token |
-| `user-api.erpc.global` | ERPC account API | auth-api access token only |
+| `user-api.erpc.global` | ERPC account API, and OIDC token exchange (`/v1/oauth/token`) for `worker.deploy` federation rules | auth-api access token, or in CI the short-lived worker.deploy federated credential (erpcwif_) or the job's GitHub OIDC identity token to /v1/oauth/token only |
 | `mcp-user-api.erpc.global` | ERPC User MCP server, and the issuer of its own tokens | the device code, the MCP refresh token to the token and revoke endpoints, and the MCP access token; never the auth-api tokens |
 | `x402.erpc.global` | x402 payments and credit top-up | x402 billing session token and payment headers only; never auth-api/MCP tokens, never ERPC API keys |
 | `edge.erpc.global`, `eth.erpc.global` | Shared Solana and Ethereum RPC and WebSocket subscriptions | RPC API key for the signed-in account |

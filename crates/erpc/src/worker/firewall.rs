@@ -709,6 +709,27 @@ pub(crate) fn sync(
     ask: Ask<'_>,
     say: &Say,
 ) -> Result<Synced, CliError> {
+    sync_preserving_ssh(server, m, env_name, env, me, ask, say, false)
+}
+
+/// [`sync`], leaving the server's live SSH allowlist (`inet erpc_ssh`)
+/// untouched when `preserve_ssh` is `true` (federated CI `worker.deploy`
+/// deploys, which must neither persist an ephemeral CI runner IP on the server
+/// nor mutate the ERPC account's `ssh_allow` list).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shares sync's inputs plus the federation SSH-preservation flag"
+)]
+pub(crate) fn sync_preserving_ssh(
+    server: &dyn Server,
+    m: &Manifest,
+    env_name: &str,
+    env: &Env,
+    me: Option<IpAddr>,
+    ask: Ask<'_>,
+    say: &Say,
+    preserve_ssh: bool,
+) -> Result<Synced, CliError> {
     // The account's lists are not held to erpc.toml's checks where they
     // are written: checked before anything ([`account_lists_usable`]), and
     // again here, before the firewall is changed. Entries erpc does not
@@ -716,16 +737,25 @@ pub(crate) fn sync(
     if env.account {
         account_lists_usable(m, env, &Unread::default(), ask.scope)?;
     }
-    let ssh_allow = ssh_addresses(env, me, say, ask.scope)?;
-    say.line(&t!(
-        "worker_firewall.allowing_ssh",
-        addresses = ssh_allow
+    let ssh_allow = if preserve_ssh {
+        env.firewall
+            .ssh_allow
             .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
-    ));
-    server.allow_ssh(ssh_allow.clone())?;
+            .map(erpc_worker::net::Cidr::address)
+            .collect()
+    } else {
+        let addresses = ssh_addresses(env, me, say, ask.scope)?;
+        say.line(&t!(
+            "worker_firewall.allowing_ssh",
+            addresses = addresses
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        server.allow_ssh(addresses.clone())?;
+        addresses
+    };
     // The app's port, or its WAF's: the app's own is never opened then.
     let wanted = Opening::for_app(m, env);
     let waf_port = m.waf.as_ref().map(|waf| waf.port);
@@ -762,11 +792,13 @@ pub(crate) fn sync(
     if let (Some(o), None) = (tcp_part(opening.as_ref()), waf_port) {
         say.line(&t!("worker_firewall.app_loopback", port = o.port));
     }
-    say.line(&if env.account {
-        t!("worker_firewall.lockout_note_account")
-    } else {
-        t!("worker_firewall.lockout_note")
-    });
+    if !preserve_ssh {
+        say.line(&if env.account {
+            t!("worker_firewall.lockout_note_account")
+        } else {
+            t!("worker_firewall.lockout_note")
+        });
+    }
     Ok(Synced {
         ssh_allow,
         wanted,
@@ -6103,5 +6135,64 @@ mod tests {
                 && !text.contains("user-api"),
             "the list does not say the UDP port is closed for want of a source"
         );
+    }
+
+    #[test]
+    fn sync_preserving_ssh_leaves_server_ssh_allowlist_untouched_on_federation() {
+        use super::{Ask, Server};
+
+        struct RecordingServer {
+            ssh_calls: std::cell::RefCell<Vec<Vec<IpAddr>>>,
+            apply_calls: std::cell::RefCell<usize>,
+        }
+        impl Server for RecordingServer {
+            fn allow_ssh(&self, addresses: Vec<IpAddr>) -> Result<(), CliError> {
+                self.ssh_calls.borrow_mut().push(addresses);
+                Ok(())
+            }
+            fn shown(&self) -> Result<Value, CliError> {
+                Ok(json!({ "openings": [], "waf": null }))
+            }
+            fn apply(&self, _: Option<Opening>) -> Result<(), CliError> {
+                *self.apply_calls.borrow_mut() += 1;
+                Ok(())
+            }
+            fn waf_apply(&self, _: &WafConfig) -> Result<Value, CliError> {
+                Ok(json!({ "ok": true }))
+            }
+            fn waf_remove(&self) -> Result<Value, CliError> {
+                Ok(json!({ "ok": true }))
+            }
+        }
+
+        let m = Manifest::parse("name = \"bot\"\nchain = \"solana\"\n[env.prod]\naccount = true\n")
+            .expect("manifest");
+        let mut env = Env {
+            account: true,
+            ..Env::default()
+        };
+        // Even with 16 existing SSH entries (ACCOUNT_SSH_MAX) and a different CI runner IP,
+        // `preserve_ssh = true` neither rejects at 17 nor calls `allow_ssh`, and also works when `ssh_allow` is empty.
+        for i in 1..=16_u8 {
+            env.firewall
+                .ssh_allow
+                .push(erpc_worker::net::Cidr::parse(&format!("198.51.100.{i}/32")).expect("cidr"));
+        }
+        let srv = RecordingServer {
+            ssh_calls: std::cell::RefCell::new(Vec::new()),
+            apply_calls: std::cell::RefCell::new(0),
+        };
+        let ask = Ask {
+            udp_any_source: false,
+            scope: " --env prod",
+        };
+        let runner_ip: IpAddr = "203.0.113.250".parse().expect("ip");
+        let synced =
+            super::sync_preserving_ssh(&srv, &m, "prod", &env, Some(runner_ip), ask, &QUIET, true)
+                .expect("federation sync succeeds without touching ssh");
+        assert!(srv.ssh_calls.borrow().is_empty());
+        assert_eq!(*srv.apply_calls.borrow(), 1);
+        assert_eq!(synced.ssh_allow.len(), 16);
+        assert!(!synced.ssh_allow.contains(&runner_ip));
     }
 }

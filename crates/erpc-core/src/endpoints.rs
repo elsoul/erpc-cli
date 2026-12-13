@@ -10,7 +10,7 @@
 //!    enter the repository without a reviewer seeing this file change.
 //! 2. [`ensure_service_url`] accepts the application hosts returned by
 //!    [`all_hosts`], excluding documentation and scoped node destinations.
-//!    Every request URL `erpc` builds is a constant, and tests check each one. At runtime
+//!    Every ERPC request URL `erpc` builds is a constant, and tests check each one. At runtime
 //!    it is called before a page is opened in a browser. Which hosts may
 //!    receive the access token, and which the refresh token, is much
 //!    narrower, and lives in `erpc-auth`'s allowlist.
@@ -22,8 +22,12 @@
 //! consulting this module; there is no egress sandbox here.
 //!
 //! **Not covered:** node endpoints the operator names themselves, such as
-//! `erpc check rpc --url`. Those are the user's own targets, validated by
-//! [`ensure_user_supplied_url`] for shape and scheme only.
+//! `erpc check rpc --url` (validated by [`ensure_user_supplied_url`] for shape
+//! and scheme only), and in CI the GitHub Actions runner's
+//! `ACTIONS_ID_TOKEN_REQUEST_URL` during direct OIDC exchange in
+//! `erpc worker deploy` (required to be `https` with no userinfo, redirects
+//! disabled, receiving only `ACTIONS_ID_TOKEN_REQUEST_TOKEN` to mint an
+//! assertion for `https://user-api.erpc.global/v1/oauth/token`).
 
 use std::fmt;
 

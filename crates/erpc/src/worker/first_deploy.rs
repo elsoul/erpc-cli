@@ -122,11 +122,22 @@ enum Way {
 /// Which way the deploy of environment `env` (`None`: `erpc.toml` has no
 /// table for it) goes, asked as `at` asks, under `--json` or not, at a
 /// terminal or not.
+fn without_access(env: &Env) -> Env {
+    Env {
+        access: None,
+        ..env.clone()
+    }
+}
+
 fn way(env: Option<&Env>, at: &Where, (json, terminal): (bool, bool)) -> Way {
-    match env {
-        Some(env) if *env == crate::worker::EnvRecord::kept_in_account() => return Way::Resume,
-        Some(env) if *env != Env::default() => return Way::AsBefore,
-        _ => {}
+    if let Some(env) = env {
+        let stripped = without_access(env);
+        if stripped == crate::worker::EnvRecord::kept_in_account() {
+            return Way::Resume;
+        }
+        if stripped != Env::default() {
+            return Way::AsBefore;
+        }
     }
     // Where it goes, or where it is kept, is named.
     if at.host.is_some() || at.vps.is_some() || at.inline || at.vault.is_some() {
@@ -210,19 +221,27 @@ fn keep_in_account(path: &Path, app: &App, name: &str) -> Result<(), CliError> {
     let env = app.env.as_str();
     let now = Manifest::load(path).map_err(|e| failed(e.to_string()))?;
     let unwritten = |error: String| failed(t!("worker_first_deploy.not_written", env, error));
-    match now.env.get(env) {
-        Some(e) if *e == crate::worker::EnvRecord::kept_in_account() => return Ok(()),
-        Some(e) if *e != Env::default() => {
+    let existing_access = match now.env.get(env) {
+        Some(e) if without_access(e) == crate::worker::EnvRecord::kept_in_account() => {
+            return Ok(());
+        }
+        Some(e) if without_access(e) != Env::default() => {
             return Err(unwritten(t!("worker_first_deploy.file_changed", env)));
         }
-        _ => {}
-    }
+        Some(e) => e.access.clone(),
+        None => None,
+    };
+    let saved = Env {
+        account: true,
+        access: existing_access,
+        ..Env::default()
+    };
     crate::worker::EnvRecord {
         path,
         app: name,
         env,
     }
-    .save(&crate::worker::EnvRecord::kept_in_account(), None)
+    .save(&saved, None)
     .map_err(unwritten)
 }
 
@@ -2795,6 +2814,61 @@ mod tests {
             !kept::kept_there(&Manifest::load(&path).expect("reads"), "prod"),
             "left as it was"
         );
+    }
+
+    #[tokio::test]
+    async fn first_deploy_supports_top_level_and_per_env_access_policies() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("erpc.toml");
+        let app = App::at(dir.path(), "prod");
+
+        // 1. Brand-new app with top-level `[access]` and `[env.prod.access]` override,
+        //    before `account = true` is written: `way` chooses `Way::New`,
+        //    `keep_in_account` writes `account = true` while preserving `[env.prod.access]`,
+        //    and after writing `account = true`, `way` chooses `Way::Resume`.
+        let with_env_access = "name = \"bot\"\nchain = \"solana\"\n\
+            [run]\nport = 3000\nrequires = [\"ANTHROPIC_AUTH_TOKEN\", \"ERPC_API_KEY\"]\n\
+            [access]\nai = true\nai_monthly_cap_tokens = 1000000\nrpc = true\n\
+            [env.prod.access]\nai_monthly_cap_tokens = 2500000\n";
+        std::fs::write(&path, with_env_access).expect("written");
+        let m_before = Manifest::load(&path).expect("parses");
+        assert_eq!(
+            way(m_before.env.get("prod"), &Where::default(), (false, true)),
+            Way::New { asked: false }
+        );
+
+        let mut fake = Fake::new(&dir, with_env_access);
+        fake.free = Some(vec![(2, "vps-2")]);
+        let next = first_with(
+            &fake,
+            &app,
+            (&Where::default(), true),
+            &m_before,
+            (false, true),
+        )
+        .await
+        .expect("first deploy provisions account server for [access] app");
+        assert_eq!(next.first, First::Started);
+
+        let m_after = Manifest::load(&path).expect("reloads");
+        assert!(kept::kept_there(&m_after, "prod"));
+        assert_eq!(
+            m_after
+                .env
+                .get("prod")
+                .and_then(|e| e.access.as_ref())
+                .and_then(|a| a.ai_monthly_cap_tokens),
+            Some(2_500_000),
+            "keep_in_account preserved [env.prod.access]"
+        );
+        assert_eq!(
+            way(m_after.env.get("prod"), &Where::default(), (false, true)),
+            Way::Resume
+        );
+        // Calling keep_in_account again on `account = true` + `[env.prod.access]` is a no-op.
+        let text_before = std::fs::read_to_string(&path).expect("read");
+        keep_in_account(&path, &app, "bot").expect("idempotent with [env.prod.access]");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), text_before);
     }
 
     #[test]

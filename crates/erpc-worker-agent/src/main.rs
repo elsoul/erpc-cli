@@ -137,6 +137,9 @@ pub(crate) enum Verb {
     Status,
     /// Hand over the key and the secrets: one JSON object on standard input.
     Unlock,
+    /// Update or remove named secrets in memory without touching the key or
+    /// other secrets: one JSON object on standard input.
+    PatchSecrets,
     /// Forget the key and the secrets, and stop the app.
     Lock,
     /// Run the app, and keep it running.
@@ -233,4 +236,30 @@ fn run(command: Command) -> ExitCode {
 fn run(_command: Command) -> ExitCode {
     eprintln!("erpc-worker-agent runs on Linux servers only");
     ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser as _;
+
+    use super::{Cli, Command, Verb};
+
+    #[test]
+    fn cli_parses_patch_secrets_verb() {
+        let cli = Cli::try_parse_from([
+            "erpc-worker-agent",
+            "ctl",
+            "--id",
+            "bot-prod",
+            "patch-secrets",
+        ])
+        .expect("parses ctl patch-secrets");
+        assert!(matches!(
+            cli.command,
+            Command::Ctl {
+                ref place,
+                verb: Verb::PatchSecrets
+            } if place.id == "bot-prod"
+        ));
+    }
 }

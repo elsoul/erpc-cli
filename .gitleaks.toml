@@ -95,6 +95,18 @@ regex = '''erpcsk_[a-z2-7]{16}'''
 keywords = ["erpcsk_"]
 
 [[rules]]
+id = "erpc-account-access-token"
+description = "ERPC account access token"
+regex = '''\berpcat_[A-Za-z0-9_-]{43}\b'''
+keywords = ["erpcat_"]
+
+[[rules]]
+id = "erpc-wif-credential"
+description = "ERPC workload identity federation credential"
+regex = '''\berpcwif_[A-Za-z0-9_-]{43}\b'''
+keywords = ["erpcwif_"]
+
+[[rules]]
 id = "crates-io-token"
 description = "crates.io API token"
 regex = '''cio[A-Za-z0-9]{32,}'''

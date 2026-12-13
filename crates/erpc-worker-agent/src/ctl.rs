@@ -73,6 +73,7 @@ pub(crate) fn run(id: &str, dir: &Path, socket: &Path, verb: &Verb) -> ExitCode 
         Verb::WafRemove => locked(dir, || wafctl::remove(&wafctl::Host::server(), id)),
         Verb::Status => status(id, dir, socket),
         Verb::Unlock => unlock(socket),
+        Verb::PatchSecrets => apply_patch(socket),
         Verb::Lock => forward(socket, r#"{"op":"lock"}"#),
         Verb::Start => forward(socket, r#"{"op":"start"}"#),
         Verb::Stop => forward(socket, r#"{"op":"stop"}"#),
@@ -157,6 +158,25 @@ fn unlock(socket: &Path) -> Result<Value, String> {
     let body = line.trim_ascii();
     if !body.starts_with(br#"{"op":"unlock""#) || body.contains(&b'\n') {
         return Err("standard input is not one unlock request".to_owned());
+    }
+    let reply = ask(socket, body)?;
+    serde_json::to_value(&reply).map_err(|e| e.to_string())
+}
+
+/// Reads a `patch-secrets` request from standard input into one wiped buffer
+/// and forwards it to the agent socket without parsing or retaining copies.
+fn apply_patch(socket: &Path) -> Result<Value, String> {
+    apply_patch_from(&mut std::io::stdin().lock(), socket)
+}
+
+fn apply_patch_from(from: &mut impl std::io::Read, socket: &Path) -> Result<Value, String> {
+    #[allow(clippy::cast_possible_truncation, reason = "256 KiB")]
+    let line = crate::wiped::read(from, MAX_UNLOCK as usize, false)
+        .map_err(|e| format!("could not read standard input: {e}"))?
+        .ok_or("the patch-secrets request on standard input is too long")?;
+    let body = line.trim_ascii();
+    if !body.starts_with(br#"{"op":"patch-secrets""#) || body.contains(&b'\n') {
+        return Err("standard input is not one patch-secrets request".to_owned());
     }
     let reply = ask(socket, body)?;
     serde_json::to_value(&reply).map_err(|e| e.to_string())
@@ -1424,6 +1444,7 @@ mod tests {
             healthy: false,
             wanted: true,
             key_held: true,
+            held_pubkeys: Vec::new(),
             secrets_held: Vec::new(),
             release: None,
             pid: None,
@@ -1646,5 +1667,46 @@ mod tests {
         assert_eq!(answer["ok"], true, "{answer}");
         assert_eq!(super::pointed(&dir, "current").as_deref(), Some(TWO));
         assert_eq!(super::pointed(&dir, "previous").as_deref(), Some(ONE));
+    }
+
+    #[test]
+    fn patch_secrets_forwards_single_wiped_line_and_refuses_other_shapes() {
+        use std::os::unix::net::UnixListener;
+        let tmp = tempfile::tempdir().expect("tmp");
+        let socket = tmp.path().join("agent.sock");
+        let listener = UnixListener::bind(&socket).expect("bind");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut got = String::new();
+            std::io::BufReader::new(&stream)
+                .read_line(&mut got)
+                .expect("read");
+            stream
+                .write_all(br#"{"ok":true,"error":null,"status":null}"#)
+                .expect("write");
+            stream.write_all(b"\n").expect("nl");
+            got
+        });
+        let input = br#"{"op":"patch-secrets","set":{"ERPC_API_KEY":"k1"},"unset":[]}"#;
+        let answer = super::apply_patch_from(&mut &input[..], &socket).expect("forwarded");
+        assert_eq!(answer["ok"], true);
+        let received = server.join().expect("server");
+        assert_eq!(
+            received.trim(),
+            r#"{"op":"patch-secrets","set":{"ERPC_API_KEY":"k1"},"unset":[]}"#
+        );
+
+        assert!(
+            super::apply_patch_from(&mut &br#"{"op":"unlock"}"#[..], &socket).is_err(),
+            "wrong op refused"
+        );
+        assert!(
+            super::apply_patch_from(
+                &mut &b"{\"op\":\"patch-secrets\"}\n{\"op\":\"lock\"}"[..],
+                &socket,
+            )
+            .is_err(),
+            "two lines refused"
+        );
     }
 }

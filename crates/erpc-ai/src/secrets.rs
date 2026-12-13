@@ -124,9 +124,9 @@
 //!    between the first `:` and the last `@` of the authority. The
 //!    authority ends at a space, `/`, `?`, `#`, a quote, `<` or `>`.
 //! 7. **A token with a known prefix.** A run of `A–Z a–z 0–9 _ -` that
-//!    starts with `ghp_`, `gho_`, `ghu_`, `ghs_`, `github_pat_`, `glpat-`,
-//!    `sk-`, `sk_live_`, `rk_live_`, `xoxb-`, `xoxp-` or `AKIA`, with 16
-//!    or more characters after the prefix.
+//!    starts with `erpcat_`, `erpcwif_`, `ghp_`, `gho_`, `ghu_`, `ghs_`,
+//!    `github_pat_`, `glpat-`, `sk-`, `sk_live_`, `rk_live_`, `xoxb-`,
+//!    `xoxp-` or `AKIA`, with 16 or more characters after the prefix.
 //! 8. **A UUID.** 8-4-4-4-12 hex digits, with no letter or digit right
 //!    before or after. This is what ERPC API keys are.
 //! 9. **The parameters masked before this filter.** After `api-key=`,
@@ -1151,7 +1151,9 @@ fn uuid_spans(text: &str) -> Vec<(usize, usize)> {
 }
 
 /// Prefixes that well-known services put on their secret tokens.
-const TOKEN_PREFIXES: [&str; 12] = [
+const TOKEN_PREFIXES: [&str; 14] = [
+    "erpcat_",
+    "erpcwif_",
     "ghp_",
     "gho_",
     "ghu_",
@@ -1594,6 +1596,14 @@ mod tests {
             ),
             (
                 format!("t {}{} x", "ghp_", "a1".repeat(18)),
+                format!("t {MASK} x"),
+            ),
+            (
+                format!("t {}{} x", "erpcat_", "a1".repeat(22)),
+                format!("t {MASK} x"),
+            ),
+            (
+                format!("t {}{} x", "erpcwif_", "b2".repeat(22)),
                 format!("t {MASK} x"),
             ),
             (

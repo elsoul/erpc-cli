@@ -85,7 +85,7 @@ struct Supervisor {
     dir: PathBuf,
     state_dir: PathBuf,
     secrets: BTreeMap<String, Zeroizing<String>>,
-    key: Option<Zeroizing<[u8; 64]>>,
+    keys: BTreeMap<String, Zeroizing<[u8; 64]>>,
     wanted: bool,
     running: Option<Running>,
     restarts: u32,
@@ -93,6 +93,16 @@ struct Supervisor {
     next_start: Option<Instant>,
     pause: Duration,
     reason: Option<String>,
+}
+
+fn parse_held_key(bytes: &[u8]) -> Result<(String, Zeroizing<[u8; 64]>), String> {
+    let mut held = Zeroizing::new([0_u8; 64]);
+    if bytes.len() != held.len() {
+        return Err(format!("a key is 64 bytes, not {}", bytes.len()));
+    }
+    held.copy_from_slice(bytes);
+    let pubkey = server::base58_pubkey(&held[32..]);
+    Ok((pubkey, held))
 }
 
 /// Runs the worker until SIGTERM or SIGINT.
@@ -113,7 +123,7 @@ pub(crate) fn run(dir: &Path, socket: &Path, state_dir: &Path) -> Result<(), Str
         dir: dir.to_owned(),
         state_dir: state_dir.to_owned(),
         secrets: BTreeMap::new(),
-        key: None,
+        keys: BTreeMap::new(),
         wanted: std::fs::read_to_string(server::wanted_file(state_dir))
             .is_ok_and(|w| w.trim() == "1"),
         running: None,
@@ -233,26 +243,51 @@ impl Supervisor {
         match request {
             Request::Status {} => Ok(()),
             Request::Unlock { secrets, key } => {
-                let key = match key {
-                    Some(bytes) => {
-                        let mut held = Zeroizing::new([0_u8; 64]);
-                        if bytes.len() != held.len() {
-                            return Err(format!("a key is 64 bytes, not {}", bytes.len()));
-                        }
-                        held.copy_from_slice(&bytes);
-                        Some(held)
-                    }
+                let parsed = match key {
+                    Some(bytes) => Some(parse_held_key(&bytes)?),
                     None => None,
                 };
                 self.secrets = secrets;
-                self.key = key;
+                self.keys.clear();
+                if let Some((pubkey, held)) = parsed {
+                    self.keys.insert(pubkey, held);
+                }
                 self.reason = None;
                 say(&format!(
                     "unlocked: key {}, {} secret(s)",
-                    if self.key.is_some() {
-                        "held"
-                    } else {
+                    if self.keys.is_empty() {
                         "not given"
+                    } else {
+                        "held"
+                    },
+                    self.secrets.len()
+                ));
+                if self.wanted && self.running.is_none() {
+                    self.next_start = None;
+                }
+                Ok(())
+            }
+            Request::PatchSecrets { set, unset, key } => {
+                let parsed = match key {
+                    Some(bytes) => Some(parse_held_key(&bytes)?),
+                    None => None,
+                };
+                if let Some((pubkey, held)) = parsed {
+                    self.keys.insert(pubkey, held);
+                }
+                for name in &unset {
+                    self.secrets.remove(name);
+                }
+                for (name, value) in set {
+                    self.secrets.insert(name, value);
+                }
+                self.reason = None;
+                say(&format!(
+                    "patched secrets: key {}, {} secret(s)",
+                    if self.keys.is_empty() {
+                        "not given"
+                    } else {
+                        "held"
                     },
                     self.secrets.len()
                 ));
@@ -269,7 +304,7 @@ impl Supervisor {
                 self.want(false);
                 self.stop_app();
                 self.secrets.clear();
-                self.key = None;
+                self.keys.clear();
                 say("locked: the key and the secrets are forgotten");
                 Ok(())
             }
@@ -361,7 +396,9 @@ impl Supervisor {
 
     /// Why the app cannot start now, when it cannot.
     fn missing(&self, launch: &Launch) -> Option<String> {
-        if launch.pubkey.is_some() && self.key.is_none() {
+        if let Some(pubkey) = &launch.pubkey
+            && !self.keys.contains_key(pubkey)
+        {
             return Some("locked: the trading key has not been handed over".to_owned());
         }
         let absent: Vec<&str> = launch
@@ -411,8 +448,13 @@ impl Supervisor {
             .env("HOME", &self.state_dir)
             .env("LANG", "C.UTF-8")
             .env("ERPC_WORKER_STATE_DIR", &self.state_dir)
+            .envs(
+                self.secrets
+                    .iter()
+                    .filter(|(k, _)| launch.secrets.iter().any(|s| s == *k))
+                    .map(|(k, v)| (k, v.as_str())),
+            )
             .envs(&launch.vars)
-            .envs(self.secrets.iter().map(|(k, v)| (k, v.as_str())))
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
         if let Some(pubkey) = &launch.pubkey {
@@ -430,8 +472,8 @@ impl Supervisor {
                 return false;
             }
         };
-        if launch.pubkey.is_some() {
-            let handed = match (child.stdin.take(), &self.key) {
+        if let Some(pubkey) = &launch.pubkey {
+            let handed = match (child.stdin.take(), self.keys.get(pubkey)) {
                 (Some(mut pipe), Some(key)) => pipe.write_all(&key[..]).is_ok(),
                 _ => false,
             };
@@ -497,7 +539,8 @@ impl Supervisor {
             state: state.to_owned(),
             healthy: self.running.as_ref().is_some_and(|r| r.healthy),
             wanted: self.wanted,
-            key_held: self.key.is_some(),
+            key_held: !self.keys.is_empty(),
+            held_pubkeys: self.keys.keys().cloned().collect(),
             secrets_held: self.secrets.keys().cloned().collect(),
             release: self.running.as_ref().map(|r| r.release.clone()),
             pid: self.running.as_ref().map(|r| r.child.id()),
@@ -554,7 +597,7 @@ mod tests {
             dir: root.join("worker"),
             state_dir,
             secrets: std::collections::BTreeMap::new(),
-            key: None,
+            keys: std::collections::BTreeMap::new(),
             wanted: false,
             running: None,
             restarts: 0,
@@ -583,7 +626,7 @@ mod tests {
         assert_eq!(wanted().trim(), "0", "and stays so after a restart");
         worker.tick();
         assert!(worker.running.is_none());
-        assert!(worker.key.is_none() && worker.secrets.is_empty());
+        assert!(worker.keys.is_empty() && worker.secrets.is_empty());
     }
 
     /// The agent writes the file and root's `ctl` reads a neighbour's. If
@@ -717,5 +760,283 @@ mod tests {
             let refused = asked.expect_err("refused");
             assert!(refused.contains("only root"), "{refused}");
         }
+    }
+
+    #[test]
+    fn patch_secrets_preserves_key_and_other_secrets_without_logging_names_or_values() {
+        use std::collections::BTreeMap;
+        use std::time::{Duration, Instant};
+
+        use erpc_worker::server::Request;
+        use zeroize::Zeroizing;
+
+        SAID.with_borrow_mut(Vec::clear);
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut worker = wanted_worker(tmp.path());
+        worker
+            .handle(Request::Unlock {
+                secrets: BTreeMap::from([
+                    (
+                        "CUSTOM_SECRET".to_owned(),
+                        Zeroizing::new("keep-me".to_owned()),
+                    ),
+                    (
+                        "ERPC_API_KEY".to_owned(),
+                        Zeroizing::new("old-rpc".to_owned()),
+                    ),
+                    (
+                        "ERPC_AI_TOKEN".to_owned(),
+                        Zeroizing::new("old-ai".to_owned()),
+                    ),
+                ]),
+                key: Some(Zeroizing::new(vec![7_u8; 64])),
+            })
+            .expect("unlock");
+        worker.reason = Some("locked".to_owned());
+        worker.next_start = Some(Instant::now() + Duration::from_secs(30));
+
+        worker
+            .handle(Request::PatchSecrets {
+                set: BTreeMap::from([(
+                    "ERPC_API_KEY".to_owned(),
+                    Zeroizing::new("fresh-rpc-secret".to_owned()),
+                )]),
+                unset: vec!["ERPC_AI_TOKEN".to_owned()],
+                key: None,
+            })
+            .expect("patch-secrets");
+
+        let expected_pk = erpc_worker::server::base58_pubkey(&[7_u8; 32]);
+        assert_eq!(worker.keys.get(&expected_pk).map(|k| k[0]), Some(7));
+        assert_eq!(worker.status().held_pubkeys, vec![expected_pk]);
+        assert_eq!(worker.secrets.len(), 2);
+        assert_eq!(
+            worker.secrets.get("CUSTOM_SECRET"),
+            Some(&Zeroizing::new("keep-me".to_owned()))
+        );
+        assert_eq!(
+            worker.secrets.get("ERPC_API_KEY"),
+            Some(&Zeroizing::new("fresh-rpc-secret".to_owned()))
+        );
+        assert!(!worker.secrets.contains_key("ERPC_AI_TOKEN"));
+        assert_eq!(worker.reason, None);
+        assert!(worker.next_start.is_none());
+
+        let logs = SAID.with_borrow(Clone::clone);
+        assert!(
+            logs.iter()
+                .any(|l| l == "patched secrets: key held, 2 secret(s)"),
+            "{logs:?}"
+        );
+        for forbidden in [
+            "CUSTOM_SECRET",
+            "ERPC_API_KEY",
+            "ERPC_AI_TOKEN",
+            "fresh-rpc-secret",
+        ] {
+            assert!(
+                logs.iter().all(|l| !l.contains(forbidden)),
+                "log leaked {forbidden}: {logs:?}"
+            );
+        }
+    }
+
+    fn stage_and_run(
+        worker: &mut super::Supervisor,
+        id: &str,
+        script: &str,
+        vars: std::collections::BTreeMap<String, String>,
+        secrets: Vec<String>,
+        pubkey: Option<String>,
+    ) -> String {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use erpc_worker::server::{self, Health, Launch};
+
+        let dir = worker.dir.join("releases").join(id);
+        std::fs::create_dir_all(&dir).expect("release dir");
+        let app = dir.join("app");
+        std::fs::write(&app, script).expect("script");
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let launch = Launch {
+            format: server::LAUNCH_FORMAT,
+            bin: "app".to_owned(),
+            args: Vec::new(),
+            vars,
+            secrets,
+            pubkey,
+            health: Health {
+                http: None,
+                timeout_secs: 5,
+            },
+            keep_releases: 2,
+        };
+        std::fs::write(
+            dir.join(server::LAUNCH_FILE),
+            serde_json::to_vec(&launch).expect("json"),
+        )
+        .expect("write launch");
+        let current = worker.dir.join("current");
+        let _ = std::fs::remove_file(&current);
+        std::os::unix::fs::symlink(&dir, &current).expect("current symlink");
+        assert!(worker.start_app(), "{id} started");
+        let mut child = worker.running.take().expect("running child").child;
+        let _ = child.wait();
+        std::fs::read_to_string(worker.state_dir.join("env.out")).expect("read env.out")
+    }
+
+    #[test]
+    fn start_app_passes_only_launch_secrets_and_lets_launch_vars_override_retained_secrets() {
+        use std::collections::BTreeMap;
+
+        use erpc_worker::server::Request;
+        use zeroize::Zeroizing;
+
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut worker = wanted_worker(tmp.path());
+        worker
+            .handle(Request::Unlock {
+                secrets: BTreeMap::from([
+                    (
+                        "ERPC_API_KEY".to_owned(),
+                        Zeroizing::new("minted-key".to_owned()),
+                    ),
+                    (
+                        "SOLANA_RPC_ENDPOINT".to_owned(),
+                        Zeroizing::new("https://edge.erpc.global/?api-key=minted-key".to_owned()),
+                    ),
+                    (
+                        "ERPC_AI_TOKEN".to_owned(),
+                        Zeroizing::new("retained-r1-ai".to_owned()),
+                    ),
+                    (
+                        "SHARED_KEY".to_owned(),
+                        Zeroizing::new("secret-value".to_owned()),
+                    ),
+                ]),
+                key: None,
+            })
+            .expect("unlock");
+
+        let dump_script = "#!/bin/sh\n\
+            printf 'API=%s\\nRPC=%s\\nAI=%s\\nSHARED=%s\\n' \
+            \"${ERPC_API_KEY:-NONE}\" \"${SOLANA_RPC_ENDPOINT:-NONE}\" \
+            \"${ERPC_AI_TOKEN:-NONE}\" \"${SHARED_KEY:-NONE}\" \
+            > \"$ERPC_WORKER_STATE_DIR/env.out\"\n\
+            exit 0\n";
+
+        let out_r2 = stage_and_run(
+            &mut worker,
+            "20261213T100000Z-22222222",
+            dump_script,
+            BTreeMap::from([
+                (
+                    "SOLANA_RPC_ENDPOINT".to_owned(),
+                    "override-rpc-endpoint".to_owned(),
+                ),
+                ("SHARED_KEY".to_owned(), "var-wins".to_owned()),
+            ]),
+            vec!["ERPC_API_KEY".to_owned(), "SHARED_KEY".to_owned()],
+            None,
+        );
+        assert_eq!(
+            out_r2,
+            "API=minted-key\nRPC=override-rpc-endpoint\nAI=NONE\nSHARED=var-wins\n"
+        );
+
+        let out_r1 = stage_and_run(
+            &mut worker,
+            "20261213T090000Z-11111111",
+            dump_script,
+            BTreeMap::new(),
+            vec![
+                "ERPC_AI_TOKEN".to_owned(),
+                "ERPC_API_KEY".to_owned(),
+                "SOLANA_RPC_ENDPOINT".to_owned(),
+            ],
+            None,
+        );
+        assert_eq!(
+            out_r1,
+            "API=minted-key\nRPC=https://edge.erpc.global/?api-key=minted-key\nAI=retained-r1-ai\nSHARED=NONE\n"
+        );
+    }
+
+    #[test]
+    fn patch_secrets_stages_key_by_pubkey_for_new_release_and_rollback_until_unlock_prunes() {
+        use std::collections::BTreeMap;
+
+        use erpc_worker::server::{self, Request};
+        use zeroize::Zeroizing;
+
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut worker = wanted_worker(tmp.path());
+
+        let mut key_a = vec![11_u8; 64];
+        key_a[..32].fill(65); // 'A'
+        let pk_a = server::base58_pubkey(&key_a[32..]);
+
+        let mut key_b = vec![22_u8; 64];
+        key_b[..32].fill(66); // 'B'
+        let pk_b = server::base58_pubkey(&key_b[32..]);
+
+        worker
+            .handle(Request::Unlock {
+                secrets: BTreeMap::from([(
+                    "ERPC_AI_TOKEN".to_owned(),
+                    Zeroizing::new("r1-ai".to_owned()),
+                )]),
+                key: Some(Zeroizing::new(key_a)),
+            })
+            .expect("unlock key A");
+
+        // Stage Key B alongside Key A via PatchSecrets before activating R2.
+        worker
+            .handle(Request::PatchSecrets {
+                set: BTreeMap::new(),
+                unset: Vec::new(),
+                key: Some(Zeroizing::new(key_b.clone())),
+            })
+            .expect("stage key B");
+        assert_eq!(worker.keys.len(), 2);
+
+        let key_script = "#!/bin/sh\n\
+            seed=$(dd bs=1 count=1 2>/dev/null)\n\
+            printf 'PK=%s\\nSEED=%s\\nAI=%s\\n' \
+            \"${ERPC_WORKER_PUBKEY:-NONE}\" \"$seed\" \"${ERPC_AI_TOKEN:-NONE}\" \
+            > \"$ERPC_WORKER_STATE_DIR/env.out\"\n\
+            exit 0\n";
+
+        // R2 requests Pubkey B (no AI secret): receives Key B ('B') and AI=NONE.
+        let out_r2 = stage_and_run(
+            &mut worker,
+            "20261213T110000Z-33333333",
+            key_script,
+            BTreeMap::new(),
+            Vec::new(),
+            Some(pk_b.clone()),
+        );
+        assert_eq!(out_r2, format!("PK={pk_b}\nSEED=B\nAI=NONE\n"));
+
+        // Rollback to R1 (Pubkey A + ERPC_AI_TOKEN): still receives Key A ('A') and r1-ai!
+        let out_r1 = stage_and_run(
+            &mut worker,
+            "20261213T103000Z-22221111",
+            key_script,
+            BTreeMap::new(),
+            vec!["ERPC_AI_TOKEN".to_owned()],
+            Some(pk_a),
+        );
+        assert!(out_r1.ends_with("\nSEED=A\nAI=r1-ai\n"), "{out_r1}");
+
+        // Post-activate Unlock with Key B prunes Key A and retired secrets.
+        worker
+            .handle(Request::Unlock {
+                secrets: BTreeMap::new(),
+                key: Some(Zeroizing::new(key_b)),
+            })
+            .expect("prune unlock");
+        assert_eq!(worker.status().held_pubkeys, vec![pk_b]);
+        assert!(worker.secrets.is_empty());
     }
 }

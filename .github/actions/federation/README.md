@@ -3,18 +3,29 @@ SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# ERPC AI federation Action
+# ERPC federation Action
 
-This Action gives a GitHub Actions job a short-lived credential for ERPC AI.
-No secret is stored anywhere: the job proves who it is with the identity
-token GitHub issues to it, and ERPC AI answers with a credential for one
-federation rule.
+This Action gives a GitHub Actions job a short-lived ERPC credential
+(`erpcwif_`) for ERPC AI (`ai.messages`, the default) or for deploying an ERPC
+Worker environment (`worker.deploy`). No secret is stored anywhere: the job
+proves who it is with the identity token GitHub issues to it, and ERPC answers
+with a credential bound to one federation rule.
 
-The Action asks GitHub for the job's identity token with the audience
-`https://ai.erpc.global`, exchanges it at
-`https://ai.erpc.global/v1/oauth/token` under the rule you name, and exports
-the credential to the steps after it. Both addresses are constants inside the
-Action: to choose them, it reads no input, environment variable or argument.
+The optional `scope` input selects one of two closed targets compiled into the
+Action:
+- `ai.messages` (default): asks GitHub for an identity token with audience
+  `https://ai.erpc.global`, exchanges it at
+  `https://ai.erpc.global/v1/oauth/token`, and exports `ANTHROPIC_BASE_URL`,
+  `ANTHROPIC_AUTH_TOKEN` and `ERPC_AI_TOKEN`.
+- `worker.deploy`: asks GitHub for an identity token with audience
+  `https://user-api.erpc.global`, exchanges it at
+  `https://user-api.erpc.global/v1/oauth/token`, and exports
+  `ERPC_WORKER_DEPLOY_TOKEN` for `erpc worker deploy`.
+
+Every target's audience, exchange URL and base URL are constants inside the
+Action: `scope` only selects between those two entries, and the Action reads no
+URL, host or endpoint override from any input, environment variable or
+argument.
 
 This is a source gate, not a sandbox. Node reads `NODE_OPTIONS` from the
 step's environment, and its `--import` option can load code that replaces
@@ -74,6 +85,14 @@ hold the credential are masked; `ANTHROPIC_BASE_URL` is a constant, and is not:
 | `ANTHROPIC_AUTH_TOKEN` | the credential, which is what the Anthropic SDKs read |
 | `ERPC_AI_TOKEN` | the same credential, for the job's own calls to ERPC AI |
 
+When `scope: worker.deploy` is passed, the Action requests an identity token
+for audience `https://user-api.erpc.global`, exchanges it at
+`https://user-api.erpc.global/v1/oauth/token`, and exports:
+
+| Variable | Value |
+| --- | --- |
+| `ERPC_WORKER_DEPLOY_TOKEN` | the masked `erpcwif_...` credential consumed in memory by `erpc worker deploy` |
+
 The step's outputs carry no secret:
 
 | Output | Value |
@@ -91,10 +110,14 @@ read it, so run only steps you trust in a job that has it.
 The Action stops, with one `::error::` line that says what to change, before
 any request when:
 
-- `ANTHROPIC_API_KEY` is set in its environment, with any value, empty
-  included;
-- `ANTHROPIC_BASE_URL` is set to anything but `https://ai.erpc.global`, or
-  `ANTHROPIC_AUTH_TOKEN` is set to anything but an ERPC AI credential;
+- when `scope` is `ai.messages` (the default): `ANTHROPIC_API_KEY` is set in its
+  environment, with any value, empty included; or `ANTHROPIC_BASE_URL` is set to
+  anything but `https://ai.erpc.global`, or `ANTHROPIC_AUTH_TOKEN` is set to
+  anything but an ERPC AI credential;
+- when `scope` is `worker.deploy`: `ERPC_WORKER_DEPLOY_TOKEN` is already set in
+  its environment to anything other than a valid `erpcwif_` credential (`ANTHROPIC_*`
+  variables are neither read nor modified);
+- `scope` is anything other than `ai.messages` or `worker.deploy`;
 - `rule-id` is not an `erpcfr_` id, or `account-id` is not a decimal number up
   to 2147483647;
 - the job has no identity token to ask for, because it lacks

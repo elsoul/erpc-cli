@@ -502,6 +502,35 @@ run every command. A new environment becomes one when `erpc login` keeps the ses
 `erpc worker list` also shows worker items in the login vault that no app here names. In such an
 app, keys in the keychain or the keystore cannot be read elsewhere: suggest 1Password for them.
 
+## Account environments, `[access]` and GitHub Actions deploys
+
+An environment with `account = true` keeps its server facts, lines and `[access]` policy in the
+ERPC account instead of `erpc.toml`:
+
+- **Minted `[access]` credentials:** adding `[access]` (`ai = true` with
+  `ai_monthly_cap_tokens = <tokens>`, `rpc = true`, or per-environment `[env.<name>.access]`)
+  lets `erpc worker deploy` and `erpc worker start` mint and rotate `ANTHROPIC_AUTH_TOKEN`,
+  `ERPC_AI_TOKEN`, `ANTHROPIC_BASE_URL`, `ERPC_API_KEY` and `SOLANA_RPC_ENDPOINT` in memory
+  without keeping static keys in `[secrets]` (which must not duplicate those key names, though
+  `[vars]` may override `ANTHROPIC_BASE_URL` or `SOLANA_RPC_ENDPOINT`). After a server reboot the
+  worker comes up `locked` until `erpc worker start` or `erpc worker deploy` mints fresh
+  credentials.
+- **GitHub Actions CI deploy (`worker.deploy`):** once an operator has deployed and unlocked the
+  environment from a terminal and pre-authorized the CI runner's fixed outbound IP with
+  `erpc worker firewall allow --to ssh <address> --env <env>` (`inet erpc_ssh` accepts up to 16
+  single `/32` or `/128` host IPs and federated CI deploys never modify `ssh_allow`, so dynamic-IP
+  `--runner github-hosted` jobs cannot pass `inet erpc_ssh` without a fixed pre-allowed egress IP),
+  a federation rule created with `erpc federation create --scope worker.deploy --app <name> --env
+  <env> --repo <owner>/<repo> --branch main --workflow .github/workflows/deploy.yml --event push
+  --runner erpc-runner` lets a workflow (with the `id-token` permission set to `write`) run
+  `erpc worker deploy --env <env> --yes` (`--yes` is required in non-interactive CI) to ship new
+  releases and rotate `[access]` credentials via `patch-secrets` while keeping the trading key and
+  operator secrets untouched in locked agent memory. The CI step receives
+  `ERPC_WORKER_DEPLOY_TOKEN` from `.github/actions/federation` (with `scope` set to
+  `worker.deploy`, or exchanges OIDC directly from `ERPC_FEDERATION_RULE_ID` and
+  `ERPC_ACCOUNT_ID`), reads its SSH key from `ERPC_WORKER_SSH_KEY`, and verifies the server's SSH
+  host key against `ERPC_WORKER_HOST_FINGERPRINT` or `--fingerprint <fingerprint>`.
+
 ## When something fails
 
 - "cannot start without <SETTING>": `erpc worker secret put <SETTING>`, a `[vars]` entry, or the

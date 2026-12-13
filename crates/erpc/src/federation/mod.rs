@@ -22,7 +22,7 @@ pub(crate) mod setup;
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use erpc_api::federation::{
     self as api, DEFAULT_TTL_SECONDS, Event, FederationError, MAX_CAP_TOKENS, MAX_EXCHANGES_LIMIT,
-    MAX_TTL_SECONDS, MIN_TTL_SECONDS, NewRule, Rule, RuleChange, Runner,
+    MAX_TTL_SECONDS, MIN_TTL_SECONDS, NewRule, Rule, RuleChange, Runner, Scope,
 };
 use erpc_auth::AuthClient;
 use secrecy::SecretString;
@@ -112,12 +112,22 @@ pub(crate) struct CreateArgs {
     /// An event a run may come from. Repeat for more.
     #[arg(long, value_enum, required = true)]
     event: Vec<EventArg>,
-    /// The weighted tokens one run may use.
+    /// What scope a credential issued under this rule carries.
+    #[arg(long, value_enum, default_value_t = ScopeArg::AiMessages)]
+    scope: ScopeArg,
+    /// The worker app name to deploy (required when `--scope worker.deploy`).
+    #[arg(long, value_name = "NAME")]
+    app: Option<String>,
+    /// The worker environment name to deploy (required when `--scope worker.deploy`).
+    #[arg(long, value_name = "ENV")]
+    env: Option<String>,
+    /// The weighted tokens one run may use (required when `--scope ai.messages`).
     #[arg(long, value_name = "TOKENS", value_parser = cap_parser())]
-    per_run_cap: u64,
-    /// The weighted tokens the rule may use in a UTC calendar month.
+    per_run_cap: Option<u64>,
+    /// The weighted tokens the rule may use in a UTC calendar month (required
+    /// when `--scope ai.messages`).
     #[arg(long, value_name = "TOKENS", value_parser = cap_parser())]
-    monthly_cap: u64,
+    monthly_cap: Option<u64>,
     /// A name to tell the rule by, up to 100 characters.
     #[arg(long)]
     label: Option<String>,
@@ -196,12 +206,36 @@ impl From<EventArg> for Event {
     }
 }
 
+/// The credential scope a rule issues, as the command line names it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ScopeArg {
+    /// ERPC AI (`ai.messages`).
+    #[default]
+    #[value(name = "ai.messages")]
+    AiMessages,
+    /// Deploying one worker app environment (`worker.deploy`).
+    #[value(name = "worker.deploy")]
+    WorkerDeploy,
+}
+
+impl From<ScopeArg> for Scope {
+    fn from(scope: ScopeArg) -> Self {
+        match scope {
+            ScopeArg::AiMessages => Self::AiMessages,
+            ScopeArg::WorkerDeploy => Self::WorkerDeploy,
+        }
+    }
+}
+
 /// Where a run may run, as the command line names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum RunnerArg {
     /// Only on a runner GitHub hosts.
     #[value(name = "github-hosted", alias = "github_hosted")]
     GithubHosted,
+    /// Only on an ERPC-managed runner.
+    #[value(name = "erpc-runner", alias = "erpc_runner")]
+    ErpcRunner,
     /// On any runner, self-hosted included.
     Any,
 }
@@ -210,6 +244,7 @@ impl From<RunnerArg> for Runner {
     fn from(runner: RunnerArg) -> Self {
         match runner {
             RunnerArg::GithubHosted => Self::GithubHosted,
+            RunnerArg::ErpcRunner => Self::ErpcRunner,
             RunnerArg::Any => Self::Any,
         }
     }
@@ -229,7 +264,7 @@ fn ttl_parser() -> clap::builder::RangedI64ValueParser<u32> {
 #[derive(Debug, PartialEq)]
 enum Plan {
     Create {
-        rule: NewRule,
+        rule: Box<NewRule>,
         /// The repository to look up on GitHub; `None` when its ids were
         /// given.
         look_up: Option<(String, String)>,
@@ -260,7 +295,7 @@ pub(crate) async fn run(json: bool, action: Action) -> Outcome {
     let result = match plan {
         Plan::Setup(plan) => return setup::run(&client, token, *plan).await,
         Plan::Create { rule, look_up, yes } => {
-            create(&client, &token, json, rule, look_up, yes).await
+            create(&client, &token, json, *rule, look_up, yes).await
         }
         Plan::List => list(&client, &token, json).await,
         Plan::Show(id) => show(&client, &token, json, &id).await,
@@ -348,6 +383,33 @@ fn prepare(action: Action, json: bool, has_terminal: bool) -> Result<Plan, CliEr
 }
 
 fn prepare_create(args: CreateArgs, has_terminal: bool) -> Result<Plan, CliError> {
+    let scope = Scope::from(args.scope);
+    match scope {
+        Scope::AiMessages => {
+            if args.app.is_some() || args.env.is_some() {
+                return Err(usage(
+                    "--app and --env are only accepted with --scope worker.deploy",
+                ));
+            }
+            if args.per_run_cap.is_none() || args.monthly_cap.is_none() {
+                return Err(usage(
+                    "--per-run-cap and --monthly-cap are required for --scope ai.messages",
+                ));
+            }
+        }
+        Scope::WorkerDeploy => {
+            if args.per_run_cap.is_some() || args.monthly_cap.is_some() {
+                return Err(usage(
+                    "--per-run-cap and --monthly-cap are not accepted with --scope worker.deploy",
+                ));
+            }
+            if args.app.is_none() || args.env.is_none() {
+                return Err(usage(
+                    "--app <NAME> and --env <ENV> are required for --scope worker.deploy",
+                ));
+            }
+        }
+    }
     let (owner, repo) = github::split_repo(&args.repo).map_err(usage)?;
     let look_up = Some((owner.to_owned(), repo.to_owned()));
     let refs = args
@@ -379,6 +441,7 @@ fn prepare_create(args: CreateArgs, has_terminal: bool) -> Result<Plan, CliError
         }
     };
     let rule = NewRule {
+        scope,
         label: args.label,
         repository_id: ids.0,
         repository_owner_id: ids.1,
@@ -391,6 +454,8 @@ fn prepare_create(args: CreateArgs, has_terminal: bool) -> Result<Plan, CliError
         credential_ttl_seconds: args.ttl,
         per_run_cap_tokens: args.per_run_cap,
         monthly_cap_tokens: args.monthly_cap,
+        worker_app_name: args.app,
+        worker_env_name: args.env,
     };
     rule.check_without_ids()
         .map_err(|e| usage(clean(&e.to_string())))?;
@@ -399,7 +464,7 @@ fn prepare_create(args: CreateArgs, has_terminal: bool) -> Result<Plan, CliError
     }
     can_ask(args.yes, has_terminal, "no federation rule was created")?;
     Ok(Plan::Create {
-        rule,
+        rule: Box::new(rule),
         look_up,
         yes: args.yes,
     })
@@ -596,7 +661,7 @@ pub(crate) fn summary(rule: &NewRule, typed: Option<&str>) -> String {
             "as given"
         }
     );
-    let rows = [
+    let mut rows = vec![
         (
             "repository",
             format!("{} ({ids})", clean(&rule.repository_display)),
@@ -622,21 +687,34 @@ pub(crate) fn summary(rule: &NewRule, typed: Option<&str>) -> String {
             "credential",
             format!("lasts {} seconds", rule.credential_ttl_seconds),
         ),
-        (
-            "per-run cap",
-            format!("{} tokens", thousands(rule.per_run_cap_tokens)),
-        ),
-        (
-            "monthly cap",
-            format!("{} tokens", thousands(rule.monthly_cap_tokens)),
-        ),
-        (
-            "label",
-            rule.label
-                .as_deref()
-                .map_or_else(|| "(none)".to_owned(), clean),
-        ),
     ];
+    match rule.scope {
+        Scope::AiMessages => {
+            if let Some(per_run) = rule.per_run_cap_tokens {
+                rows.push(("per-run cap", format!("{} tokens", thousands(per_run))));
+            }
+            if let Some(monthly) = rule.monthly_cap_tokens {
+                rows.push(("monthly cap", format!("{} tokens", thousands(monthly))));
+            }
+        }
+        Scope::WorkerDeploy => {
+            rows.push(("scope", rule.scope.as_str().to_owned()));
+            rows.push((
+                "worker",
+                format!(
+                    "{} (env {})",
+                    or_dash(rule.worker_app_name.as_deref()),
+                    or_dash(rule.worker_env_name.as_deref())
+                ),
+            ));
+        }
+    }
+    rows.push((
+        "label",
+        rule.label
+            .as_deref()
+            .map_or_else(|| "(none)".to_owned(), clean),
+    ));
     let mut out = format!("Create a federation rule:\n{}", fields(&rows));
     if let Some(note) = typed.and_then(|t| renamed(t, &rule.repository_display)) {
         out.push('\n');
@@ -806,6 +884,7 @@ fn list_text(rules: &[Rule]) -> String {
             "ID",
             "LABEL",
             "REPOSITORY",
+            "SCOPE",
             "STATUS",
             "PER RUN",
             "MONTHLY",
@@ -815,13 +894,22 @@ fn list_text(rules: &[Rule]) -> String {
         .to_vec(),
     ];
     for rule in rules {
+        let scope_cell = match (&rule.worker_app_name, &rule.worker_env_name) {
+            (Some(app), Some(env)) => {
+                format!("{} ({}/{})", joined(&rule.scopes), clean(app), clean(env))
+            }
+            _ => joined(&rule.scopes),
+        };
         rows.push(vec![
             clean(&rule.id),
             cut(&or_dash(rule.label.as_deref()), 24),
             clean(&rule.repository_display),
+            scope_cell,
             clean(&rule.status),
-            thousands(rule.per_run_cap_tokens),
-            thousands(rule.monthly_cap_tokens),
+            rule.per_run_cap_tokens
+                .map_or_else(|| "-".to_owned(), thousands),
+            rule.monthly_cap_tokens
+                .map_or_else(|| "-".to_owned(), thousands),
             rule.last_exchange_at
                 .as_deref()
                 .map_or_else(|| "never".to_owned(), clean),
@@ -850,7 +938,7 @@ fn joined(items: &[String]) -> String {
 }
 
 fn show_text(rule: &Rule) -> String {
-    let rows = [
+    let mut rows = vec![
         ("id", clean(&rule.id)),
         ("status", clean(&rule.status)),
         ("label", or_dash(rule.label.as_deref())),
@@ -877,14 +965,18 @@ fn show_text(rule: &Rule) -> String {
             "credential",
             format!("lasts {} seconds", rule.credential_ttl_seconds),
         ),
-        (
-            "per-run cap",
-            format!("{} tokens", thousands(rule.per_run_cap_tokens)),
-        ),
-        (
-            "monthly cap",
-            format!("{} tokens", thousands(rule.monthly_cap_tokens)),
-        ),
+    ];
+    if rule.worker_app_name.is_some() || rule.worker_env_name.is_some() {
+        rows.push(("worker app", or_dash(rule.worker_app_name.as_deref())));
+        rows.push(("worker env", or_dash(rule.worker_env_name.as_deref())));
+    }
+    if let Some(per_run) = rule.per_run_cap_tokens {
+        rows.push(("per-run cap", format!("{} tokens", thousands(per_run))));
+    }
+    if let Some(monthly) = rule.monthly_cap_tokens {
+        rows.push(("monthly cap", format!("{} tokens", thousands(monthly))));
+    }
+    rows.extend([
         ("organization id", clean(&rule.organization_id)),
         ("provider", clean(&rule.provider)),
         ("scopes", joined(&rule.scopes)),
@@ -897,7 +989,7 @@ fn show_text(rule: &Rule) -> String {
                 .as_deref()
                 .map_or_else(|| "never".to_owned(), clean),
         ),
-    ];
+    ]);
     fields(&rows)
 }
 
@@ -1089,8 +1181,8 @@ mod tests {
             [".github/workflows/maintenance-agent-dependency-prs.yml"]
         );
         assert_eq!(rule.events, [Event::Schedule, Event::WorkflowDispatch]);
-        assert_eq!(rule.per_run_cap_tokens, 2_000_000);
-        assert_eq!(rule.monthly_cap_tokens, 20_000_000);
+        assert_eq!(rule.per_run_cap_tokens, Some(2_000_000));
+        assert_eq!(rule.monthly_cap_tokens, Some(20_000_000));
         assert_eq!(rule.credential_ttl_seconds, 900);
         assert_eq!(rule.runner_environment, Runner::GithubHosted);
         assert_eq!(rule.label, None);
@@ -1189,10 +1281,143 @@ mod tests {
         }
         assert!(with("--monthly-cap", "9007199254740991").is_ok());
         assert!(with("--runner", "github_hosted").is_ok());
+        assert!(with("--runner", "erpc-runner").is_ok());
+        assert!(with("--runner", "erpc_runner").is_ok());
         let Ok(super::Action::Create(args)) = with("--monthly-cap", "9007199254740991") else {
             panic!("a create");
         };
-        assert_eq!(args.monthly_cap, MAX_CAP_TOKENS);
+        assert_eq!(args.monthly_cap, Some(MAX_CAP_TOKENS));
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "covers worker.deploy CLI planning, flag rejections, and rule rendering together"
+    )]
+    fn worker_deploy_scope_validates_flags_and_formats_list_and_show() {
+        use erpc_api::federation::Scope;
+
+        let deploy_args = &[
+            "create",
+            "--scope",
+            "worker.deploy",
+            "--app",
+            "pump-bot",
+            "--env",
+            "prod",
+            "--repo",
+            "elsoul/erpc-cli",
+            "--branch",
+            "main",
+            "--workflow",
+            ".github/workflows/deploy.yml",
+            "--event",
+            "push",
+            "--runner",
+            "erpc-runner",
+            "--repository-id",
+            "123456",
+            "--repository-owner-id",
+            "7890",
+            "--yes",
+        ];
+        let Ok(Plan::Create {
+            rule: created_rule,
+            yes,
+            ..
+        }) = plan(deploy_args, false)
+        else {
+            panic!("expected worker.deploy create plan");
+        };
+        assert!(yes);
+        assert_eq!(created_rule.scope, Scope::WorkerDeploy);
+        assert_eq!(created_rule.runner_environment, Runner::ErpcRunner);
+        assert_eq!(created_rule.worker_app_name.as_deref(), Some("pump-bot"));
+        assert_eq!(created_rule.worker_env_name.as_deref(), Some("prod"));
+        assert_eq!(created_rule.per_run_cap_tokens, None);
+        assert_eq!(created_rule.monthly_cap_tokens, None);
+        let sum = super::summary(&created_rule, None);
+        assert!(
+            sum.contains("worker.deploy") && sum.contains("pump-bot (env prod)"),
+            "{sum}"
+        );
+
+        // Cross-scope flag mismatches are refused with Code::Usage.
+        assert_eq!(
+            plan(&create_with(&["--app", "pump-bot"]), true).err(),
+            Some(Code::Usage)
+        );
+        assert_eq!(
+            plan(
+                &[
+                    "create",
+                    "--scope",
+                    "worker.deploy",
+                    "--repo",
+                    "elsoul/erpc-cli",
+                    "--branch",
+                    "main",
+                    "--workflow",
+                    ".github/workflows/deploy.yml",
+                    "--event",
+                    "push",
+                ],
+                true,
+            )
+            .err(),
+            Some(Code::Usage)
+        );
+        assert_eq!(
+            plan(
+                &[
+                    "create",
+                    "--scope",
+                    "worker.deploy",
+                    "--app",
+                    "pump-bot",
+                    "--env",
+                    "prod",
+                    "--per-run-cap",
+                    "1000",
+                    "--repo",
+                    "elsoul/erpc-cli",
+                    "--branch",
+                    "main",
+                    "--workflow",
+                    ".github/workflows/deploy.yml",
+                    "--event",
+                    "push",
+                ],
+                true,
+            )
+            .err(),
+            Some(Code::Usage)
+        );
+
+        // Formatting a worker.deploy Rule with null caps in `list` and `show`.
+        let mut r = rule();
+        r.scopes = vec!["worker.deploy".to_owned()];
+        r.runner_environment = "erpc_runner".to_owned();
+        r.per_run_cap_tokens = None;
+        r.monthly_cap_tokens = None;
+        r.worker_app_name = Some("pump-bot".to_owned());
+        r.worker_env_name = Some("prod".to_owned());
+        let shown = super::show_text(&r);
+        assert!(
+            shown.contains("worker app") && shown.contains("pump-bot"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("worker env") && shown.contains("prod"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("worker.deploy") && shown.contains("erpc_runner"),
+            "{shown}"
+        );
+        assert!(!shown.contains("per-run cap"), "{shown}");
+        let listed = super::list_text(&[r]);
+        assert!(listed.contains("worker.deploy (pump-bot/prod)"), "{listed}");
     }
 
     #[test]

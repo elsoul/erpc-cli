@@ -12,6 +12,30 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Added
+
+- `erpc worker` `[access]` credential rotation and federated CI deploys:
+  - `erpc.toml` accepts top-level `[access]` and per-environment
+    `[env.<name>.access]` (`ai`, `ai_monthly_cap_tokens`, `rpc`) on environments
+    kept in the ERPC account (`account = true`). `erpc worker deploy` and
+    `erpc worker start` / `restart` mint IP-restricted `erpcat_` ERPC AI tokens
+    and shared RPC API keys through `/v3/worker/apps/<app>/envs/<env>/access`
+    on `user-api.erpc.global` using a two-phase lease (`issue` -> `commit` /
+    `abandon` / `retire`) and stream them over SSH standard input to
+    `erpc-worker-agent` (`unlock` or `patch-secrets`) without writing them to
+    disk on either machine. Rebooted workers remain locked until fresh
+    credentials are minted.
+  - `erpc federation` and `.github/actions/federation` support the
+    `worker.deploy` scope (`--scope worker.deploy --app <name> --env <env>` and
+    `--runner erpc-runner`), issuing short-lived `erpcwif_` credentials at
+    `https://user-api.erpc.global/v1/oauth/token` into
+    `ERPC_WORKER_DEPLOY_TOKEN`. `erpc worker deploy` accepts
+    `ERPC_WORKER_DEPLOY_TOKEN` or exchanges the GitHub Actions job's OIDC
+    token directly in memory, verifies the SSH host key against `--fingerprint`,
+    loads the SSH private key from `ERPC_WORKER_SSH_KEY`, preserves the server's
+    `inet erpc_ssh` allowlist and held trading key / operator `[secrets]` in
+    locked agent memory, and enforces the stored environment `[access]` policy.
+
 ## [0.1.0-rc.13] - 2026-12-12
 
 ### Added

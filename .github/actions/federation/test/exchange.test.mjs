@@ -21,6 +21,8 @@ import { run } from "../exchange.mjs";
 const MAIN = join(dirname(fileURLToPath(import.meta.url)), "..", "main.mjs");
 const CONSTANT_ORIGIN = "https://ai.erpc.global";
 const CONSTANT_EXCHANGE_URL = "https://ai.erpc.global/v1/oauth/token";
+const WORKER_ORIGIN = "https://user-api.erpc.global";
+const WORKER_EXCHANGE_URL = "https://user-api.erpc.global/v1/oauth/token";
 const RULE_ID = "erpcfr_aaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ACCOUNT_ID = "1234";
 const SENTINEL = "SENTINEL=1\n";
@@ -107,11 +109,11 @@ async function world(t, { oidc, exchange, jwt = identityToken(), cred = credenti
   t.after(() => Promise.all([oidcServer.close(), targetServer.close(), exchangeServer.close()]));
 
   // What the constant URL would have received goes to the exchange fake.
-  // Anything that is not the constant origin or loopback is refused.
+  // Anything that is not a declared constant origin or loopback is refused.
   const fetchImpl = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : (input.url ?? String(input)));
     seen.push(url.href);
-    if (url.origin === CONSTANT_ORIGIN) {
+    if (url.origin === CONSTANT_ORIGIN || url.origin === WORKER_ORIGIN) {
       const mapped = new URL(url);
       mapped.protocol = "http:";
       mapped.hostname = "127.0.0.1";
@@ -646,4 +648,84 @@ test("the entry file runs the exchange with the process environment and the glob
   assert.equal(w.requests.exchange.length, 1);
   assert.ok(stdout.split("\n").includes(`::add-mask::${w.cred}`));
   assert.equal(parseEnvFile(w.files().env).ERPC_AI_TOKEN, w.cred);
+});
+
+// worker.deploy scope --------------------------------------------------------
+
+test("scope worker.deploy requests audience https://user-api.erpc.global and exports ERPC_WORKER_DEPLOY_TOKEN", async (t) => {
+  const cred = credential();
+  const w = await world(t, { cred, exchange: issued(cred, { scope: "worker.deploy" }) });
+  const snapshots = [];
+  const { code } = await w.go(
+    { INPUT_SCOPE: " worker.deploy " },
+    { log: (line) => snapshots.push({ line, ...w.files() }) },
+  );
+  assert.equal(code, 0);
+
+  assert.equal(w.requests.oidc.length, 1);
+  assert.deepEqual(w.requests.oidc[0].url.searchParams.getAll("audience"), [WORKER_ORIGIN]);
+  const identityRequest = new URL(w.baseEnv.ACTIONS_ID_TOKEN_REQUEST_URL);
+  identityRequest.searchParams.set("audience", WORKER_ORIGIN);
+  assert.deepEqual(w.seen, [identityRequest.href, WORKER_EXCHANGE_URL]);
+
+  // Credential masked before writing to GITHUB_OUTPUT or GITHUB_ENV.
+  const lineTexts = snapshots.map((s) => s.line);
+  const firstMask = lineTexts.findIndex((line) => line.includes(cred));
+  assert.notEqual(firstMask, -1);
+  assert.equal(lineTexts[firstMask], `::add-mask::${cred}`);
+  assert.ok(!snapshots[firstMask].env.includes(cred));
+  assert.ok(!snapshots[firstMask].output.includes(cred));
+
+  const { env, output } = w.files();
+  assert.deepEqual(parseEnvFile(env), {
+    ERPC_WORKER_DEPLOY_TOKEN: cred,
+  });
+  const outputs = parseEnvFile(output);
+  assert.equal(outputs.scope, "worker.deploy");
+  assert.match(outputs["expires-at"], /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+
+  // Second call in the same job with ERPC_WORKER_DEPLOY_TOKEN already set to an erpcwif_ credential succeeds.
+  const second = await w.go({ INPUT_SCOPE: "worker.deploy", ERPC_WORKER_DEPLOY_TOKEN: cred });
+  assert.equal(second.code, 0);
+  assert.equal(w.requests.exchange.length, 2);
+});
+
+test("unknown scope, non-erpcwif ERPC_WORKER_DEPLOY_TOKEN, and returned scope mismatch are refused", async (t) => {
+  // Unknown scope stops before any request.
+  const wUnknown = await world(t);
+  const badScope = await wUnknown.go({ INPUT_SCOPE: "admin.all" });
+  assert.notEqual(badScope.code, 0);
+  nothingSent(wUnknown);
+  nothingWritten(wUnknown);
+  assert.match(errorLines(badScope.lines)[0], /scope/);
+
+  // Non-erpcwif ERPC_WORKER_DEPLOY_TOKEN stops before any request.
+  const wBadEnv = await world(t);
+  const badToken = await wBadEnv.go({
+    INPUT_SCOPE: "worker.deploy",
+    ERPC_WORKER_DEPLOY_TOKEN: "not-a-wif-token",
+  });
+  assert.notEqual(badToken.code, 0);
+  nothingSent(wBadEnv);
+  nothingWritten(wBadEnv);
+  assert.match(errorLines(badToken.lines)[0], /ERPC_WORKER_DEPLOY_TOKEN/);
+  assert.ok(!badToken.lines.join("\n").includes("not-a-wif-token"));
+
+  // Scope mismatch in exchange response fails and writes nothing for both scopes.
+  const cred = credential();
+  const wMismatch = await world(t, { cred, exchange: issued(cred, { scope: "ai.messages" }) });
+  const mismatch = await wMismatch.go({ INPUT_SCOPE: "worker.deploy" });
+  assert.notEqual(mismatch.code, 0);
+  nothingWritten(wMismatch);
+  assert.ok(!mismatch.lines.some((line) => line.startsWith("::add-mask::erpcwif_")));
+
+  const credAiMismatch = credential();
+  const wAiMismatch = await world(t, {
+    cred: credAiMismatch,
+    exchange: issued(credAiMismatch, { scope: "worker.deploy" }),
+  });
+  const aiMismatch = await wAiMismatch.go({});
+  assert.notEqual(aiMismatch.code, 0);
+  nothingWritten(wAiMismatch);
+  assert.ok(!aiMismatch.lines.some((line) => line.startsWith("::add-mask::erpcwif_")));
 });

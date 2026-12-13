@@ -1118,6 +1118,9 @@ async fn put_from(
     if m.vars.contains_key(name) {
         return Err(failed(t!("worker_keys.put.in_vars", name)));
     }
+    if let Some(problem) = m.access_secret_conflict(name) {
+        return Err(CliError::new(Code::Usage, problem));
+    }
     let old = m.secrets.get(name).cloned();
     if let Some(source) = old.as_ref().filter(|_| !replace) {
         return Err(failed(t!("worker_keys.put.already", name, source))
@@ -1179,12 +1182,14 @@ pub(crate) fn list(json: bool, dir: &Dir) -> Outcome {
         Ok(found) => found,
         Err(e) => return e.into(),
     };
+    let access_vars = m.access_everywhere_vars();
+    let missing_reqs = m.missing_besides(&access_vars);
     if json {
-        crate::print_json(&json!({ "secrets": m.secrets, "missing": m.missing() }));
+        crate::print_json(&json!({ "secrets": m.secrets, "missing": missing_reqs }));
         return Outcome::Done(String::new());
     }
     // A set of settings reads "A or B".
-    let missing: Vec<String> = m.missing().iter().map(ToString::to_string).collect();
+    let missing: Vec<String> = missing_reqs.iter().map(ToString::to_string).collect();
     let scope = dir.scope();
     let mut lines: Vec<String> = m
         .secrets
@@ -2753,5 +2758,79 @@ mod send_tests {
         assert_eq!(&m[132..138], &[1, 2, 2, 0, 1, 12]);
         assert_eq!(&m[138..142], &2_u32.to_le_bytes());
         assert_eq!(&m[142..150], &1_500_000_000_u64.to_le_bytes());
+    }
+
+    #[tokio::test]
+    async fn access_enabled_refuses_secret_put_before_touching_stores_and_omits_missing_in_list() {
+        use super::{Sources, Value, list, put_from};
+        use crate::account::commands::Outcome;
+        use crate::cli::error::{CliError, Code};
+        use crate::worker::secrets::Store;
+        use crate::worker::vps::Tried;
+        use crate::worker::{Dir, StoreFlag};
+        use zeroize::Zeroizing;
+
+        struct UnreachableSources;
+        impl Sources for UnreachableSources {
+            fn store(&self, _: Option<StoreFlag>, _: Option<&str>) -> Result<Store, String> {
+                panic!("store must not be chosen when [access] forbids secret put")
+            }
+            fn typed(&self, _: &str) -> Result<Zeroizing<String>, CliError> {
+                panic!("secret value must not be prompted when [access] forbids secret put")
+            }
+            #[allow(
+                clippy::unused_async_trait_impl,
+                reason = "trait method is async; panics synchronously if called"
+            )]
+            async fn account(&self) -> Result<Tried, CliError> {
+                panic!("account keys must not be fetched when [access] forbids secret put")
+            }
+        }
+
+        let tmp = tempfile::tempdir().expect("dir");
+        std::fs::write(
+            tmp.path().join("erpc.toml"),
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [run]\nrequires = [\"ANTHROPIC_AUTH_TOKEN\", \"ERPC_API_KEY\", \"CUSTOM_API_SECRET\"]\n\
+             [access]\nai = true\nai_monthly_cap_tokens = 500000\nrpc = true\n\
+             [env.prod]\naccount = true\n",
+        )
+        .expect("write erpc.toml");
+        let dir = Dir::at(tmp.path());
+
+        for (forbidden, how) in [
+            ("ERPC_API_KEY", Value::Account),
+            ("ANTHROPIC_AUTH_TOKEN", Value::Typed),
+            ("ANTHROPIC_API_KEY", Value::Typed),
+            ("ERPC_AI_TOKEN", Value::Generated),
+            ("SOLANA_RPC_ENDPOINT", Value::Typed),
+            ("ANTHROPIC_BASE_URL", Value::Typed),
+        ] {
+            let Err(err) = put_from(
+                &UnreachableSources,
+                &dir,
+                forbidden,
+                (None, None),
+                false,
+                how,
+            )
+            .await
+            else {
+                panic!("{forbidden} must be refused");
+            };
+            assert_eq!(err.code, Code::Usage, "{forbidden}: {err:?}");
+            assert!(
+                err.message.contains("conflicts with [access]"),
+                "{forbidden}: {}",
+                err.message
+            );
+        }
+
+        let Outcome::Done(listed) = list(false, &dir) else {
+            panic!("list failed");
+        };
+        assert!(listed.contains("CUSTOM_API_SECRET"), "{listed}");
+        assert!(!listed.contains("ANTHROPIC_AUTH_TOKEN"), "{listed}");
+        assert!(!listed.contains("ERPC_API_KEY"), "{listed}");
     }
 }

@@ -158,6 +158,29 @@ impl Event {
     }
 }
 
+/// What a credential issued under a federation rule may reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+pub enum Scope {
+    /// ERPC AI (`ai.messages`).
+    #[default]
+    #[serde(rename = "ai.messages")]
+    AiMessages,
+    /// Deploying one worker app environment (`worker.deploy`).
+    #[serde(rename = "worker.deploy")]
+    WorkerDeploy,
+}
+
+impl Scope {
+    /// The scope name the account and OAuth exchange use.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AiMessages => "ai.messages",
+            Self::WorkerDeploy => "worker.deploy",
+        }
+    }
+}
+
 /// Where a workflow run may run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -165,6 +188,8 @@ pub enum Runner {
     /// On a runner GitHub hosts.
     #[default]
     GithubHosted,
+    /// On an ERPC-managed runner.
+    ErpcRunner,
     /// On any runner, self-hosted included.
     Any,
 }
@@ -175,6 +200,7 @@ impl Runner {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::GithubHosted => "github_hosted",
+            Self::ErpcRunner => "erpc_runner",
             Self::Any => "any",
         }
     }
@@ -185,11 +211,11 @@ impl Runner {
 /// The credential lifetime and the runner are always sent, so that what
 /// was shown before the rule was made is what was asked for, not a default
 /// the account chose.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewRule {
+    /// What scope a credential issued under this rule carries.
+    pub scope: Scope,
     /// A name to tell the rule by.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// The repository's GitHub id, in decimal.
     pub repository_id: String,
@@ -204,16 +230,90 @@ pub struct NewRule {
     /// The events a run may come from.
     pub events: Vec<Event>,
     /// The GitHub environment a run must be in, when it must be in one.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
     /// Where a run may run.
     pub runner_environment: Runner,
     /// How long a credential lasts, in seconds.
     pub credential_ttl_seconds: u32,
-    /// The weighted tokens one run may use.
-    pub per_run_cap_tokens: u64,
-    /// The weighted tokens the rule may use in a UTC calendar month.
-    pub monthly_cap_tokens: u64,
+    /// The weighted tokens one run may use (`Some` for [`Scope::AiMessages`],
+    /// `None` for [`Scope::WorkerDeploy`]).
+    pub per_run_cap_tokens: Option<u64>,
+    /// The weighted tokens the rule may use in a UTC calendar month (`Some`
+    /// for [`Scope::AiMessages`], `None` for [`Scope::WorkerDeploy`]).
+    pub monthly_cap_tokens: Option<u64>,
+    /// The target worker app name (`Some` for [`Scope::WorkerDeploy`]).
+    pub worker_app_name: Option<String>,
+    /// The target worker environment name (`Some` for [`Scope::WorkerDeploy`]).
+    pub worker_env_name: Option<String>,
+}
+
+impl Serialize for NewRule {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            scopes: Option<&'a [&'static str]>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            label: Option<&'a str>,
+            repository_id: &'a str,
+            repository_owner_id: &'a str,
+            repository_display: &'a str,
+            refs: &'a [String],
+            workflow_paths: &'a [String],
+            events: &'a [Event],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            environment: Option<&'a str>,
+            runner_environment: Runner,
+            credential_ttl_seconds: u32,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            per_run_cap_tokens: Option<u64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            monthly_cap_tokens: Option<u64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            worker_app_name: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            worker_env_name: Option<&'a str>,
+        }
+        const WORKER_SCOPES: [&str; 1] = ["worker.deploy"];
+        let wire = match self.scope {
+            Scope::AiMessages => Wire {
+                scopes: None,
+                label: self.label.as_deref(),
+                repository_id: &self.repository_id,
+                repository_owner_id: &self.repository_owner_id,
+                repository_display: &self.repository_display,
+                refs: &self.refs,
+                workflow_paths: &self.workflow_paths,
+                events: &self.events,
+                environment: self.environment.as_deref(),
+                runner_environment: self.runner_environment,
+                credential_ttl_seconds: self.credential_ttl_seconds,
+                per_run_cap_tokens: self.per_run_cap_tokens,
+                monthly_cap_tokens: self.monthly_cap_tokens,
+                worker_app_name: None,
+                worker_env_name: None,
+            },
+            Scope::WorkerDeploy => Wire {
+                scopes: Some(&WORKER_SCOPES),
+                label: self.label.as_deref(),
+                repository_id: &self.repository_id,
+                repository_owner_id: &self.repository_owner_id,
+                repository_display: &self.repository_display,
+                refs: &self.refs,
+                workflow_paths: &self.workflow_paths,
+                events: &self.events,
+                environment: self.environment.as_deref(),
+                runner_environment: self.runner_environment,
+                credential_ttl_seconds: self.credential_ttl_seconds,
+                per_run_cap_tokens: None,
+                monthly_cap_tokens: None,
+                worker_app_name: self.worker_app_name.as_deref(),
+                worker_env_name: self.worker_env_name.as_deref(),
+            },
+        };
+        wire.serialize(serializer)
+    }
 }
 
 impl NewRule {
@@ -254,8 +354,48 @@ impl NewRule {
             )));
         }
         check_ttl(self.credential_ttl_seconds)?;
-        check_cap("per-run cap", self.per_run_cap_tokens)?;
-        check_cap("monthly cap", self.monthly_cap_tokens)?;
+        match self.scope {
+            Scope::AiMessages => {
+                if self.worker_app_name.is_some() || self.worker_env_name.is_some() {
+                    return Err(invalid(
+                        "worker app and environment apply only to scope worker.deploy".to_owned(),
+                    ));
+                }
+                let per_run = self.per_run_cap_tokens.ok_or_else(|| {
+                    invalid("a per-run cap is required for scope ai.messages".to_owned())
+                })?;
+                let monthly = self.monthly_cap_tokens.ok_or_else(|| {
+                    invalid("a monthly cap is required for scope ai.messages".to_owned())
+                })?;
+                check_cap("per-run cap", per_run)?;
+                check_cap("monthly cap", monthly)?;
+            }
+            Scope::WorkerDeploy => {
+                if self.per_run_cap_tokens.is_some() || self.monthly_cap_tokens.is_some() {
+                    return Err(invalid(
+                        "token caps apply only to scope ai.messages, not worker.deploy".to_owned(),
+                    ));
+                }
+                let app = self.worker_app_name.as_deref().ok_or_else(|| {
+                    invalid("a worker app name is required for scope worker.deploy".to_owned())
+                })?;
+                if !crate::worker::is_app_name(app) {
+                    return Err(invalid(format!(
+                        "{app:?} is not a worker app name: 1 to 32 lowercase letters, digits and single hyphens, starting with a letter"
+                    )));
+                }
+                let env = self.worker_env_name.as_deref().ok_or_else(|| {
+                    invalid(
+                        "a worker environment name is required for scope worker.deploy".to_owned(),
+                    )
+                })?;
+                if !crate::worker::is_env_name(env) {
+                    return Err(invalid(format!(
+                        "{env:?} is not a worker environment name: 1 to 16 lowercase letters, digits and single hyphens, starting with a letter"
+                    )));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -391,14 +531,21 @@ pub struct Rule {
     pub events: Vec<String>,
     /// The environment a run must be in, if any.
     pub environment: Option<String>,
-    /// Where a run may run (`github_hosted` or `any`).
+    /// Where a run may run (`github_hosted`, `erpc_runner` or `any`).
     pub runner_environment: String,
     /// How long a credential lasts, in seconds.
     pub credential_ttl_seconds: u64,
-    /// The weighted tokens one run may use.
-    pub per_run_cap_tokens: u64,
-    /// The weighted tokens the rule may use in a UTC calendar month.
-    pub monthly_cap_tokens: u64,
+    /// The weighted tokens one run may use (`None` for `worker.deploy` rules).
+    pub per_run_cap_tokens: Option<u64>,
+    /// The weighted tokens the rule may use in a UTC calendar month (`None`
+    /// for `worker.deploy` rules).
+    pub monthly_cap_tokens: Option<u64>,
+    /// Target worker app name for `worker.deploy` rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_app_name: Option<String>,
+    /// Target worker environment name for `worker.deploy` rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_env_name: Option<String>,
     /// `active` or `revoked`.
     pub status: String,
     /// When it was made.
@@ -910,7 +1057,7 @@ mod tests {
 
     use super::{
         ApiError, Event, ExchangePage, FederationError, MAX_CAP_TOKENS, NewRule, RULES_URL, Rule,
-        RuleChange, Runner, branch_ref, exchanges_url, is_cursor, is_github_id,
+        RuleChange, Runner, Scope, branch_ref, exchanges_url, is_cursor, is_github_id,
         is_repository_display, is_rule_id, is_workflow_path, page_reply, reply, revoke_reply,
         revoke_url, rule_reply, rule_url,
     };
@@ -919,6 +1066,7 @@ mod tests {
 
     fn new_rule() -> NewRule {
         NewRule {
+            scope: Scope::AiMessages,
             label: None,
             repository_id: "123456".to_owned(),
             repository_owner_id: "7890".to_owned(),
@@ -929,8 +1077,10 @@ mod tests {
             environment: None,
             runner_environment: Runner::default(),
             credential_ttl_seconds: super::DEFAULT_TTL_SECONDS,
-            per_run_cap_tokens: 2_000_000,
-            monthly_cap_tokens: 20_000_000,
+            per_run_cap_tokens: Some(2_000_000),
+            monthly_cap_tokens: Some(20_000_000),
+            worker_app_name: None,
+            worker_env_name: None,
         }
     }
 
@@ -1023,7 +1173,7 @@ mod tests {
         rule.environment = Some("production".to_owned());
         rule.runner_environment = Runner::Any;
         rule.events = vec![Event::Push];
-        rule.monthly_cap_tokens = MAX_CAP_TOKENS;
+        rule.monthly_cap_tokens = Some(MAX_CAP_TOKENS);
         let body = serde_json::to_value(&rule).expect("serializes");
         assert_eq!(body["label"], "maintenance");
         assert_eq!(body["environment"], "production");
@@ -1153,8 +1303,8 @@ mod tests {
         assert!(refused(|r| r.credential_ttl_seconds = 3601));
         assert!(!refused(|r| r.credential_ttl_seconds = 300));
         assert!(!refused(|r| r.credential_ttl_seconds = 3600));
-        assert!(refused(|r| r.per_run_cap_tokens = 0));
-        assert!(refused(|r| r.monthly_cap_tokens = MAX_CAP_TOKENS + 1));
+        assert!(refused(|r| r.per_run_cap_tokens = Some(0)));
+        assert!(refused(|r| r.monthly_cap_tokens = Some(MAX_CAP_TOKENS + 1)));
         assert!(refused(|r| r.repository_id = "0123".to_owned()));
         assert!(refused(|r| r.repository_owner_id = String::new()));
         assert!(refused(|r| r.repository_display = "no-slash".to_owned()));
@@ -1232,7 +1382,7 @@ mod tests {
         assert_eq!(rule.environment, None);
         assert_eq!(rule.revoked_at, None);
         assert_eq!(rule.last_exchange_at, None);
-        assert_eq!(rule.monthly_cap_tokens, MAX_CAP_TOKENS);
+        assert_eq!(rule.monthly_cap_tokens, Some(MAX_CAP_TOKENS));
         assert_eq!(rule.events, ["schedule", "workflow_dispatch"]);
         let mut full = rule_json();
         full["label"] = json!("agent");
@@ -1485,5 +1635,68 @@ mod tests {
             rule_reply(200, &ok(&wrong_id)),
             Err(FederationError::Api(ApiError::Malformed(_)))
         ));
+    }
+
+    #[test]
+    fn worker_deploy_rules_and_erpc_runner_serialize_and_read_nullable_caps() {
+        let mut deploy_rule = new_rule();
+        deploy_rule.scope = Scope::WorkerDeploy;
+        deploy_rule.runner_environment = Runner::ErpcRunner;
+        deploy_rule.per_run_cap_tokens = None;
+        deploy_rule.monthly_cap_tokens = None;
+        deploy_rule.worker_app_name = Some("pump-bot".to_owned());
+        deploy_rule.worker_env_name = Some("prod".to_owned());
+        deploy_rule.check().expect("valid worker.deploy rule");
+
+        let body = serde_json::to_value(&deploy_rule).expect("serializes");
+        assert_eq!(
+            body,
+            json!({
+                "scopes": ["worker.deploy"],
+                "repositoryId": "123456",
+                "repositoryOwnerId": "7890",
+                "repositoryDisplay": "octo-org/octo-repo",
+                "refs": ["refs/heads/main"],
+                "workflowPaths": [".github/workflows/agent.yml"],
+                "events": ["schedule", "workflow_dispatch"],
+                "runnerEnvironment": "erpc_runner",
+                "credentialTtlSeconds": 900,
+                "workerAppName": "pump-bot",
+                "workerEnvName": "prod"
+            })
+        );
+        assert!(body.get("perRunCapTokens").is_none());
+        assert!(body.get("monthlyCapTokens").is_none());
+
+        // Invalid app/env slugs or token caps on worker.deploy are refused.
+        let mut bad_app = deploy_rule.clone();
+        bad_app.worker_app_name = Some("Bad_App".to_owned());
+        assert!(matches!(bad_app.check(), Err(FederationError::Invalid(_))));
+        let mut bad_env = deploy_rule.clone();
+        bad_env.worker_env_name = Some("a".repeat(17));
+        assert!(matches!(bad_env.check(), Err(FederationError::Invalid(_))));
+        let mut with_caps = deploy_rule.clone();
+        with_caps.monthly_cap_tokens = Some(100);
+        assert!(matches!(
+            with_caps.check(),
+            Err(FederationError::Invalid(_))
+        ));
+
+        // Reading back a worker.deploy rule with null caps and workerAppName/workerEnvName.
+        let mut raw = rule_json();
+        raw["scopes"] = json!(["worker.deploy"]);
+        raw["runnerEnvironment"] = json!("erpc_runner");
+        raw["perRunCapTokens"] = Value::Null;
+        raw["monthlyCapTokens"] = Value::Null;
+        raw["workerAppName"] = json!("pump-bot");
+        raw["workerEnvName"] = json!("prod");
+        let parsed = rule_reply(200, &ok(&raw)).expect("reads worker.deploy rule");
+        assert_eq!(parsed.scopes, ["worker.deploy"]);
+        assert_eq!(parsed.runner_environment, "erpc_runner");
+        assert_eq!(parsed.per_run_cap_tokens, None);
+        assert_eq!(parsed.monthly_cap_tokens, None);
+        assert_eq!(parsed.worker_app_name.as_deref(), Some("pump-bot"));
+        assert_eq!(parsed.worker_env_name.as_deref(), Some("prod"));
+        assert_eq!(serde_json::to_value(&parsed).expect("re-encodes"), raw);
     }
 }

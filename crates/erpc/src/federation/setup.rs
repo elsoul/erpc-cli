@@ -31,7 +31,7 @@ use std::time::Instant;
 use clap::Args;
 use erpc_api::federation::{
     self as api, DEFAULT_TTL_SECONDS, Event, Exchange, ExchangePage, FederationError,
-    MAX_CAP_TOKENS, NewRule, Rule, Runner,
+    MAX_CAP_TOKENS, NewRule, Rule, Runner, Scope,
 };
 use erpc_auth::AuthClient;
 use secrecy::SecretString;
@@ -256,6 +256,7 @@ impl SetupPlan {
             }
         };
         NewRule {
+            scope: Scope::AiMessages,
             label: self.label.clone(),
             repository_id: "1".to_owned(),
             repository_owner_id: "1".to_owned(),
@@ -276,8 +277,10 @@ impl SetupPlan {
             environment: None,
             runner_environment: Runner::GithubHosted,
             credential_ttl_seconds: DEFAULT_TTL_SECONDS,
-            per_run_cap_tokens: self.per_run_cap.unwrap_or(1),
-            monthly_cap_tokens: self.monthly_cap.unwrap_or(1),
+            per_run_cap_tokens: Some(self.per_run_cap.unwrap_or(1)),
+            monthly_cap_tokens: Some(self.monthly_cap.unwrap_or(1)),
+            worker_app_name: None,
+            worker_env_name: None,
         }
         .check_without_ids()
         .map_err(|e| usage(clean(&e.to_string())))
@@ -854,6 +857,7 @@ pub(crate) async fn setup<W: World, P: Prompter>(
         SUGGESTED_MONTHLY_CAP,
     )?;
     let rule = NewRule {
+        scope: Scope::AiMessages,
         label: plan.label,
         repository_id: ids.id,
         repository_owner_id: ids.owner_id,
@@ -864,8 +868,10 @@ pub(crate) async fn setup<W: World, P: Prompter>(
         environment: None,
         runner_environment: Runner::GithubHosted,
         credential_ttl_seconds: DEFAULT_TTL_SECONDS,
-        per_run_cap_tokens: per_run,
-        monthly_cap_tokens: monthly,
+        per_run_cap_tokens: Some(per_run),
+        monthly_cap_tokens: Some(monthly),
+        worker_app_name: None,
+        worker_env_name: None,
     };
     rule.check().map_err(|e| refused(e, None))?;
     world.note(&format!(
@@ -1406,6 +1412,7 @@ mod tests {
     /// The rule a person was shown and said yes to.
     fn sent() -> NewRule {
         NewRule {
+            scope: erpc_api::federation::Scope::AiMessages,
             label: None,
             repository_id: "123456".to_owned(),
             repository_owner_id: "7890".to_owned(),
@@ -1416,8 +1423,10 @@ mod tests {
             environment: None,
             runner_environment: Runner::GithubHosted,
             credential_ttl_seconds: 900,
-            per_run_cap_tokens: SUGGESTED_PER_RUN_CAP,
-            monthly_cap_tokens: SUGGESTED_MONTHLY_CAP,
+            per_run_cap_tokens: Some(SUGGESTED_PER_RUN_CAP),
+            monthly_cap_tokens: Some(SUGGESTED_MONTHLY_CAP),
+            worker_app_name: None,
+            worker_env_name: None,
         }
     }
 
@@ -1893,7 +1902,7 @@ mod tests {
             assert_eq!(created.len(), 1, "{}", case.name);
             assert_eq!(
                 (created[0].per_run_cap_tokens, created[0].monthly_cap_tokens),
-                case.caps,
+                (Some(case.caps.0), Some(case.caps.1)),
                 "{}",
                 case.name
             );

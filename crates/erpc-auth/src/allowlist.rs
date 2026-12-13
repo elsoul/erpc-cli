@@ -422,7 +422,7 @@ mod tests {
     /// any edit to the page fails the test until this digest is changed in
     /// the same diff, where a reader checks the page. What the page says is
     /// that reader's job; that it cannot change unseen is this test's.
-    const PAGE_SHA256: &str = "9cdf0de9d2d574d1e7c1f1eb7c7722b1272041b2245cb362752ae20f0532d468";
+    const PAGE_SHA256: &str = "6e5e2c050d4c4bc239f15df4114703d3ed4314ebbcaa134ad5fbd7cb88539a47";
 
     /// The credentials cell of every host a session token goes to, as the
     /// pinned page states it. Read from the page by
@@ -435,7 +435,11 @@ mod tests {
             "the device code, and the refresh token to the token and revoke endpoints only; \
              never the access token",
         ),
-        ("user-api.erpc.global", "auth-api access token only"),
+        (
+            "user-api.erpc.global",
+            "auth-api access token, or in CI the short-lived worker.deploy federated credential \
+             (erpcwif_) or the job's GitHub OIDC identity token to /v1/oauth/token only",
+        ),
         (
             "mcp-user-api.erpc.global",
             "the device code, the MCP refresh token to the token and revoke endpoints, and the \
@@ -564,8 +568,8 @@ mod tests {
         // Checked apart from the digest, which a change to the page would
         // trip first: this is the tie between the page and PINNED.
         let page = PAGE.replacen(
-            "| ERPC account API | auth-api access token only |",
-            "| ERPC account API | none |",
+            "| auth-api access token, or in CI the short-lived worker.deploy federated credential (erpcwif_) or the job's GitHub OIDC identity token to /v1/oauth/token only |",
+            "| none |",
             1,
         );
         assert_ne!(page, PAGE);

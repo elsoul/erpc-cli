@@ -99,25 +99,7 @@ async fn start_and_watch(
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        // A line's setting comes from the line's flag, not from a secret.
-        let hint = match LineKind::ALL.into_iter().find(|k| k.setting() == first) {
-            Some(kind) if kind.on_run() => {
-                t!(
-                    "worker_run.missing_line_hint",
-                    first,
-                    flag = kind.flag(),
-                    dir_scope = scope
-                )
-            }
-            // A secret is kept with the flag that gives its value, when
-            // nobody has to type it: as `init`'s next steps name it.
-            _ => t!(
-                "worker_run.missing_hint",
-                first,
-                how = crate::worker::secret_flag(&m, first),
-                dir_scope = scope
-            ),
-        };
+        let hint = missing_run_hint(&m, first, &scope);
         return Err(failed(t!("worker_run.missing", name = m.name, settings)).hint(hint));
     }
     if m.wallet.is_some() {
@@ -189,6 +171,29 @@ async fn start_and_watch(
     };
     let_go(&api, &held, lines.keep, ip, &dir.scope(), &say).await;
     ran
+}
+
+fn missing_run_hint(m: &Manifest, first: &str, scope: &str) -> String {
+    // A line's setting comes from the line's flag, not from a secret.
+    match LineKind::ALL.into_iter().find(|k| k.setting() == first) {
+        Some(kind) if kind.on_run() => t!(
+            "worker_run.missing_line_hint",
+            first,
+            flag = kind.flag(),
+            dir_scope = scope
+        ),
+        _ if m.access_secret_conflict(first).is_some() => format!(
+            "`[access]` mints {first} per server on `erpc worker deploy{scope}` (not during a local run); deploy to an environment kept in the ERPC account (`account = true`) or test locally without `[access]`"
+        ),
+        // A secret is kept with the flag that gives its value, when
+        // nobody has to type it: as `init`'s next steps name it.
+        _ => t!(
+            "worker_run.missing_hint",
+            first,
+            how = crate::worker::secret_flag(m, first),
+            dir_scope = scope
+        ),
+    }
 }
 
 /// Takes up or starts each line asked for, and waits until it is active
@@ -1003,5 +1008,38 @@ mod tests {
             assert!(!said.contains('{'), "{said}");
             assert!(said.contains("bot") && said.contains("42"), "{said}");
         }
+    }
+
+    #[tokio::test]
+    async fn run_with_access_required_var_hints_deploy_instead_of_secret_put() {
+        use super::{Lines, start_and_watch};
+        use crate::worker::Dir;
+
+        let tmp = tempfile::tempdir().expect("dir");
+        std::fs::write(
+            tmp.path().join("erpc.toml"),
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [run]\nrequires = [\"ERPC_API_KEY\"]\n\
+             [access]\nrpc = true\n\
+             [env.prod]\naccount = true\n",
+        )
+        .expect("write erpc.toml");
+        let dir = Dir::at(tmp.path());
+        let err = start_and_watch(
+            false,
+            &dir,
+            false,
+            &Lines {
+                kinds: Vec::new(),
+                ip: None,
+                keep: false,
+            },
+        )
+        .await
+        .expect_err("refused locally");
+        let hint = err.hint.unwrap_or_default();
+        assert!(hint.contains("[access]"), "{hint}");
+        assert!(hint.contains("erpc worker deploy"), "{hint}");
+        assert!(!hint.contains("secret put"), "{hint}");
     }
 }

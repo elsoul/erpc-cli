@@ -1,24 +1,32 @@
 # SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Gives a workflow a short-lived ERPC AI credential with no secret stored
-# anywhere. The Action asks GitHub for the job's identity token, whose
-# audience is https://ai.erpc.global, exchanges it at
-# https://ai.erpc.global/v1/oauth/token under the federation rule named in
-# `rule-id`, and exports the credential to the steps after it as
-# ANTHROPIC_AUTH_TOKEN (with ANTHROPIC_BASE_URL) and as ERPC_AI_TOKEN. The
-# job needs `permissions: id-token: write`.
+# Gives a workflow a short-lived ERPC federated credential (`erpcwif_`) with no
+# secret stored anywhere. The optional `scope` input selects one of two closed
+# targets compiled into `exchange.mjs`:
+# - `ai.messages` (default): asks GitHub for the job's identity token with
+#   audience https://ai.erpc.global, exchanges it at
+#   https://ai.erpc.global/v1/oauth/token under the federation rule named in
+#   `rule-id`, and exports ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN and
+#   ERPC_AI_TOKEN. Stops before any request when ANTHROPIC_API_KEY is set (or
+#   when ANTHROPIC_BASE_URL or ANTHROPIC_AUTH_TOKEN is set to another host or a
+#   non-`erpcwif_` value).
+# - `worker.deploy`: asks GitHub for the job's identity token with audience
+#   https://user-api.erpc.global, exchanges it at
+#   https://user-api.erpc.global/v1/oauth/token under `rule-id`, and exports
+#   ERPC_WORKER_DEPLOY_TOKEN for `erpc worker deploy`. Stops before any request
+#   when ERPC_WORKER_DEPLOY_TOKEN is already set to a non-`erpcwif_` value.
+# The job needs `permissions: id-token: write`.
 #
-# Both addresses are constants in exchange.mjs: the Action reads no input,
-# environment variable or argument to choose them. README.md says what that
-# does not hold against. The credential appears in the log only in the
-# command that masks it, and is written nowhere but the job's own
-# environment file. The Action stops before any request when
-# ANTHROPIC_API_KEY is set.
+# Every target's audience, exchange URL and base URL are constants in
+# exchange.mjs: `scope` selects only between those two closed entries, and the
+# Action reads no URL, host or endpoint override from any input, environment
+# variable or argument. The credential appears in the log only in the command
+# that masks it, and is written nowhere but the job's own environment file.
 # README.md has the details and the limits.
 
-name: ERPC AI federation
-description: Exchange the job's GitHub identity token for a short-lived ERPC AI credential
+name: ERPC federation
+description: Exchange the job's GitHub identity token for a short-lived ERPC AI or worker deploy credential
 inputs:
   rule-id:
     description: The federation rule's id, erpcfr_..., from `erpc federation list`
@@ -26,6 +34,13 @@ inputs:
   account-id:
     description: The ERPC account id the rule belongs to, a decimal number
     required: true
+  scope:
+    description: >-
+      Credential scope to request: `ai.messages` (default, exports
+      ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN and ERPC_AI_TOKEN) or
+      `worker.deploy` (exports ERPC_WORKER_DEPLOY_TOKEN for `erpc worker deploy`)
+    required: false
+    default: ai.messages
 outputs:
   expires-at:
     description: When the credential expires, as an ISO 8601 UTC time

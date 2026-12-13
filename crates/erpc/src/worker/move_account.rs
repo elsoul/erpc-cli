@@ -1086,9 +1086,11 @@ fn ask(app: &App, plan: &Plan, yes: bool, json: bool) -> Result<(), CliError> {
 }
 
 /// The last step: `erpc.toml` keeps only `account = true` for the
-/// environment. Read again first: changed in any way since the move read it
-/// as `read` (a deploy, a firewall rule, the wallet), it is left as it is,
-/// and the move is run again.
+/// environment (plus any per-environment `[env.<name>.access]` override,
+/// which is saved to the account record at the next operator `deploy`).
+/// Read again first: changed in any way since the move read it as `read`
+/// (a deploy, a firewall rule, the wallet), it is left as it is, and the
+/// move is run again.
 fn finish(path: &std::path::Path, app: &App, read: &Manifest) -> Result<(), CliError> {
     let now = Manifest::load(path).map_err(|e| failed(e.to_string()))?;
     if now != *read {
@@ -1102,10 +1104,12 @@ fn finish(path: &std::path::Path, app: &App, read: &Manifest) -> Result<(), CliE
         app: &now.name,
         env: &app.env,
     };
+    let access = now.env.get(&app.env).and_then(|e| e.access.clone());
     record
         .save(
             &Env {
                 account: true,
+                access,
                 ..Env::default()
             },
             None,

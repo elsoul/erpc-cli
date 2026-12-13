@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use erpc_ai::session::Access as _;
+use erpc_api::worker::access::{AccessTarget, IssuedAccess};
 use erpc_api::worker::{self as account, EnvDetail, Line, Server, WorkerError};
 use erpc_auth::AuthClient;
 use erpc_ssh::HostKey;
@@ -32,6 +33,7 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use zeroize::Zeroizing;
 
 use crate::cli::error::{CliError, Code};
 use crate::worker::App;
@@ -418,10 +420,540 @@ pub(crate) fn trust(
 
 // --------------------------------------------------------------- reading
 
+const FEDERATION_AUDIENCE: &str = "https://user-api.erpc.global";
+const FEDERATION_TOKEN_URL: &str = "https://user-api.erpc.global/v1/oauth/token";
+const MAX_OIDC_REPLY_BYTES: usize = 64 * 1024;
+
+/// Whether `token` has the shape of a short-lived workload identity
+/// federation credential (`^erpcwif_[A-Za-z0-9_-]{43}$`).
+pub(crate) fn is_wif_token(token: &str) -> bool {
+    token.strip_prefix("erpcwif_").is_some_and(|rest| {
+        rest.len() == 43
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    })
+}
+
+/// Whether `id` is a valid decimal ERPC account id (`1..=2_147_483_647`,
+/// without leading zeros).
+pub(crate) fn is_account_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 10
+        && !id.starts_with('0')
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && id
+            .parse::<u32>()
+            .is_ok_and(|n| (1..=2_147_483_647).contains(&n))
+}
+
+/// Environment variables whose presence (even empty or non-UTF-8) signals that
+/// the caller requested an ephemeral CI `worker.deploy` federation session and
+/// must never fall back to a stored human sign-in or an inline `erpc.toml` host.
+const FEDERATION_TRIGGER_VARS: &[&str] = &[
+    "ERPC_WORKER_DEPLOY_TOKEN",
+    "ERPC_FEDERATION_RULE_ID",
+    "ERPC_ACCOUNT_ID",
+];
+
+/// Whether environment variables configure a federated CI `worker.deploy`
+/// session (either a pre-exchanged `ERPC_WORKER_DEPLOY_TOKEN` or direct
+/// GitHub Actions OIDC exchange variables).
+pub(crate) fn federation_configured() -> bool {
+    federation_configured_with(|k| std::env::var_os(k))
+}
+
+fn federation_configured_with<F>(mut get_var: F) -> bool
+where
+    F: FnMut(&str) -> Option<std::ffi::OsString>,
+{
+    FEDERATION_TRIGGER_VARS.iter().any(|k| get_var(k).is_some())
+}
+
+#[cfg(test)]
+fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+    trimmed == "localhost"
+        || trimmed
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+#[cfg(not(test))]
+const fn is_loopback_host(_host: &str) -> bool {
+    false
+}
+
+fn is_jwt_shape(value: &str) -> bool {
+    let mut parts = value.split('.');
+    let ok_part = |p: Option<&str>| {
+        p.is_some_and(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+    };
+    ok_part(parts.next())
+        && ok_part(parts.next())
+        && ok_part(parts.next())
+        && parts.next().is_none()
+}
+
+/// Exchanges a GitHub Actions OIDC token for an in-memory `erpcwif_`
+/// `worker.deploy` credential without writing anything to disk.
+pub(crate) async fn exchange_github_oidc_with_urls(
+    rule_id: &str,
+    account_id: &str,
+    oidc_request_url: &str,
+    oidc_request_token: &str,
+    audience: &str,
+    token_url: &str,
+) -> Result<SecretString, CliError> {
+    exchange_github_oidc_inner(
+        rule_id,
+        account_id,
+        oidc_request_url,
+        oidc_request_token,
+        audience,
+        token_url,
+        false,
+    )
+    .await
+}
+
+#[cfg(test)]
+async fn exchange_github_oidc_loopback_for_test(
+    rule_id: &str,
+    account_id: &str,
+    oidc_request_url: &str,
+    oidc_request_token: &str,
+    audience: &str,
+    token_url: &str,
+) -> Result<SecretString, CliError> {
+    exchange_github_oidc_inner(
+        rule_id,
+        account_id,
+        oidc_request_url,
+        oidc_request_token,
+        audience,
+        token_url,
+        true,
+    )
+    .await
+}
+
+async fn exchange_github_oidc_inner(
+    rule_id: &str,
+    account_id: &str,
+    oidc_request_url: &str,
+    oidc_request_token: &str,
+    audience: &str,
+    token_url: &str,
+    allow_loopback_http: bool,
+) -> Result<SecretString, CliError> {
+    if !erpc_api::federation::is_rule_id(rule_id) {
+        return Err(CliError::new(
+            Code::Usage,
+            format!(
+                "ERPC_FEDERATION_RULE_ID {:?} is not a valid erpcfr_ rule id",
+                shown(rule_id)
+            ),
+        ));
+    }
+    if !is_account_id(account_id) {
+        return Err(CliError::new(
+            Code::Usage,
+            "ERPC_ACCOUNT_ID must be a positive decimal ERPC account id".to_owned(),
+        ));
+    }
+    let oidc_url = parse_oidc_request_url(oidc_request_url, audience, allow_loopback_http)?;
+    let exchange_parsed = parse_oidc_exchange_url(token_url, allow_loopback_http)?;
+    if oidc_request_token.trim().is_empty() {
+        return Err(CliError::new(
+            Code::Usage,
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN is empty".to_owned(),
+        ));
+    }
+
+    let https_only = !allow_loopback_http
+        || (oidc_url.scheme() == "https" && exchange_parsed.scheme() == "https");
+    let http = reqwest::Client::builder()
+        .https_only(https_only)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(core::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| CliError::new(Code::Network, e.to_string()))?;
+
+    let assertion = fetch_github_oidc_jwt(&http, oidc_url, oidc_request_token).await?;
+    exchange_oidc_jwt_for_wif(
+        &http,
+        exchange_parsed,
+        assertion.as_str(),
+        rule_id,
+        account_id,
+    )
+    .await
+}
+
+fn parse_oidc_request_url(
+    oidc_request_url: &str,
+    audience: &str,
+    allow_loopback_http: bool,
+) -> Result<reqwest::Url, CliError> {
+    let mut oidc_url = reqwest::Url::parse(oidc_request_url).map_err(|_| {
+        CliError::new(
+            Code::Usage,
+            "ACTIONS_ID_TOKEN_REQUEST_URL is not a valid URL".to_owned(),
+        )
+    })?;
+    let host_ok = match oidc_url.scheme() {
+        "https" => oidc_url.host_str().is_some(),
+        "http" if allow_loopback_http => oidc_url.host_str().is_some_and(is_loopback_host),
+        _ => false,
+    };
+    if !host_ok || !oidc_url.username().is_empty() || oidc_url.password().is_some() {
+        return Err(CliError::new(
+            Code::Usage,
+            "ACTIONS_ID_TOKEN_REQUEST_URL must use https:// without userinfo".to_owned(),
+        ));
+    }
+    let kept_pairs: Vec<(String, String)> = oidc_url
+        .query_pairs()
+        .filter(|(k, _)| k != "audience")
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    {
+        let mut pairs = oidc_url.query_pairs_mut();
+        pairs.clear();
+        for (k, v) in &kept_pairs {
+            pairs.append_pair(k, v);
+        }
+        pairs.append_pair("audience", audience);
+    }
+    Ok(oidc_url)
+}
+
+fn parse_oidc_exchange_url(
+    token_url: &str,
+    allow_loopback_http: bool,
+) -> Result<reqwest::Url, CliError> {
+    let exchange_parsed = reqwest::Url::parse(token_url)
+        .map_err(|_| CliError::new(Code::Usage, "invalid federation exchange URL".to_owned()))?;
+    let exchange_ok = match exchange_parsed.scheme() {
+        "https" => exchange_parsed.host_str().is_some(),
+        "http" if allow_loopback_http => exchange_parsed.host_str().is_some_and(is_loopback_host),
+        _ => false,
+    };
+    if !exchange_ok
+        || !exchange_parsed.username().is_empty()
+        || exchange_parsed.password().is_some()
+    {
+        return Err(CliError::new(
+            Code::Usage,
+            "federation exchange URL must use https:// without userinfo".to_owned(),
+        ));
+    }
+    Ok(exchange_parsed)
+}
+
+async fn read_oidc_body_bounded(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+    read_err: &'static str,
+    size_err: &'static str,
+) -> Result<Zeroizing<Vec<u8>>, CliError> {
+    let mut out = Zeroizing::new(Vec::new());
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|_| CliError::new(Code::Network, read_err.to_owned()))?
+    {
+        if out.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(CliError::new(Code::Failed, size_err.to_owned()));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+async fn fetch_github_oidc_jwt(
+    http: &reqwest::Client,
+    oidc_url: reqwest::Url,
+    oidc_request_token: &str,
+) -> Result<Zeroizing<String>, CliError> {
+    let oidc_resp = http
+        .get(oidc_url)
+        .bearer_auth(oidc_request_token)
+        .header("Accept", "application/json; api-version=2.0")
+        .send()
+        .await
+        .map_err(|_| {
+            CliError::new(
+                Code::Network,
+                "could not request GitHub Actions OIDC token".to_owned(),
+            )
+        })?;
+    let oidc_status = oidc_resp.status();
+    let oidc_bytes = read_oidc_body_bounded(
+        oidc_resp,
+        MAX_OIDC_REPLY_BYTES,
+        "could not read GitHub Actions OIDC response",
+        "GitHub Actions OIDC response exceeded maximum size",
+    )
+    .await?;
+    if !oidc_status.is_success() {
+        return Err(CliError::new(
+            Code::NotSignedIn,
+            format!(
+                "GitHub Actions OIDC token request failed (HTTP {}); check `id-token: write` permission",
+                oidc_status.as_u16()
+            ),
+        ));
+    }
+    let oidc_json: Value = serde_json::from_slice(&oidc_bytes).map_err(|_| {
+        CliError::new(
+            Code::Failed,
+            "GitHub Actions OIDC response was not valid JSON".to_owned(),
+        )
+    })?;
+    Ok(Zeroizing::new(
+        oidc_json
+            .get("value")
+            .and_then(Value::as_str)
+            .filter(|v| is_jwt_shape(v))
+            .ok_or_else(|| {
+                CliError::new(
+                    Code::Failed,
+                    "GitHub Actions OIDC response did not contain a valid JWT".to_owned(),
+                )
+            })?
+            .to_owned(),
+    ))
+}
+
+async fn exchange_oidc_jwt_for_wif(
+    http: &reqwest::Client,
+    exchange_url: reqwest::Url,
+    assertion: &str,
+    rule_id: &str,
+    account_id: &str,
+) -> Result<SecretString, CliError> {
+    let exchange_body = json!({
+        "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        "assertion": assertion,
+        "federation_rule_id": rule_id,
+        "organization_id": account_id,
+    });
+    let token_resp = http
+        .post(exchange_url)
+        .header("Accept", "application/json")
+        .json(&exchange_body)
+        .send()
+        .await
+        .map_err(|_| {
+            CliError::new(
+                Code::Network,
+                "could not reach user-api OIDC token exchange".to_owned(),
+            )
+        })?;
+    let token_status = token_resp.status();
+    let token_bytes = read_oidc_body_bounded(
+        token_resp,
+        MAX_OIDC_REPLY_BYTES,
+        "could not read user-api OIDC token exchange response",
+        "user-api OIDC token exchange response exceeded maximum size",
+    )
+    .await?;
+    let body: Value = serde_json::from_slice(&token_bytes).unwrap_or(Value::Null);
+    if !token_status.is_success() {
+        let detail = body
+            .get("error_description")
+            .or_else(|| body.get("message"))
+            .or_else(|| body.get("error"))
+            .and_then(Value::as_str)
+            .map(|s| shown(s.lines().next().unwrap_or_default()))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("HTTP {}", token_status.as_u16()));
+        return Err(CliError::new(
+            Code::NotSignedIn,
+            format!("workload identity federation exchange refused: {detail}"),
+        ));
+    }
+    match body.get("scope").and_then(Value::as_str) {
+        Some("worker.deploy") => {}
+        Some(scope) => {
+            return Err(CliError::new(
+                Code::NotSignedIn,
+                format!(
+                    "federation credential has scope {:?}, expected \"worker.deploy\"",
+                    shown(scope)
+                ),
+            ));
+        }
+        None => {
+            return Err(CliError::new(
+                Code::Failed,
+                "user-api OIDC token exchange did not return scope \"worker.deploy\"".to_owned(),
+            ));
+        }
+    }
+    let raw_token = body
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|t| is_wif_token(t))
+        .ok_or_else(|| {
+            CliError::new(
+                Code::Failed,
+                "user-api OIDC token exchange did not return a valid erpcwif_ credential"
+                    .to_owned(),
+            )
+        })?;
+    Ok(SecretString::from(raw_token.to_owned()))
+}
+
+enum ParsedFederationEnv {
+    None,
+    PreExchanged {
+        token: SecretString,
+        uid: String,
+    },
+    DirectOidc {
+        rule_id: String,
+        account_id: String,
+        req_url: String,
+        req_tok: Zeroizing<String>,
+    },
+}
+
+fn parse_federation_env_with<F>(mut get_var: F) -> Result<ParsedFederationEnv, CliError>
+where
+    F: FnMut(&str) -> Option<std::ffi::OsString>,
+{
+    let raw_token = get_var("ERPC_WORKER_DEPLOY_TOKEN");
+    let raw_rule = get_var("ERPC_FEDERATION_RULE_ID");
+    let raw_account = get_var("ERPC_ACCOUNT_ID");
+    if raw_token.is_none() && raw_rule.is_none() && raw_account.is_none() {
+        return Ok(ParsedFederationEnv::None);
+    }
+
+    if let Some(os_tok) = raw_token {
+        let s = os_tok.into_string().map_err(|_| {
+            CliError::new(
+                Code::Usage,
+                "ERPC_WORKER_DEPLOY_TOKEN must be a valid erpcwif_ federation credential"
+                    .to_owned(),
+            )
+        })?;
+        let s = Zeroizing::new(s);
+        if !is_wif_token(&s) {
+            return Err(CliError::new(
+                Code::Usage,
+                "ERPC_WORKER_DEPLOY_TOKEN must be a valid erpcwif_ federation credential"
+                    .to_owned(),
+            ));
+        }
+        let uid = match raw_account {
+            None => "federation".to_owned(),
+            Some(os_id) => {
+                let id = os_id.into_string().map_err(|_| {
+                    CliError::new(
+                        Code::Usage,
+                        "ERPC_ACCOUNT_ID must be a positive decimal ERPC account id".to_owned(),
+                    )
+                })?;
+                if id.is_empty() {
+                    "federation".to_owned()
+                } else if is_account_id(&id) {
+                    id
+                } else {
+                    return Err(CliError::new(
+                        Code::Usage,
+                        "ERPC_ACCOUNT_ID must be a positive decimal ERPC account id".to_owned(),
+                    ));
+                }
+            }
+        };
+        return Ok(ParsedFederationEnv::PreExchanged {
+            token: SecretString::from(s.as_str().to_owned()),
+            uid,
+        });
+    }
+
+    let read_non_empty = |val: Option<std::ffi::OsString>, code: Code, msg: &str| match val
+        .and_then(|v| v.into_string().ok())
+    {
+        Some(s) if !s.trim().is_empty() => Ok(s),
+        _ => Err(CliError::new(code, msg.to_owned())),
+    };
+    let rule_id = read_non_empty(
+        raw_rule,
+        Code::Usage,
+        "federated CI deploy requires ERPC_FEDERATION_RULE_ID (or ERPC_WORKER_DEPLOY_TOKEN from .github/actions/federation)",
+    )?;
+    let account_id = read_non_empty(
+        raw_account,
+        Code::Usage,
+        "federated CI deploy requires ERPC_ACCOUNT_ID to be set to your positive decimal ERPC account id",
+    )?;
+    let req_url = read_non_empty(
+        get_var("ACTIONS_ID_TOKEN_REQUEST_URL"),
+        Code::NotSignedIn,
+        "GitHub Actions OIDC identity token variables (ACTIONS_ID_TOKEN_REQUEST_URL / ACTIONS_ID_TOKEN_REQUEST_TOKEN) are missing; grant `permissions: id-token: write` to the workflow job",
+    )?;
+    let req_tok = Zeroizing::new(read_non_empty(
+        get_var("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
+        Code::NotSignedIn,
+        "GitHub Actions OIDC identity token variables (ACTIONS_ID_TOKEN_REQUEST_URL / ACTIONS_ID_TOKEN_REQUEST_TOKEN) are missing; grant `permissions: id-token: write` to the workflow job",
+    )?);
+    Ok(ParsedFederationEnv::DirectOidc {
+        rule_id,
+        account_id,
+        req_url,
+        req_tok,
+    })
+}
+
+/// Resolves an in-memory CI WIF credential from environment variables when
+/// configured, without touching disk, failing closed when federation variables
+/// are partially set, empty, or malformed.
+pub(crate) async fn federation_session_from_env() -> Result<Option<(SecretString, String)>, CliError>
+{
+    match parse_federation_env_with(|k| std::env::var_os(k))? {
+        ParsedFederationEnv::None => Ok(None),
+        ParsedFederationEnv::PreExchanged { token, uid } => Ok(Some((token, uid))),
+        ParsedFederationEnv::DirectOidc {
+            rule_id,
+            account_id,
+            req_url,
+            req_tok,
+        } => {
+            let token = exchange_github_oidc_with_urls(
+                &rule_id,
+                &account_id,
+                &req_url,
+                &req_tok,
+                FEDERATION_AUDIENCE,
+                FEDERATION_TOKEN_URL,
+            )
+            .await?;
+            Ok(Some((token, account_id)))
+        }
+    }
+}
+
+enum SessionAccess {
+    #[cfg_attr(test, allow(dead_code))]
+    Stored(crate::ai::StoreAccess),
+    Federation {
+        token: SecretString,
+        uid: String,
+    },
+}
+
 /// The signed-in session, for the account's worker routes.
 pub(crate) struct Signed {
     client: AuthClient,
-    access: crate::ai::StoreAccess,
+    access: SessionAccess,
 }
 
 impl Signed {
@@ -455,16 +987,41 @@ impl Signed {
             .access_token()
             .await
             .map_err(|e| CliError::new(Code::NotSignedIn, e).hint(t!("worker_vps.login_hint")))?;
-        Ok(Self { client, access })
+        Ok(Self {
+            client,
+            access: SessionAccess::Stored(access),
+        })
+    }
+
+    /// Opens an in-memory CI WIF `worker.deploy` session when configured via
+    /// environment variables, otherwise falls back to [`Self::open`].
+    pub(crate) async fn open_for_deploy() -> Result<Self, CliError> {
+        if let Some((token, uid)) = federation_session_from_env().await? {
+            let client =
+                AuthClient::new().map_err(|e| CliError::new(Code::Network, e.to_string()))?;
+            return Ok(Self {
+                client,
+                access: SessionAccess::Federation { token, uid },
+            });
+        }
+        Self::open().await
+    }
+
+    /// Whether this session is an ephemeral CI workload identity federation
+    /// credential (`erpcwif_`).
+    pub(crate) const fn is_federation(&self) -> bool {
+        matches!(self.access, SessionAccess::Federation { .. })
     }
 
     /// A token for one request. The session renews it when it has to, so a
     /// request made after a prompt waited is not sent with an expired one.
     async fn token(&self) -> Result<SecretString, WorkerError> {
-        self.access
-            .access_token()
-            .await
-            .map_err(WorkerError::Session)
+        match &self.access {
+            SessionAccess::Stored(access) => {
+                access.access_token().await.map_err(WorkerError::Session)
+            }
+            SessionAccess::Federation { token, .. } => Ok(token.clone()),
+        }
     }
 
     /// The account's sealing keys, revoked ones included.
@@ -563,6 +1120,9 @@ impl Signed {
 
     /// The account's own id, which its pins are kept under.
     async fn uid(&self) -> Result<String, CliError> {
+        if let SessionAccess::Federation { uid, .. } = &self.access {
+            return Ok(uid.clone());
+        }
         let token = self.token().await.map_err(|e| {
             CliError::new(Code::NotSignedIn, e.to_string()).hint(t!("worker_vps.login_hint"))
         })?;
@@ -673,6 +1233,61 @@ pub(crate) trait Account {
         slot: &account::Slot,
         server_id: &str,
     ) -> Result<account::money::Ended, WorkerError>;
+
+    /// Whether this session is an ephemeral CI workload identity federation
+    /// credential (`erpcwif_`).
+    fn is_federation(&self) -> bool {
+        false
+    }
+
+    /// Mints a new `[access]` credential generation under a deploy lease.
+    async fn issue_access(
+        &self,
+        _name: &str,
+        _env: &str,
+        _target: &AccessTarget,
+    ) -> Result<IssuedAccess, WorkerError> {
+        unreachable!("not asked of this stand-in")
+    }
+
+    /// Commits `generation` under `lease_id` once the release runs with it.
+    async fn commit_access(
+        &self,
+        _name: &str,
+        _env: &str,
+        _target: &AccessTarget,
+        _generation: u64,
+        _lease_id: &str,
+    ) -> Result<Value, WorkerError> {
+        unreachable!("not asked of this stand-in")
+    }
+
+    /// Releases the deploy lease for `generation` without promoting it.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "matches erpc_api::worker::access::abandon_access"
+    )]
+    async fn abandon_access(
+        &self,
+        _name: &str,
+        _env: &str,
+        _target: &AccessTarget,
+        _generation: u64,
+        _lease_id: &str,
+        _revoke_issued: bool,
+    ) -> Result<Value, WorkerError> {
+        unreachable!("not asked of this stand-in")
+    }
+
+    /// Retires active `[access]` credentials after `[access]` is disabled.
+    async fn retire_access(
+        &self,
+        _name: &str,
+        _env: &str,
+        _target: &AccessTarget,
+    ) -> Result<Value, WorkerError> {
+        unreachable!("not asked of this stand-in")
+    }
 }
 
 impl Account for Signed {
@@ -790,6 +1405,74 @@ impl Account for Signed {
     ) -> Result<account::money::Ended, WorkerError> {
         let token = self.token().await?;
         account::money::end_server(&self.client, &token, name, env, slot, server_id).await
+    }
+
+    fn is_federation(&self) -> bool {
+        Self::is_federation(self)
+    }
+
+    async fn issue_access(
+        &self,
+        name: &str,
+        env: &str,
+        target: &AccessTarget,
+    ) -> Result<IssuedAccess, WorkerError> {
+        let token = self.token().await?;
+        account::access::issue_access(&self.client, &token, name, env, target).await
+    }
+
+    async fn commit_access(
+        &self,
+        name: &str,
+        env: &str,
+        target: &AccessTarget,
+        generation: u64,
+        lease_id: &str,
+    ) -> Result<Value, WorkerError> {
+        let token = self.token().await?;
+        account::access::commit_access(
+            &self.client,
+            &token,
+            name,
+            env,
+            target,
+            generation,
+            lease_id,
+        )
+        .await
+    }
+
+    async fn abandon_access(
+        &self,
+        name: &str,
+        env: &str,
+        target: &AccessTarget,
+        generation: u64,
+        lease_id: &str,
+        revoke_issued: bool,
+    ) -> Result<Value, WorkerError> {
+        let token = self.token().await?;
+        account::access::abandon_access(
+            &self.client,
+            &token,
+            name,
+            env,
+            target,
+            generation,
+            lease_id,
+            revoke_issued,
+        )
+        .await
+    }
+
+    async fn retire_access(
+        &self,
+        name: &str,
+        env: &str,
+        target: &AccessTarget,
+    ) -> Result<Value, WorkerError> {
+        let token = self.token().await?;
+        account::access::retire_access(&self.client, &token, name, env, target).await
     }
 }
 
@@ -1068,6 +1751,22 @@ pub(crate) async fn for_ssh(
     terminal: bool,
     ask: impl FnOnce(&str) -> Result<bool, String>,
 ) -> Result<Kept, CliError> {
+    for_ssh_with_fingerprint(api, app, m, pins, None, terminal, ask).await
+}
+
+/// [`for_ssh`], allowing non-interactive SSH host key trust when `api` is a
+/// federated CI session and the operator explicitly pinned the expected
+/// `SHA256:…` host key fingerprint via `expected_fingerprint` or
+/// `ERPC_WORKER_HOST_FINGERPRINT`, without reading or writing disk pins.
+pub(crate) async fn for_ssh_with_fingerprint(
+    api: &impl Account,
+    app: &App,
+    m: &Manifest,
+    pins: &Path,
+    expected_fingerprint: Option<&str>,
+    terminal: bool,
+    ask: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<Kept, CliError> {
     let uid = api.uid().await?;
     let (app_id, record) = read(api, app, &m.name).await?;
     // What is not reached is refused before anyone is asked to trust it:
@@ -1076,17 +1775,83 @@ pub(crate) async fn for_ssh(
     // longer the person's; its address may be someone else's now).
     let key = pin_key(&uid, &m.name, &app.env);
     let now = Anchor::of(&app_id, &record);
-    let before = pinned(pins, &key).map_err(|e| CliError::new(Code::Failed, e))?;
-    reachable(app, &record, before.as_ref())?;
-    trust(pins, &key, (&m.name, app), &now, terminal, ask)?;
+    if api.is_federation() {
+        reachable(app, &record, None)?;
+        trust_federation(&m.name, app, &now, &record, expected_fingerprint)?;
+    } else {
+        let before = pinned(pins, &key).map_err(|e| CliError::new(Code::Failed, e))?;
+        reachable(app, &record, before.as_ref())?;
+        trust(pins, &key, (&m.name, app), &now, terminal, ask)?;
+    }
     let mut manifest = m.clone();
-    manifest.env.insert(app.env.clone(), facts_env(&record));
+    let mut env = facts_env(&record);
+    env.access = m.env.get(&app.env).and_then(|e| e.access.clone());
+    manifest.env.insert(app.env.clone(), env);
     Ok(Kept {
         manifest,
         record,
         app_id,
         uid,
     })
+}
+
+fn trust_federation(
+    name: &str,
+    app: &App,
+    now: &Anchor,
+    record: &EnvDetail,
+    expected_fingerprint: Option<&str>,
+) -> Result<(), CliError> {
+    let raw_key = record.facts.host_key.as_deref().ok_or_else(|| {
+        CliError::new(
+            Code::Failed,
+            t!("worker_account.unreachable", env = app.env.as_str()),
+        )
+    })?;
+    let parsed_key =
+        HostKey::parse(raw_key).map_err(|e| CliError::new(Code::Failed, e.to_string()))?;
+    let actual_fp = parsed_key.fingerprint();
+    let env_fp = std::env::var("ERPC_WORKER_HOST_FINGERPRINT")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let pinned_fp = expected_fingerprint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(env_fp.as_deref());
+    let Some(pinned_fp) = pinned_fp else {
+        let shown_text = shown_sighting(name, &app.env, &Sighting::First, now);
+        return Err(CliError::new(
+            Code::NeedsTerminal,
+            format!(
+                "{shown_text}\nfederated CI deploy requires an explicit SSH host key fingerprint pin"
+            ),
+        )
+        .hint(format!(
+            "set ERPC_WORKER_HOST_FINGERPRINT={actual_fp} (or pass `--fingerprint {actual_fp}`) after verifying the server's SSH host key"
+        )));
+    };
+    if !pinned_fp.starts_with("SHA256:") {
+        return Err(CliError::new(
+            Code::Usage,
+            format!(
+                "SSH host key fingerprint {:?} must start with `SHA256:`",
+                shown(pinned_fp)
+            ),
+        ));
+    }
+    if pinned_fp != actual_fp {
+        return Err(CliError::new(
+            Code::Failed,
+            format!(
+                "SSH host key fingerprint mismatch for environment {}: expected {}, account record has {}",
+                app.env,
+                shown(pinned_fp),
+                actual_fp
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Whether the server of `record` is to be reached, given what this
@@ -1181,6 +1946,48 @@ pub(crate) async fn held(json: bool, app: &App) -> Result<Option<(Signed, Kept)>
         app,
         &m,
         &pins,
+        crate::account::session::has_terminal() && !json,
+        crate::node::common::confirm,
+    )
+    .await?;
+    Ok(Some((signed, kept)))
+}
+
+/// [`held`] for `erpc worker deploy`, supporting in-memory CI WIF credentials
+/// (`ERPC_WORKER_DEPLOY_TOKEN` or direct GitHub Actions OIDC exchange) and
+/// explicit SSH host key fingerprint pinning (`--fingerprint` or
+/// `ERPC_WORKER_HOST_FINGERPRINT`).
+pub(crate) async fn held_for_deploy(
+    json: bool,
+    app: &App,
+    expected_fingerprint: Option<&str>,
+) -> Result<Option<(Signed, Kept)>, CliError> {
+    let (_, m) = crate::worker::load(&app.dir)?;
+    let is_federation = federation_configured();
+    if !kept_there(&m, &app.env) {
+        if is_federation {
+            return Err(CliError::new(
+                Code::Usage,
+                format!(
+                    "federated CI deploy requires environment {} to be kept in the ERPC account (`account = true` under [env.{}])",
+                    app.env, app.env
+                ),
+            ));
+        }
+        return Ok(None);
+    }
+    let signed = Signed::open_for_deploy().await?;
+    let pins = if signed.is_federation() {
+        std::path::PathBuf::new()
+    } else {
+        pins_path().map_err(|e| CliError::new(Code::Failed, e))?
+    };
+    let kept = for_ssh_with_fingerprint(
+        &signed,
+        app,
+        &m,
+        &pins,
+        expected_fingerprint,
         crate::account::session::has_terminal() && !json,
         crate::node::common::confirm,
     )
@@ -1507,6 +2314,17 @@ pub(crate) mod stand_in {
         /// The id of the app by that name once the environment is deleted,
         /// as when another app took the name meanwhile.
         pub(crate) app_id_after: RefCell<Option<&'static str>>,
+        /// Whether this stand-in acts as a federated CI `worker.deploy`
+        /// credential.
+        pub(crate) federation: RefCell<bool>,
+        /// Scripted responses for `issue_access`, popped in order.
+        pub(crate) access_issues: RefCell<Vec<Result<IssuedAccess, WorkerError>>>,
+        /// Scripted responses for `commit_access`, popped in order (empty = Ok).
+        pub(crate) access_commits: RefCell<Vec<Result<Value, WorkerError>>>,
+        /// Scripted responses for `abandon_access`, popped in order (empty = Ok).
+        pub(crate) access_abandons: RefCell<Vec<Result<Value, WorkerError>>>,
+        /// Scripted responses for `retire_access`, popped in order (empty = Ok).
+        pub(crate) access_retires: RefCell<Vec<Result<Value, WorkerError>>>,
     }
 
     impl Fake {
@@ -1529,6 +2347,11 @@ pub(crate) mod stand_in {
                 app_answers: RefCell::new(Vec::new()),
                 app_gone: RefCell::new(false),
                 app_id_after: RefCell::new(None),
+                federation: RefCell::new(false),
+                access_issues: RefCell::new(Vec::new()),
+                access_commits: RefCell::new(Vec::new()),
+                access_abandons: RefCell::new(Vec::new()),
+                access_retires: RefCell::new(Vec::new()),
             }
         }
     }
@@ -1776,6 +2599,98 @@ pub(crate) mod stand_in {
                 .retain(|s| !(s.slot == *slot && s.id == server_id));
             env.revision += 1;
             Ok(account::money::Ended::Done(Box::new(env.clone())))
+        }
+
+        fn is_federation(&self) -> bool {
+            *self.federation.borrow()
+        }
+
+        async fn issue_access(
+            &self,
+            _: &str,
+            _: &str,
+            target: &AccessTarget,
+        ) -> Result<IssuedAccess, WorkerError> {
+            let tag = match target {
+                AccessTarget::Server { server_id } => format!("server({server_id})"),
+                AccessTarget::SelfHosted => "self_hosted".to_owned(),
+            };
+            self.log.borrow_mut().push(format!("issue_lease {tag}"));
+            let mut issues = self.access_issues.borrow_mut();
+            if !issues.is_empty() {
+                return issues.remove(0);
+            }
+            let endpoint = ["https", "edge.erpc.global"].join("://");
+            let ai_base = ["https", "ai-gateway.example.net"].join("://");
+            Ok(IssuedAccess {
+                generation: 1,
+                lease_id: "lease-default".to_owned(),
+                allowed_cidrs: vec!["203.0.113.10/32".to_owned()],
+                ai: Some(erpc_api::worker::access::IssuedAiAccess {
+                    token: Zeroizing::new("minted-ai-token".to_owned()),
+                    base_url: ai_base,
+                    monthly_cap_tokens: 1_000_000,
+                }),
+                rpc: Some(erpc_api::worker::access::IssuedRpcAccess {
+                    api_key: Zeroizing::new("minted-rpc-key".to_owned()),
+                    solana_rpc_endpoint: Zeroizing::new(endpoint),
+                }),
+            })
+        }
+
+        async fn commit_access(
+            &self,
+            _: &str,
+            _: &str,
+            _: &AccessTarget,
+            generation: u64,
+            lease_id: &str,
+        ) -> Result<Value, WorkerError> {
+            self.log
+                .borrow_mut()
+                .push(format!("commit_access gen={generation} lease={lease_id}"));
+            let mut commits = self.access_commits.borrow_mut();
+            if !commits.is_empty() {
+                return commits.remove(0);
+            }
+            Ok(json!({ "committed": true }))
+        }
+
+        async fn abandon_access(
+            &self,
+            _: &str,
+            _: &str,
+            _: &AccessTarget,
+            generation: u64,
+            lease_id: &str,
+            revoke_issued: bool,
+        ) -> Result<Value, WorkerError> {
+            self.log.borrow_mut().push(format!(
+                "abandon_access gen={generation} lease={lease_id} revoke={revoke_issued}"
+            ));
+            let mut abandons = self.access_abandons.borrow_mut();
+            if !abandons.is_empty() {
+                return abandons.remove(0);
+            }
+            Ok(json!({ "abandoned": true }))
+        }
+
+        async fn retire_access(
+            &self,
+            _: &str,
+            _: &str,
+            target: &AccessTarget,
+        ) -> Result<Value, WorkerError> {
+            let tag = match target {
+                AccessTarget::Server { server_id } => format!("server({server_id})"),
+                AccessTarget::SelfHosted => "self_hosted".to_owned(),
+            };
+            self.log.borrow_mut().push(format!("retire_lease {tag}"));
+            let mut retires = self.access_retires.borrow_mut();
+            if !retires.is_empty() {
+                return retires.remove(0);
+            }
+            Ok(json!({ "retired": true }))
         }
     }
 }
@@ -2592,5 +3507,396 @@ mod tests {
             "{}",
             e.message
         );
+    }
+
+    #[test]
+    fn federation_exchange_constants_are_declared_service_urls() {
+        assert!(erpc_core::endpoints::ensure_service_url(FEDERATION_TOKEN_URL).is_ok());
+        assert!(erpc_core::endpoints::ensure_service_url(FEDERATION_AUDIENCE).is_ok());
+    }
+
+    #[test]
+    fn wif_token_and_account_id_shapes_are_strictly_validated() {
+        let valid = format!("erpcwif_{}", "A1_b-".repeat(8) + "xyz");
+        assert_eq!(valid.len(), 51);
+        assert!(is_wif_token(&valid));
+        for bad in [
+            "",
+            "erpcwif_short",
+            "erpc_0123456789012345678901234567890123456789012",
+            &format!("erpcwif_{}!", "a".repeat(42)),
+            &format!("erpcwif_{}", "a".repeat(44)),
+        ] {
+            assert!(!is_wif_token(bad), "{bad:?}");
+        }
+        assert!(is_account_id("1"));
+        assert!(is_account_id("2147483647"));
+        for bad in ["", "0", "042", "-1", "2147483648", "42a"] {
+            assert!(!is_account_id(bad), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn direct_github_oidc_exchange_validates_audience_and_mints_in_memory_wif() {
+        use secrecy::ExposeSecret as _;
+        use std::io::{Read as _, Write as _};
+
+        let expected_wif = format!("erpcwif_{}", "k".repeat(43));
+        let expected_wif_server = expected_wif.clone();
+        let rule_id = "erpcfr_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            // 1. OIDC token GET
+            let (mut oidc_stream, _) = listener.accept().expect("accept oidc");
+            let mut req = String::new();
+            while !req.contains("\r\n\r\n") {
+                let mut buf = [0_u8; 2048];
+                let n = oidc_stream.read(&mut buf).expect("read oidc");
+                assert!(n > 0, "unexpected EOF on oidc GET");
+                req.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+            let expected_query = concat!("audience=https%3A%2F%2F", "user-api.erpc.global");
+            assert!(req.contains(expected_query), "{req}");
+            assert!(
+                req.to_ascii_lowercase()
+                    .contains("authorization: bearer gh-req-tok"),
+                "{req}"
+            );
+            let body = r#"{"value":"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJyZXBvIn0.c2ln"}"#;
+            write!(
+                oidc_stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .expect("write oidc");
+
+            // 2. OAuth exchange POST
+            let (mut ex_stream, _) = listener.accept().expect("accept exchange");
+            let mut ex_req = String::new();
+            while !ex_req.contains("\"organization_id\":\"42\"") {
+                let mut ex_buf = [0_u8; 4096];
+                let m = ex_stream.read(&mut ex_buf).expect("read exchange");
+                assert!(m > 0, "unexpected EOF on exchange POST: {ex_req}");
+                ex_req.push_str(&String::from_utf8_lossy(&ex_buf[..m]));
+            }
+            assert!(
+                ex_req.contains("\"grant_type\":\"urn:ietf:params:oauth:grant-type:jwt-bearer\""),
+                "{ex_req}"
+            );
+            assert!(
+                ex_req.contains("\"federation_rule_id\":\"erpcfr_aaaaaaaaaaaaaaaaaaaaaaaaaa\""),
+                "{ex_req}"
+            );
+            assert!(ex_req.contains("\"organization_id\":\"42\""), "{ex_req}");
+            let ex_body = format!(
+                "{{\"access_token\":\"{expected_wif_server}\",\"token_type\":\"Bearer\",\"expires_in\":900,\"scope\":\"worker.deploy\"}}"
+            );
+            write!(
+                ex_stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ex_body}",
+                ex_body.len()
+            )
+            .expect("write exchange");
+        });
+
+        let oidc_url = format!("http://127.0.0.1:{port}/token?api-version=2.0&audience=stale");
+        let exchange_url = format!("http://127.0.0.1:{port}/v1/oauth/token");
+
+        // Pre-existing `audience` query parameter is replaced rather than duplicated.
+        let replaced =
+            parse_oidc_request_url(&oidc_url, FEDERATION_AUDIENCE, true).expect("parsed");
+        let aud_values: Vec<String> = replaced
+            .query_pairs()
+            .filter(|(k, _)| k == "audience")
+            .map(|(_, v)| v.into_owned())
+            .collect();
+        assert_eq!(aud_values, vec![FEDERATION_AUDIENCE.to_owned()]);
+
+        let token = exchange_github_oidc_loopback_for_test(
+            rule_id,
+            "42",
+            &oidc_url,
+            "gh-req-tok",
+            FEDERATION_AUDIENCE,
+            &exchange_url,
+        )
+        .await
+        .expect("exchanged");
+        assert_eq!(token.expose_secret(), expected_wif);
+        server.join().expect("server");
+    }
+
+    #[tokio::test]
+    async fn direct_github_oidc_exchange_rejects_bad_urls() {
+        let rule_id = "erpcfr_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let oidc_url = "http://127.0.0.1:9/token?api-version=2.0";
+        let exchange_url = "http://127.0.0.1:9/v1/oauth/token";
+
+        // Production entry point refuses loopback `http://` on both OIDC and exchange URLs.
+        for loopback in [
+            "http://127.0.0.1:9/token",
+            "http://localhost:9/token",
+            "http://[::1]:9/token",
+        ] {
+            let err = exchange_github_oidc_with_urls(
+                rule_id,
+                "42",
+                loopback,
+                "gh-req-tok",
+                FEDERATION_AUDIENCE,
+                FEDERATION_TOKEN_URL,
+            )
+            .await
+            .expect_err("production refuses loopback http OIDC URL");
+            assert_eq!(err.code, Code::Usage, "{loopback}");
+        }
+        assert_eq!(
+            parse_oidc_exchange_url(exchange_url, false)
+                .expect_err("production refuses loopback http exchange URL")
+                .code,
+            Code::Usage
+        );
+
+        // Non-https non-loopback OIDC request URL and exchange URL with userinfo are refused.
+        let bad_http = ["http", "203.0.113.9/token"].join("://");
+        let err = exchange_github_oidc_loopback_for_test(
+            rule_id,
+            "42",
+            &bad_http,
+            "gh-req-tok",
+            FEDERATION_AUDIENCE,
+            exchange_url,
+        )
+        .await
+        .expect_err("non-https refused");
+        assert_eq!(err.code, Code::Usage);
+
+        let bad_userinfo_exchange =
+            ["https", "user:pw@user-api.erpc.global/v1/oauth/token"].join("://");
+        let err_userinfo = exchange_github_oidc_loopback_for_test(
+            rule_id,
+            "42",
+            oidc_url,
+            "gh-req-tok",
+            FEDERATION_AUDIENCE,
+            &bad_userinfo_exchange,
+        )
+        .await
+        .expect_err("userinfo on exchange URL refused");
+        assert_eq!(err_userinfo.code, Code::Usage);
+    }
+
+    #[tokio::test]
+    async fn direct_github_oidc_exchange_rejects_bad_scopes() {
+        use std::io::{Read as _, Write as _};
+
+        let expected_wif = format!("erpcwif_{}", "k".repeat(43));
+        let rule_id = "erpcfr_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+        // Missing, non-string, or wrong `scope` in exchange reply is refused.
+        for (bad_reply, expected_code) in [
+            (
+                format!(
+                    "{{\"access_token\":\"{expected_wif}\",\"token_type\":\"Bearer\",\"expires_in\":900}}"
+                ),
+                Code::Failed,
+            ),
+            (
+                format!(
+                    "{{\"access_token\":\"{expected_wif}\",\"token_type\":\"Bearer\",\"expires_in\":900,\"scope\":123}}"
+                ),
+                Code::Failed,
+            ),
+            (
+                format!(
+                    "{{\"access_token\":\"{expected_wif}\",\"token_type\":\"Bearer\",\"expires_in\":900,\"scope\":\"ai.messages\"}}"
+                ),
+                Code::NotSignedIn,
+            ),
+        ] {
+            let bad_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let bad_port = bad_listener.local_addr().expect("addr").port();
+            let bad_server = std::thread::spawn(move || {
+                let (mut s1, _) = bad_listener.accept().expect("accept 1");
+                let mut r1 = [0_u8; 2048];
+                let _ = s1.read(&mut r1);
+                let jwt = r#"{"value":"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJyZXBvIn0.c2ln"}"#;
+                write!(
+                    s1,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{jwt}",
+                    jwt.len()
+                )
+                .expect("write 1");
+                let (mut s2, _) = bad_listener.accept().expect("accept 2");
+                let mut r2 = [0_u8; 2048];
+                let _ = s2.read(&mut r2);
+                write!(
+                    s2,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bad_reply}",
+                    bad_reply.len()
+                )
+                .expect("write 2");
+            });
+            let bad_err = exchange_github_oidc_loopback_for_test(
+                rule_id,
+                "42",
+                &format!("http://127.0.0.1:{bad_port}/token"),
+                "gh-req-tok",
+                FEDERATION_AUDIENCE,
+                &format!("http://127.0.0.1:{bad_port}/v1/oauth/token"),
+            )
+            .await
+            .expect_err("bad scope refused");
+            assert_eq!(bad_err.code, expected_code);
+            bad_server.join().expect("bad_server");
+        }
+    }
+
+    #[tokio::test]
+    async fn federation_ssh_trust_requires_matching_fingerprint_and_ignores_disk_pins() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let existing_pins = dir.path().join("existing_worker_account.json");
+        let fresh_pins = dir.path().join("fresh_worker_account.json");
+        let m = Manifest::parse("name = \"bot\"\nchain = \"solana\"\n[env.prod]\naccount = true\n")
+            .expect("manifest");
+        let detail = env_detail();
+        let actual_fp = HostKey::parse(HOST_KEY).expect("host key").fingerprint();
+
+        let fake = Fake::new(detail.clone());
+        *fake.federation.borrow_mut() = true;
+        let fake_uid = fake.uid().await.expect("uid");
+
+        // Pre-populate `existing_pins` with a matching Anchor to verify federated CI
+        // never consults disk pins or lets a disk pin mask a missing/mismatched `--fingerprint`.
+        pin(
+            &existing_pins,
+            &pin_key(&fake_uid, "bot", "prod"),
+            &Anchor::of(APP_ID, &detail),
+        )
+        .expect("seed existing pin");
+
+        // Without `--fingerprint` / `ERPC_WORKER_HOST_FINGERPRINT`, federated CI refuses even if a disk pin exists.
+        let no_pin =
+            for_ssh_with_fingerprint(&fake, &app(), &m, &existing_pins, None, false, |_| {
+                panic!("never prompts")
+            })
+            .await
+            .expect_err("refused without explicit fingerprint");
+        assert_eq!(no_pin.code, Code::NeedsTerminal);
+        assert!(no_pin.hint.unwrap_or_default().contains(&actual_fp));
+
+        // Mismatched fingerprint is refused even when `existing_pins` matches on disk.
+        let wrong = for_ssh_with_fingerprint(
+            &fake,
+            &app(),
+            &m,
+            &existing_pins,
+            Some("SHA256:wrongfingerprintvalue"),
+            false,
+            |_| panic!("never prompts"),
+        )
+        .await
+        .expect_err("mismatch refused despite matching disk pin");
+        assert_eq!(wrong.code, Code::Failed);
+        assert!(wrong.message.contains("mismatch"), "{}", wrong.message);
+
+        // Matching fingerprint succeeds without a terminal and without writing pins to disk.
+        let kept = for_ssh_with_fingerprint(
+            &fake,
+            &app(),
+            &m,
+            &fresh_pins,
+            Some(&actual_fp),
+            false,
+            |_| panic!("never prompts"),
+        )
+        .await
+        .expect("trusted via matching fingerprint");
+        assert_eq!(
+            kept.manifest.env["prod"].host.as_deref(),
+            Some("203.0.113.10")
+        );
+        assert!(!fresh_pins.exists(), "ephemeral CI writes nothing to disk");
+    }
+
+    #[test]
+    fn federation_env_parsing_fails_closed_on_partial_empty_or_non_utf8_vars() {
+        use std::collections::BTreeMap;
+        use std::ffi::OsString;
+
+        let lookup = |vars: &BTreeMap<&str, OsString>| {
+            let configured = federation_configured_with(|k| vars.get(k).cloned());
+            let parsed = parse_federation_env_with(|k| vars.get(k).cloned());
+            (configured, parsed)
+        };
+
+        // Ambient `ACTIONS_ID_TOKEN_REQUEST_*` without ERPC federation vars leaves human mode active.
+        let mut ambient = BTreeMap::new();
+        ambient.insert(
+            "ACTIONS_ID_TOKEN_REQUEST_URL",
+            OsString::from(["https", "oidc.example.net/token"].join("://")),
+        );
+        ambient.insert("ACTIONS_ID_TOKEN_REQUEST_TOKEN", OsString::from("tok"));
+        let (cfg, res) = lookup(&ambient);
+        assert!(!cfg);
+        assert!(matches!(res, Ok(ParsedFederationEnv::None)));
+
+        // Missing `id-token: write` when `ERPC_FEDERATION_RULE_ID` is set fails closed (never falls back to human session).
+        let mut missing_oidc = BTreeMap::new();
+        missing_oidc.insert(
+            "ERPC_FEDERATION_RULE_ID",
+            OsString::from("erpcfr_aaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        );
+        missing_oidc.insert("ERPC_ACCOUNT_ID", OsString::from("42"));
+        let (cfg_m, res_m) = lookup(&missing_oidc);
+        assert!(cfg_m);
+        let Err(err_m) = res_m else {
+            panic!("expected NotSignedIn when OIDC vars missing");
+        };
+        assert_eq!(err_m.code, Code::NotSignedIn);
+        assert!(
+            err_m.message.contains("id-token: write"),
+            "{}",
+            err_m.message
+        );
+
+        // Empty `ERPC_ACCOUNT_ID` (e.g. unset `${{ vars.ERPC_ACCOUNT_ID }}`) fails closed.
+        let mut empty_acct = ambient.clone();
+        empty_acct.insert(
+            "ERPC_FEDERATION_RULE_ID",
+            OsString::from("erpcfr_aaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        );
+        empty_acct.insert("ERPC_ACCOUNT_ID", OsString::from(""));
+        let (cfg_e, res_e) = lookup(&empty_acct);
+        assert!(cfg_e);
+        let Err(err_e) = res_e else {
+            panic!("expected Usage when ERPC_ACCOUNT_ID empty");
+        };
+        assert_eq!(err_e.code, Code::Usage);
+
+        // Empty `ERPC_WORKER_DEPLOY_TOKEN` fails closed.
+        let mut empty_tok = BTreeMap::new();
+        empty_tok.insert("ERPC_WORKER_DEPLOY_TOKEN", OsString::from(""));
+        let (cfg_t, res_t) = lookup(&empty_tok);
+        assert!(cfg_t);
+        assert!(res_t.is_err());
+
+        // Non-UTF-8 `ERPC_WORKER_DEPLOY_TOKEN` on Unix fails closed instead of falling through.
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt as _;
+            let mut bad_utf8 = BTreeMap::new();
+            bad_utf8.insert(
+                "ERPC_WORKER_DEPLOY_TOKEN",
+                OsString::from_vec(vec![0xff, 0xfe]),
+            );
+            let (cfg_u, res_u) = lookup(&bad_utf8);
+            assert!(cfg_u);
+            let Err(err_u) = res_u else {
+                panic!("expected Usage on non-UTF-8 token");
+            };
+            assert_eq!(err_u.code, Code::Usage);
+        }
     }
 }

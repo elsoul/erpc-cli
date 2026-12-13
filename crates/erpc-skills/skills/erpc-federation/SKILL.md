@@ -1,21 +1,30 @@
 ---
 name: erpc-federation
-description: Calling ERPC AI from GitHub Actions with no API key in the repository, through a federation rule: erpc federation setup (guided), create, list, show, update, revoke and events; the workflow lines, the spending caps, what a person must run, and what to read when a run is refused.
+description: Calling ERPC AI or deploying an erpc worker app from GitHub Actions with no stored ERPC key, through a federation rule: erpc federation setup (guided), create (--scope ai.messages or worker.deploy), list, show, update, revoke and events; the workflow lines, spending caps, app/env binding, and what to read when a run is refused.
 ---
 
-# Federation: ERPC AI from GitHub Actions, no key stored
+# Federation: ERPC AI and worker deploys from GitHub Actions, no key stored
 
 A federation rule lets one workflow of one repository exchange the identity token GitHub gives
-its job for a short-lived ERPC AI credential. No API key is stored in the repository. The rule
-names the repository, the branches, the workflow file and the events a run may come from, and
-the most weighted tokens one run and one UTC month may use. `erpc federation` needs `erpc login`
-first.
+its job for a short-lived ERPC credential (`erpcwif_`). No long-lived ERPC token or API key is
+stored in the repository. A rule has one of two scopes:
+
+- `ai.messages` (the default): calls ERPC AI from the workflow, bounded by per-run and monthly
+  weighted-token spending ceilings (`--per-run-cap` and `--monthly-cap`).
+- `worker.deploy`: runs `erpc worker deploy` from the workflow for one specific worker app and
+  environment (`--app <name> --env <env>`, kept in the account with `account = true`).
+
+`erpc federation` needs `erpc login` first.
 
 ## When to use it
 
-- A GitHub Actions job should call ERPC AI (an agent, a triage run, a scheduled summary) and the
-  repository holds no key for it.
-- Not for the person's own machine: there `erpc ai` uses their sign-in.
+- `ai.messages`: a GitHub Actions job should call ERPC AI (an agent, a triage run, a scheduled
+  summary) and the repository holds no key for it.
+- `worker.deploy`: a GitHub Actions job (`--runner github-hosted`, `--runner erpc-runner` or
+  `--runner any`) should ship new releases and rotate `[access]` credentials for one
+  already-provisioned `erpc worker` environment without storing an ERPC session token or the app's
+  trading key in CI.
+- Not for the person's own machine: there `erpc ai` and `erpc worker` use their sign-in.
 
 ## Set one up
 
@@ -35,8 +44,26 @@ first.
    `workflow_dispatch`).
 5. Read how it went with `erpc federation events <rule id>`.
 
-Later steps of that job get `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, which the Anthropic
-SDKs read, and `ERPC_AI_TOKEN` for the job's own calls to ERPC AI.
+Later steps of an `ai.messages` job get `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, which
+the Anthropic SDKs read, and `ERPC_AI_TOKEN` for the job's own calls to ERPC AI.
+
+For a `worker.deploy` rule, the person creates it with `erpc federation create --scope
+worker.deploy --app <name> --env <env> --repo <owner>/<repo> --branch main --workflow
+.github/workflows/deploy.yml --event push --runner erpc-runner` (choosing the runner that fits
+their workflow: `--runner erpc-runner`, `--runner any` or `--runner github-hosted`; `--per-run-cap`
+and `--monthly-cap` are not used with `worker.deploy`). Because an ERPC-managed worker server's
+`inet erpc_ssh` firewall accepts only up to 16 pre-authorized single host IPs (`/32` or `/128`) and
+federated CI deploys never modify `ssh_allow`, the operator pre-authorizes the runner's fixed IP
+with `erpc worker firewall allow --to ssh <address> --env <env>` (dynamic-IP `--runner
+github-hosted` jobs cannot pass `inet erpc_ssh` unless they route SSH through a fixed pre-allowed
+IP or target a self-hosted server whose SSH firewall allows the runner). In the workflow (with the
+`id-token` permission set to `write`), the federation Action step sets `scope` to `worker.deploy`
+and exports `ERPC_WORKER_DEPLOY_TOKEN` for `erpc worker deploy --env <env> --yes` (without touching
+`ANTHROPIC_*`), or the deploy step sets `ERPC_FEDERATION_RULE_ID` and `ERPC_ACCOUNT_ID` so
+`erpc worker deploy --env <env> --yes` exchanges the job's identity token directly in memory
+(`--yes` is required on the non-interactive CI deploy step). The CI job also supplies the SSH login
+key via `ERPC_WORKER_SSH_KEY` and pins the server's SSH host key fingerprint via
+`ERPC_WORKER_HOST_FINGERPRINT` (or `--fingerprint <fingerprint>`).
 
 ## What to run and what to hand over
 
