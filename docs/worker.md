@@ -2607,6 +2607,11 @@ pubkey = "<its public key>"
 redis    = true                      # REDIS_URL = redis://127.0.0.1:6379/
 postgres = false                     # DATABASE_URL over the local socket
 
+[access]                             # minted ERPC AI / RPC credentials (requires account = true)
+ai                    = true
+ai_monthly_cap_tokens = 5000000
+rpc                   = true
+
 [waf]                                # an HTTP proxy in front of the app (The WAF)
 port = 8080                          # what firewall.app_allow opens instead
 
@@ -2792,6 +2797,110 @@ the warnings:
 - a setting `run.requires` names that nothing sets;
 - `firewall.app_allow` while the app listens on loopback only (not for an
   app behind a WAF, which should).
+
+### `[access]`: minted ERPC AI and RPC credentials
+
+An environment kept in the ERPC account (`account = true`) can ask `user-api`
+to mint and rotate short-lived or environment-scoped ERPC AI and shared RPC
+credentials on every deploy (and whenever `erpc worker start` unlocks a worker
+after a reboot), instead of storing an `ERPC_API_KEY` or ERPC AI token in a
+local store:
+
+```toml
+[access]
+ai                    = true
+ai_monthly_cap_tokens = 5000000      # 1 to 9007199254740991; required when ai = true
+rpc                   = true
+
+[env.staging.access]                 # optional per-environment override
+ai_monthly_cap_tokens = 1000000
+rpc                   = false
+```
+
+- **What the app receives in memory:**
+  - `ai = true`: `ANTHROPIC_AUTH_TOKEN` and `ERPC_AI_TOKEN` (set to the minted
+    `erpcat_` credential), plus `ANTHROPIC_BASE_URL` unless `[vars]` sets its
+    own override; `[vars]` and `[secrets]` must not define
+    `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` or `ERPC_AI_TOKEN`, and
+    `[secrets]` must not define `ANTHROPIC_BASE_URL`.
+  - `rpc = true`: `ERPC_API_KEY` (bound to the worker host's IP), plus
+    `SOLANA_RPC_ENDPOINT` unless `[vars]` sets its own override; `[vars]` and
+    `[secrets]` must not define `ERPC_API_KEY`, and `[secrets]` must not define
+    `SOLANA_RPC_ENDPOINT`.
+  - Both count toward `run.requires`, and their secret names are recorded in
+    the release's launch metadata so a rebooted worker stays `locked` until
+    `erpc worker start` or `erpc worker deploy` mints fresh credentials. When
+    an existing environment is moved with `erpc worker move --to account`, any
+    per-environment `[env.<name>.access]` block stays in `erpc.toml` and is
+    saved to the account record at the next operator `erpc worker deploy`.
+- **Rotation and lease settlement:** `deploy` (and `start` when the worker is
+  `locked`) reads any local `[wallet]` and `[secrets]` first, calls
+  `/v3/worker/apps/<app>/envs/<env>/access` to mint a new generation, streams
+  the wiped payload to `erpc-worker-agent` (`unlock`, or `patch-secrets` on CI),
+  and commits the lease once the release is healthy (or when activation rolls
+  back and restarts the previous release with the new generation). If the agent
+  refuses the secret payload before holding it, the lease is abandoned with
+  revocation; if SSH transport drops or activation leaves the running process
+  untouched, the lease is abandoned without revoking a credential that may
+  already be in use. Removing `[access]` retires the stored access lease only
+  after the new release activates cleanly.
+
+### Deploying from GitHub Actions (`worker.deploy`)
+
+An environment kept in the ERPC account (`account = true`) whose server is
+already provisioned and unlocked once from an operator terminal can be deployed
+from GitHub Actions without storing an ERPC session token, an API key or the
+app's trading key in GitHub Secrets:
+
+1. From an operator terminal (signed in with `erpc login`), deploy the
+   environment at least once so its server, firewall, `[access]` policy, and any
+   `[wallet]` or `[secrets]` are live in the worker agent's locked memory, allow
+   the CI runner's static outbound IP on the server's SSH firewall with
+   `erpc worker firewall allow --to ssh <runner-ip> --env <env>` (servers locked
+   down by `inet erpc_ssh` accept up to 16 single `/32` or `/128` host IPs and
+   federated CI deploys never modify `ssh_allow`, so standard dynamic-IP
+   `--runner github-hosted` jobs cannot pass `inet erpc_ssh` without a fixed
+   pre-authorized egress IP), and create a `worker.deploy` federation rule bound
+   to that app and environment:
+
+   ```bash
+   erpc federation create \
+     --scope worker.deploy \
+     --app pump-sniper \
+     --env live \
+     --repo <owner>/<repo> \
+     --branch main \
+     --workflow .github/workflows/deploy.yml \
+     --event push \
+     --runner erpc-runner
+   ```
+
+2. In `.github/workflows/deploy.yml` (with the `id-token` permission set to
+   `write`), run `.github/actions/federation` with `scope: worker.deploy`,
+   which exchanges the job's GitHub OIDC token (audience
+   `https://user-api.erpc.global`) at
+   `https://user-api.erpc.global/v1/oauth/token` and exports
+   `ERPC_WORKER_DEPLOY_TOKEN` (`erpc` can also perform the same exchange
+   directly in memory when `ERPC_FEDERATION_RULE_ID` and `ERPC_ACCOUNT_ID` are
+   set in the step's environment).
+3. Point `ERPC_WORKER_SSH_KEY` at the runner's SSH private key file (or `.pub`
+   file), pin the server's expected SSH host key fingerprint with
+   `--fingerprint <fingerprint>` or `ERPC_WORKER_HOST_FINGERPRINT`, and run
+   `erpc worker deploy --env <env> --yes`:
+   - `erpc` verifies the server's host key fingerprint against the pin without
+     touching disk, skips mutating stored firewall or `[access]` policy facts
+     (warning and using the stored policy if `erpc.toml`'s `[access]` differs),
+     rotates only `[access]` credentials via `patch-secrets` while leaving the
+     held trading key and operator secrets intact in locked agent memory, and
+     activates the new release.
+   - When the app declares `[wallet]` or `[secrets]`, if the server rebooted
+     (leaving the worker `locked` for its trading key or operator `[secrets]`)
+     or a newer `erpc-worker-agent` binary requires restarting the agent, the CI
+     deploy refuses before minting anything and tells the operator to run
+     `erpc worker start` or `erpc worker deploy` once from a terminal. An
+     `[access]`-only app (no `[wallet]` or `[secrets]`) restarts the agent when
+     upgraded and unlocks it in memory with freshly minted `[access]`
+     credentials.
 
 ## When something fails
 

@@ -23,9 +23,19 @@
 
 import { accessSync, appendFileSync, constants } from "node:fs";
 
-const BASE_URL = "https://ai.erpc.global";
-const EXCHANGE_URL = "https://ai.erpc.global/v1/oauth/token";
-const AUDIENCE = "https://ai.erpc.global";
+const TARGETS = Object.freeze({
+  "ai.messages": Object.freeze({
+    audience: "https://ai.erpc.global",
+    exchangeUrl: "https://ai.erpc.global/v1/oauth/token",
+    baseUrl: "https://ai.erpc.global",
+    serviceName: "ERPC AI",
+  }),
+  "worker.deploy": Object.freeze({
+    audience: "https://user-api.erpc.global",
+    exchangeUrl: "https://user-api.erpc.global/v1/oauth/token",
+    serviceName: "ERPC",
+  }),
+});
 const GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 const RULE_ID = /^erpcfr_[a-z2-7]{26}$/;
@@ -62,24 +72,39 @@ const isLoopback = (url) => ["127.0.0.1", "localhost", "[::1]"].includes(url.hos
 
 /** Every check that needs no request. Throws a Stop; returns what the exchange needs. */
 function checkBeforeAnyRequest(env) {
-  if (env.ANTHROPIC_API_KEY !== undefined) {
-    throw new Stop(
-      "ANTHROPIC_API_KEY is set in this step's environment. Given both it and ANTHROPIC_AUTH_TOKEN, " +
-        "the Anthropic TypeScript SDK sends the API key to the base URL, which here is ERPC AI. " +
-        "Remove it from the workflow, job and step env, and from any earlier write to GITHUB_ENV.",
-    );
+  const requestedScope = (env.INPUT_SCOPE ?? "").trim() || "ai.messages";
+  if (!Object.hasOwn(TARGETS, requestedScope)) {
+    throw new Stop('scope must be "ai.messages" or "worker.deploy".');
   }
-  if (env.ANTHROPIC_BASE_URL !== undefined && env.ANTHROPIC_BASE_URL !== BASE_URL) {
-    throw new Stop(
-      `ANTHROPIC_BASE_URL is already set to something other than ${BASE_URL}. ` +
-        "This Action sets it for the steps after it; remove the earlier value.",
-    );
-  }
-  if (env.ANTHROPIC_AUTH_TOKEN !== undefined && !CREDENTIAL.test(env.ANTHROPIC_AUTH_TOKEN)) {
-    throw new Stop(
-      "ANTHROPIC_AUTH_TOKEN is already set, and it is not an ERPC AI federated credential. " +
-        "This Action sets it for the steps after it; remove the earlier value.",
-    );
+  const target = TARGETS[requestedScope];
+
+  if (requestedScope === "ai.messages") {
+    if (env.ANTHROPIC_API_KEY !== undefined) {
+      throw new Stop(
+        "ANTHROPIC_API_KEY is set in this step's environment. Given both it and ANTHROPIC_AUTH_TOKEN, " +
+          "the Anthropic TypeScript SDK sends the API key to the base URL, which here is ERPC AI. " +
+          "Remove it from the workflow, job and step env, and from any earlier write to GITHUB_ENV.",
+      );
+    }
+    if (env.ANTHROPIC_BASE_URL !== undefined && env.ANTHROPIC_BASE_URL !== target.baseUrl) {
+      throw new Stop(
+        `ANTHROPIC_BASE_URL is already set to something other than ${target.baseUrl}. ` +
+          "This Action sets it for the steps after it; remove the earlier value.",
+      );
+    }
+    if (env.ANTHROPIC_AUTH_TOKEN !== undefined && !CREDENTIAL.test(env.ANTHROPIC_AUTH_TOKEN)) {
+      throw new Stop(
+        "ANTHROPIC_AUTH_TOKEN is already set, and it is not an ERPC AI federated credential. " +
+          "This Action sets it for the steps after it; remove the earlier value.",
+      );
+    }
+  } else if (requestedScope === "worker.deploy") {
+    if (env.ERPC_WORKER_DEPLOY_TOKEN !== undefined && !CREDENTIAL.test(env.ERPC_WORKER_DEPLOY_TOKEN)) {
+      throw new Stop(
+        "ERPC_WORKER_DEPLOY_TOKEN is already set, and it is not an ERPC federated credential. " +
+          "This Action sets it for the steps after it; remove the earlier value.",
+      );
+    }
   }
 
   const ruleId = (env["INPUT_RULE-ID"] ?? "").trim();
@@ -119,7 +144,7 @@ function checkBeforeAnyRequest(env) {
       throw new Stop(`${name} is not a file this step can write: run it as a step of a GitHub Actions job.`);
     }
   }
-  return { ruleId, accountId, identityUrl, requestToken };
+  return { requestedScope, target, ruleId, accountId, identityUrl, requestToken };
 }
 
 /** The body of an answer, read up to a bound. */
@@ -164,9 +189,9 @@ function transportFailure(who, error, { refusesRedirects = false } = {}) {
   return new Stop(`${who} ${reason}; nothing was exported.`);
 }
 
-async function fetchIdentityToken(identityUrl, requestToken, { fetchImpl, timeoutMs, log }) {
+async function fetchIdentityToken(identityUrl, requestToken, audience, { fetchImpl, timeoutMs, log }) {
   const url = new URL(identityUrl);
-  url.searchParams.set("audience", AUDIENCE);
+  url.searchParams.set("audience", audience);
   let response;
   let text;
   try {
@@ -190,7 +215,7 @@ async function fetchIdentityToken(identityUrl, requestToken, { fetchImpl, timeou
   return value;
 }
 
-function refusal(response, text, ruleId) {
+function refusal(response, text, ruleId, serviceName) {
   const body = parseObject(text);
   const code = typeof body.error === "string" && /^[a-z_]{1,40}$/.test(body.error) ? body.error : null;
   const detail = clean(body.error_description);
@@ -201,23 +226,23 @@ function refusal(response, text, ruleId) {
   if (response.status === 429) {
     const after = response.headers.get("retry-after") ?? "";
     const wait = /^\d{1,5}$/.test(after) ? `${after} seconds` : "a while";
-    return new Stop(`ERPC AI is rate limiting this exchange (${code ?? "rate_limited"}). Run the job again in ${wait}. If this run has spent the run's limit on credentials, only a new run exchanges again: a re-run of the job and the jobs of a matrix count as the same run.`);
+    return new Stop(`${serviceName} is rate limiting this exchange (${code ?? "rate_limited"}). Run the job again in ${wait}. If this run has spent the run's limit on credentials, only a new run exchanges again: a re-run of the job and the jobs of a matrix count as the same run.`);
   }
   if (response.status === 503) {
-    return new Stop(`ERPC AI is temporarily unavailable (${code ?? "temporarily_unavailable"}). Run the job again later.`);
+    return new Stop(`${serviceName} is temporarily unavailable (${code ?? "temporarily_unavailable"}). Run the job again later.`);
   }
   if (code === "invalid_grant") {
     return new Stop(
-      `ERPC AI refused the exchange: invalid_grant${quoted}. Every mismatch of identity or rule gets this answer. ` +
+      `${serviceName} refused the exchange: invalid_grant${quoted}. Every mismatch of identity or rule gets this answer. ` +
         `The rule's owner can read the reason with \`erpc federation events ${ruleId}\`. ` +
         "A refusal before the rule is found (the token's audience, signature or age, or a rule id and account id " +
         "that do not belong together) is not recorded there and shows only in this log.",
     );
   }
-  return new Stop(`ERPC AI refused the exchange with HTTP ${response.status}: ${code ?? "no error code"}${quoted}.`);
+  return new Stop(`${serviceName} refused the exchange with HTTP ${response.status}: ${code ?? "no error code"}${quoted}.`);
 }
 
-function readCredential(text) {
+function readCredential(text, requestedScope, serviceName) {
   const body = parseObject(text);
   const { access_token: token, token_type: type, expires_in: lifetime, scope } = body;
   let wrong = null;
@@ -225,19 +250,20 @@ function readCredential(text) {
   else if (typeof type !== "string" || type.toLowerCase() !== "bearer") wrong = "token_type";
   else if (!Number.isInteger(lifetime) || lifetime < 1 || lifetime > MAX_LIFETIME_SECONDS) wrong = "expires_in";
   else if (typeof scope !== "string" || scope.length > MAX_SCOPE || !SCOPE.test(scope)) wrong = "scope";
-  if (wrong) throw new Stop(`ERPC AI's answer has an ${wrong} of an unexpected shape; nothing was exported.`);
+  else if (scope !== requestedScope) wrong = "scope";
+  if (wrong) throw new Stop(`${serviceName}'s answer has an ${wrong} of an unexpected shape; nothing was exported.`);
   return { token, lifetime, scope };
 }
 
 async function exchange(env, { fetchImpl, timeoutMs, log }) {
-  const { ruleId, accountId, identityUrl, requestToken } = checkBeforeAnyRequest(env);
-  const assertion = await fetchIdentityToken(identityUrl, requestToken, { fetchImpl, timeoutMs, log });
+  const { requestedScope, target, ruleId, accountId, identityUrl, requestToken } = checkBeforeAnyRequest(env);
+  const assertion = await fetchIdentityToken(identityUrl, requestToken, target.audience, { fetchImpl, timeoutMs, log });
 
   const startedAt = Date.now();
   let response;
   let text;
   try {
-    response = await fetchImpl(EXCHANGE_URL, {
+    response = await fetchImpl(target.exchangeUrl, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({
@@ -251,21 +277,25 @@ async function exchange(env, { fetchImpl, timeoutMs, log }) {
     });
     text = await readBounded(response);
   } catch (error) {
-    throw transportFailure("ERPC AI", error, { refusesRedirects: true });
+    throw transportFailure(target.serviceName, error, { refusesRedirects: true });
   }
-  if (response.status !== 200) throw refusal(response, text, ruleId);
+  if (response.status !== 200) throw refusal(response, text, ruleId, target.serviceName);
 
-  const { token, lifetime, scope } = readCredential(text);
+  const { token, lifetime, scope } = readCredential(text, requestedScope, target.serviceName);
   // Masked before it is written or printed anywhere.
   log(`::add-mask::${token}`);
   const expiresAt = new Date(startedAt + lifetime * 1000).toISOString();
+  const envPayload =
+    requestedScope === "worker.deploy"
+      ? `ERPC_WORKER_DEPLOY_TOKEN=${token}\n`
+      : `ANTHROPIC_BASE_URL=${target.baseUrl}\nANTHROPIC_AUTH_TOKEN=${token}\nERPC_AI_TOKEN=${token}\n`;
   try {
     appendFileSync(env.GITHUB_OUTPUT, `expires-at=${expiresAt}\nscope=${scope}\n`);
-    appendFileSync(env.GITHUB_ENV, `ANTHROPIC_BASE_URL=${BASE_URL}\nANTHROPIC_AUTH_TOKEN=${token}\nERPC_AI_TOKEN=${token}\n`);
+    appendFileSync(env.GITHUB_ENV, envPayload);
   } catch {
     throw new Stop("could not write the credential to GITHUB_ENV or GITHUB_OUTPUT.");
   }
-  log(`ERPC AI credential issued for scope ${scope}, valid until ${expiresAt}. It is masked in this log.`);
+  log(`${target.serviceName} credential issued for scope ${scope}, valid until ${expiresAt}. It is masked in this log.`);
 }
 
 /**

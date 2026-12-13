@@ -74,6 +74,14 @@ hold the credential are masked; `ANTHROPIC_BASE_URL` is a constant, and is not:
 | `ANTHROPIC_AUTH_TOKEN` | the credential, which is what the Anthropic SDKs read |
 | `ERPC_AI_TOKEN` | the same credential, for the job's own calls to ERPC AI |
 
+When `scope: worker.deploy` is passed, the Action requests an identity token
+for audience `https://user-api.erpc.global`, exchanges it at
+`https://user-api.erpc.global/v1/oauth/token`, and exports:
+
+| Variable | Value |
+| --- | --- |
+| `ERPC_WORKER_DEPLOY_TOKEN` | the masked `erpcwif_...` credential consumed in memory by `erpc worker deploy` |
+
 The step's outputs carry no secret:
 
 | Output | Value |
@@ -91,10 +99,14 @@ read it, so run only steps you trust in a job that has it.
 The Action stops, with one `::error::` line that says what to change, before
 any request when:
 
-- `ANTHROPIC_API_KEY` is set in its environment, with any value, empty
-  included;
-- `ANTHROPIC_BASE_URL` is set to anything but `https://ai.erpc.global`, or
-  `ANTHROPIC_AUTH_TOKEN` is set to anything but an ERPC AI credential;
+- when `scope` is `ai.messages` (the default): `ANTHROPIC_API_KEY` is set in its
+  environment, with any value, empty included; or `ANTHROPIC_BASE_URL` is set to
+  anything but `https://ai.erpc.global`, or `ANTHROPIC_AUTH_TOKEN` is set to
+  anything but an ERPC AI credential;
+- when `scope` is `worker.deploy`: `ERPC_WORKER_DEPLOY_TOKEN` is already set in
+  its environment to anything other than a valid `erpcwif_` credential (`ANTHROPIC_*`
+  variables are neither read nor modified);
+- `scope` is anything other than `ai.messages` or `worker.deploy`;
 - `rule-id` is not an `erpcfr_` id, or `account-id` is not a decimal number up
   to 2147483647;
 - the job has no identity token to ask for, because it lacks

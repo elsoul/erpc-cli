@@ -163,6 +163,9 @@ pub enum Verb {
     Status,
     /// The key and the secrets, on standard input.
     Unlock,
+    /// Updates named secrets in memory without touching the key or other
+    /// secrets, on standard input.
+    PatchSecrets,
     /// Forgets the key and the secrets.
     Lock,
     /// Runs the app.
@@ -330,6 +333,7 @@ impl Command {
                     Verb::Install(release) => format!("install '{}'", release.as_str()),
                     Verb::Status => "status".to_owned(),
                     Verb::Unlock => "unlock".to_owned(),
+                    Verb::PatchSecrets => "patch-secrets".to_owned(),
                     Verb::Lock => "lock".to_owned(),
                     Verb::Start => "start".to_owned(),
                     Verb::Stop => "stop".to_owned(),
@@ -498,6 +502,7 @@ mod tests {
             Verb::WafApply,
             Verb::WafRemove,
             Verb::BenchRpc,
+            Verb::PatchSecrets,
             Verb::BackupSetup(super::TimeOfDay::new("03:05").expect("time")),
             Verb::BackupRemove,
             Verb::BackupStatus,

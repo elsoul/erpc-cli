@@ -1837,7 +1837,7 @@ async fn server(
         let host_key =
             crate::node::common::host_key(host, port, None, at.fingerprint.as_deref(), say)
                 .map_err(failed)?;
-        let (_, identity) = crate::ai::vps_access::login_key().map_err(failed)?;
+        let identity = crate::ai::vps_access::login_identity().map_err(failed)?;
         return Ok(found(
             Waiting::Ready(Server {
                 target: Target {
@@ -2228,31 +2228,143 @@ pub(crate) fn kept_where(mut report: Value, in_account: bool) -> Value {
 /// before this machine's tools are looked for, a server is chosen or
 /// anything is bought.
 ///
+#[derive(Clone, Copy)]
+enum EffectiveAccess<'a> {
+    FromManifest,
+    Override(Option<&'a erpc_worker::manifest::ResolvedAccess>),
+}
+
 /// What the app keeps in the keystore is where a `--prepare` and a deploy
 /// part. A deploy hands the key and the secrets over, so it opens the
 /// keystore now: a passphrase nobody can type must not be found out after
 /// a server is bought. A `--prepare` reads neither, so it only looks that
 /// the entries are there, asks for no passphrase, and is not stopped by a
 /// keystore that is locked.
+#[cfg(test)]
 fn app_ready(app: &App, at: &Where) -> Result<(PathBuf, Manifest), CliError> {
     app_ready_in(crate::worker::secrets::context(), app, at)
 }
 
 /// [`app_ready`], for a process in `context` as the secret gate reads it:
 /// this process's, except in a test, which says who is there.
+#[cfg(test)]
 fn app_ready_in(
     context: erpc_secret::gate::Context,
     app: &App,
     at: &Where,
 ) -> Result<(PathBuf, Manifest), CliError> {
-    let (path, m) = match &at.kept {
-        Some(kept) => (crate::worker::load(&app.dir)?.0, kept.clone()),
-        None => load_env(app)?,
+    app_ready_for(context, app, at, EffectiveAccess::FromManifest, false)
+}
+
+fn check_effective_access_conflicts(
+    m: &Manifest,
+    app: &App,
+    access: &erpc_worker::manifest::ResolvedAccess,
+) -> Result<(), CliError> {
+    let scope = app.scope();
+    if access.ai {
+        for key in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ERPC_AI_TOKEN"] {
+            if m.vars.contains_key(key) || m.secrets.contains_key(key) {
+                return Err(CliError::new(
+                    Code::Usage,
+                    format!(
+                        "stored [access] ai = true on environment {} conflicts with `{key}` in erpc.toml; remove `{key}` or update the stored [access] policy from an operator terminal with `erpc worker deploy{scope}`",
+                        app.env
+                    ),
+                ));
+            }
+        }
+        if m.secrets.contains_key("ANTHROPIC_BASE_URL") {
+            return Err(CliError::new(
+                Code::Usage,
+                format!(
+                    "stored [access] ai = true on environment {} conflicts with `secrets.ANTHROPIC_BASE_URL` in erpc.toml; override ANTHROPIC_BASE_URL in `[vars]` or update the stored [access] policy from an operator terminal with `erpc worker deploy{scope}`",
+                    app.env
+                ),
+            ));
+        }
+    }
+    if access.rpc {
+        if m.vars.contains_key("ERPC_API_KEY") || m.secrets.contains_key("ERPC_API_KEY") {
+            return Err(CliError::new(
+                Code::Usage,
+                format!(
+                    "stored [access] rpc = true on environment {} conflicts with `ERPC_API_KEY` in erpc.toml; remove `ERPC_API_KEY` or update the stored [access] policy from an operator terminal with `erpc worker deploy{scope}`",
+                    app.env
+                ),
+            ));
+        }
+        if m.secrets.contains_key("SOLANA_RPC_ENDPOINT") {
+            return Err(CliError::new(
+                Code::Usage,
+                format!(
+                    "stored [access] rpc = true on environment {} conflicts with `secrets.SOLANA_RPC_ENDPOINT` in erpc.toml; override SOLANA_RPC_ENDPOINT in `[vars]` or update the stored [access] policy from an operator terminal with `erpc worker deploy{scope}`",
+                    app.env
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn app_ready_for(
+    context: erpc_secret::gate::Context,
+    app: &App,
+    at: &Where,
+    access_override: EffectiveAccess<'_>,
+    federation: bool,
+) -> Result<(PathBuf, Manifest), CliError> {
+    let (path, m) = if let Some(kept) = &at.kept {
+        (crate::worker::load(&app.dir)?.0, kept.clone())
+    } else {
+        let raw = crate::worker::load(&app.dir)?;
+        if raw.1.effective_access(&app.env).is_some()
+            && !crate::worker::account::kept_there(&raw.1, &app.env)
+        {
+            return Err(CliError::new(
+                Code::Usage,
+                format!(
+                    "[access] is enabled for environment {}, which requires the environment to be kept in the ERPC account (`account = true` under [env.{}])",
+                    app.env, app.env
+                ),
+            ));
+        }
+        load_env(app)?
     };
+    let manifest_access = m.effective_access(&app.env);
+    let effective_access = match access_override {
+        EffectiveAccess::Override(overridden) => overridden,
+        EffectiveAccess::FromManifest => manifest_access.as_ref(),
+    };
+    if effective_access.is_some()
+        && at.kept.is_none()
+        && !crate::worker::account::kept_there(&m, &app.env)
+    {
+        return Err(CliError::new(
+            Code::Usage,
+            format!(
+                "[access] is enabled for environment {}, which requires the environment to be kept in the ERPC account (`account = true` under [env.{}])",
+                app.env, app.env
+            ),
+        ));
+    }
     let asked_lines = at.lines();
     let mut provided: Vec<&str> = asked_lines.iter().map(|(k, _)| k.setting()).collect();
     if let Some(env) = m.env.get(&app.env) {
         provided.extend(env.line_vars().map(|(setting, _)| setting));
+    }
+    if let Some(access) = effective_access {
+        check_effective_access_conflicts(&m, app, access)?;
+        if access.ai {
+            provided.extend([
+                "ANTHROPIC_AUTH_TOKEN",
+                "ERPC_AI_TOKEN",
+                "ANTHROPIC_BASE_URL",
+            ]);
+        }
+        if access.rpc {
+            provided.extend(["ERPC_API_KEY", "SOLANA_RPC_ENDPOINT"]);
+        }
     }
     let missing = m.missing_besides(&provided);
     if !missing.is_empty() {
@@ -2295,16 +2407,21 @@ fn app_ready_in(
         };
         return Err(failed(t!("worker_deploy.missing", name = m.name, settings)).hint(hint));
     }
-    Launch::for_app(&m, &Env::default()).map_err(failed)?;
-    // The key is read at step 8, which a --prepare never reaches: asked
-    // for here, before anything is bought, only when it will be.
-    if m.wallet.is_some() && !at.upto.prepares() {
-        crate::worker::secrets::gate(context).map_err(failed)?;
-    }
-    if at.upto.prepares() {
-        crate::worker::secrets::kept_for(&m).map_err(failed)?;
-    } else {
-        crate::worker::secrets::ready_for(&m).map_err(failed)?;
+    Launch::for_app_with_access(&m, &Env::default(), effective_access).map_err(failed)?;
+    // On a federated CI runner, `[wallet]` and `[secrets]` remain in locked
+    // RAM on the server and are preserved via `patch-secrets` (checked against
+    // `ctl status` at step 8 before anything is minted).
+    if !federation {
+        // The key is read at step 8, which a --prepare never reaches: asked
+        // for here, before anything is bought, only when it will be.
+        if m.wallet.is_some() && !at.upto.prepares() {
+            crate::worker::secrets::gate(context).map_err(failed)?;
+        }
+        if at.upto.prepares() {
+            crate::worker::secrets::kept_for(&m).map_err(failed)?;
+        } else {
+            crate::worker::secrets::ready_for(&m).map_err(failed)?;
+        }
     }
     Ok((path, m))
 }
@@ -2329,7 +2446,7 @@ struct Ready {
 }
 
 /// Step 1 of a deploy, and what refuses one before anything is bought, in
-/// this order: the app and its settings, key and secrets ([`app_ready`]);
+/// this order: the app and its settings, key and secrets (`app_ready_for`);
 /// what the build needs on this machine, the Rust that would build the app
 /// asked in its directory (`rustc`, `rustup`), and the key to log in with
 /// (`login`); the lines to forget; a VPS on record that has ended outside
@@ -2339,6 +2456,7 @@ struct Ready {
 /// refused after the server or another line is bought, they would be left
 /// charged. A new environment's record starts as where it is kept, so that
 /// a VPS bought next goes on record at once.
+#[cfg(test)]
 async fn before_buying<O, F>(
     app: &App,
     at: &Where,
@@ -2351,7 +2469,32 @@ where
     O: FnOnce() -> F,
     F: core::future::Future<Output = Result<Api, CliError>>,
 {
-    let (path, m) = ready_here(app, at, login)?;
+    before_buying_for(
+        app,
+        at,
+        scope,
+        (EffectiveAccess::FromManifest, false),
+        login,
+        ended,
+        open,
+    )
+    .await
+}
+
+async fn before_buying_for<O, F>(
+    app: &App,
+    at: &Where,
+    scope: &str,
+    (access_override, federation): (EffectiveAccess<'_>, bool),
+    login: impl FnOnce() -> Result<(), String>,
+    ended: impl AsyncFnOnce(&mut Env, &EnvRecord<'_>) -> Result<(), CliError>,
+    open: O,
+) -> Result<Ready, CliError>
+where
+    O: FnOnce() -> F,
+    F: core::future::Future<Output = Result<Api, CliError>>,
+{
+    let (path, m) = ready_here(app, at, access_override, federation, login)?;
     let id = UnitId::new(&m.unit_id(&app.env)).map_err(failed)?;
     // Lines to forget are checked now, before anything is built or bought.
     take_lines(
@@ -2393,9 +2536,17 @@ where
 fn ready_here(
     app: &App,
     at: &Where,
+    access_override: EffectiveAccess<'_>,
+    federation: bool,
     login: impl FnOnce() -> Result<(), String>,
 ) -> Result<(PathBuf, Manifest), CliError> {
-    let (path, m) = app_ready(app, at)?;
+    let (path, m) = app_ready_for(
+        crate::worker::secrets::context(),
+        app,
+        at,
+        access_override,
+        federation,
+    )?;
     // A build that fails after a VPS was bought leaves it charged; so does
     // a Rust too old for the app, which only a probe that asks `rustc`
     // finds.
@@ -2427,7 +2578,9 @@ fn ready_here(
 /// ([`crate::worker::first_deploy`]). `at.kept` is erpc.toml as read when
 /// it keeps the environment in the account already.
 pub(crate) fn ready_to_start(app: &App, at: &Where) -> Result<(PathBuf, Manifest), CliError> {
-    ready_here(app, at, || crate::ai::vps_access::login_key().map(drop))
+    ready_here(app, at, EffectiveAccess::FromManifest, false, || {
+        crate::ai::vps_access::login_key().map(drop)
+    })
 }
 
 #[allow(
@@ -2447,20 +2600,51 @@ async fn run<A: Account>(
     // bought. Every next command a hint names is for this app and
     // environment.
     let scope = app.scope();
+    let pre_access = held.map(|(api, held)| {
+        crate::worker::deploy_account::resolve_deploy_access(
+            api,
+            &held.manifest,
+            &app.env,
+            &held.record,
+        )
+    });
+    let access_override = pre_access
+        .as_ref()
+        .map_or(EffectiveAccess::FromManifest, |(resolved, _)| {
+            EffectiveAccess::Override(resolved.as_ref())
+        });
+    let is_federation = held.is_some_and(|(api, _)| api.is_federation());
     let Ready {
         path,
         m,
         id,
         env_before,
-    } = before_buying(
+    } = before_buying_for(
         app,
         at,
         &scope,
-        || crate::ai::vps_access::login_key().map(drop),
+        (access_override, is_federation),
+        || {
+            if is_federation {
+                crate::ai::vps_access::login_identity().map(drop)
+            } else {
+                crate::ai::vps_access::login_key().map(drop)
+            }
+        },
         async |env: &mut Env, kept: &EnvRecord<'_>| drop_ended_vps(env, kept, &scope, say).await,
         || async { Ok(Api::open().await?.accepting(at.starts.accepted())) },
     )
-    .await?;
+    .await
+    .map_err(|mut err| {
+        if let Some((_, Some(policy_warning))) = &pre_access {
+            err.message = format!("{}\nnote: {policy_warning}", err.message);
+        }
+        err
+    })?;
+    let effective_access = match &pre_access {
+        Some((resolved, _)) => resolved.clone(),
+        None => m.effective_access(&app.env),
+    };
     let kept = EnvRecord {
         path: &path,
         app: &m.name,
@@ -2470,12 +2654,19 @@ async fn run<A: Account>(
     // An environment kept in the ERPC account: what this deploy writes goes
     // there, built on the record it last answered with.
     let mut account = match held {
-        Some((api, held)) => Some(crate::worker::deploy_account::Deploying::new(
-            api,
-            &m.name,
-            held,
-            crate::worker::account::pins_path().map_err(failed)?,
-        )),
+        Some((api, held)) => {
+            let pins = if api.is_federation() {
+                PathBuf::new()
+            } else {
+                crate::worker::account::pins_path().map_err(failed)?
+            };
+            let mut deploying =
+                crate::worker::deploy_account::Deploying::new(api, &m.name, held, pins);
+            if let Some((_, Some(policy_warning))) = &pre_access {
+                deploying.warnings.push(policy_warning.clone());
+            }
+            Some(deploying)
+        }
         None => None,
     };
     // What it ships, checked against what the account keeps of it now.
@@ -2540,7 +2731,11 @@ async fn run<A: Account>(
     let (name, worker, rel) = (&m.name, id.as_str(), release.as_str());
     say.line(&t!("worker_deploy.plan", name, release = rel, to, worker));
     let session = open(&server.target)?;
-    let controller = crate::worker::firewall::controller(&session);
+    let controller = if is_federation {
+        None
+    } else {
+        crate::worker::firewall::controller(&session)
+    };
 
     // 4. The agent and its unit.
     let staged_agent = format!("{UPLOADS}/agent/erpc-worker-agent");
@@ -2617,8 +2812,16 @@ async fn run<A: Account>(
         target: &server.target,
         id: &id,
     };
-    let mut synced =
-        crate::worker::firewall::sync(&firewall, &m, &app.env, &env_before, controller, ask, say)?;
+    let mut synced = crate::worker::firewall::sync_preserving_ssh(
+        &firewall,
+        &m,
+        &app.env,
+        &env_before,
+        controller,
+        ask,
+        say,
+        is_federation,
+    )?;
     let ssh_allow = synced.ssh_allow().to_vec();
 
     // erpc.toml names the server from here on, whatever fails later: the
@@ -2650,9 +2853,13 @@ async fn run<A: Account>(
         }
         None => kept.save(&env, None),
     };
-    let root = index_root(&path);
-    let _ = crate::account::session::beside_config(erpc_worker::index::FILE_NAME)
-        .and_then(|p| erpc_worker::index::update(&p, |i| Ok(((), i.remember(&m.name, &root)?))));
+    if !is_federation {
+        let root = index_root(&path);
+        let _ =
+            crate::account::session::beside_config(erpc_worker::index::FILE_NAME).and_then(|p| {
+                erpc_worker::index::update(&p, |i| Ok(((), i.remember(&m.name, &root)?)))
+            });
+    }
 
     // 6. The data lines, now that the server's address is known and on
     // record; the app gets their endpoints when it starts. A line the
@@ -2729,7 +2936,8 @@ async fn run<A: Account>(
             None => None,
         },
     };
-    let launch = Launch::for_app(&m, &env).map_err(failed)?;
+    let launch =
+        Launch::for_app_with_access(&m, &env, effective_access.as_ref()).map_err(failed)?;
 
     // 7. The release.
     let session = open(&server.target)?;
@@ -2764,64 +2972,89 @@ async fn run<A: Account>(
     ctl_ok(&session, &id, Verb::Install(release.clone()), None)?;
     say.line(&t!("worker_deploy.installed", release = release.as_str()));
 
-    // 8. The key and the secrets, in `hand_over`'s order: read first, so
-    // that a key nobody allowed leaves the app that runs running; then an
-    // agent that step 4 left running although a newer one is installed is
-    // restarted, which stops the app; then the key goes to it at once.
-    // Nothing between step 4 and here asked the agent for more than its
-    // status.
-    // For an environment kept in the account, the account records that the
-    // app runs first ([`record_then_hand_over`]): a record it does not take,
-    // or a record changed during the build, hands nothing over.
-    let handed = crate::worker::deploy_account::record_then_hand_over(
-        account.as_mut(),
-        app,
-        at.upto.prepares(),
-        || {
-            hand_over(
-                at.upto,
-                waiting,
-                &scope,
-                || unlock_request(&m),
-                || {
+    // 8 & 9. Hand over secrets (and rotate `[access]` credentials when
+    // kept in the ERPC account), then activate the release.
+    let (restarted, answer) = if let Some(acct) = account.as_mut() {
+        let rotated = crate::worker::deploy_account::rotate_and_activate(
+            acct,
+            &m,
+            app,
+            effective_access.as_ref(),
+            at.upto.prepares(),
+            waiting == WaitingAgent::Restart,
+            &release,
+            &scope,
+            crate::worker::remote::read_local_secrets,
+            || {
+                crate::worker::remote::positions_warning(&m, app, say);
+                say.line(&t!("worker_deploy.agent.restarting"));
+            },
+            |restarted| {
+                if !restarted {
                     crate::worker::remote::positions_warning(&m, app, say);
-                    say.line(&t!("worker_deploy.agent.restarting"));
-                },
-                |verb, stdin| ctl_ok(&session, &id, verb, stdin),
-            )
-        },
-    )
-    .await;
-    // Said on a failure from here on: that the account now says the app
-    // runs, only when this deploy did record it (a server of the person's
-    // own has no such record), and a pin that could not follow a write.
-    let recorded = account.as_ref().is_some_and(|a| a.recorded);
-    let warned = account
-        .as_ref()
-        .map(|a| a.warnings.join(&t!("worker_account.hint_sep")))
-        .filter(|w| !w.is_empty());
-    let runs_said = |e: CliError| {
-        let mut notes: Vec<String> = Vec::new();
-        if recorded {
-            notes.push(t!("worker_account.says_running", scope = app.scope()));
+                }
+                say.line(&t!("worker_deploy.starting"));
+            },
+            |verb, stdin| crate::worker::remote::ctl_call(&session, &id, verb, stdin),
+            |e| after_restart(e, &scope),
+            agent_restarted,
+            |ans| activation_failed(ans, release.as_str(), &scope),
+        )
+        .await;
+        let recorded = acct.recorded;
+        let warned =
+            (!acct.warnings.is_empty()).then(|| acct.warnings.join(&t!("worker_account.hint_sep")));
+        let runs_said = |e: CliError| {
+            let mut notes: Vec<String> = Vec::new();
+            if recorded {
+                notes.push(t!("worker_account.says_running", scope = app.scope()));
+            }
+            notes.extend(warned.clone());
+            if notes.is_empty() {
+                return e;
+            }
+            let note = notes.join(&t!("worker_account.hint_sep"));
+            match e.hint.clone() {
+                Some(hint) => e.hint(format!("{hint}{}{note}", t!("worker_account.hint_sep"))),
+                None => e.hint(note),
+            }
+        };
+        match rotated.map_err(runs_said)? {
+            Some(done) => (done.0, Some(done.1)),
+            None => (false, None),
         }
-        notes.extend(warned.clone());
-        if notes.is_empty() {
-            return e;
-        }
-        let note = notes.join(&t!("worker_account.hint_sep"));
-        match e.hint.clone() {
-            Some(hint) => e.hint(format!("{hint}{}{note}", t!("worker_account.hint_sep"))),
-            None => e.hint(note),
+    } else {
+        let handed = crate::worker::deploy_account::record_then_hand_over(
+            None::<&mut crate::worker::deploy_account::Deploying<'_, A>>,
+            app,
+            at.upto.prepares(),
+            || {
+                hand_over(
+                    at.upto,
+                    waiting,
+                    &scope,
+                    || unlock_request(&m),
+                    || {
+                        crate::worker::remote::positions_warning(&m, app, say);
+                        say.line(&t!("worker_deploy.agent.restarting"));
+                    },
+                    |verb, stdin| ctl_ok(&session, &id, verb, stdin),
+                )
+            },
+        )
+        .await?;
+        match handed {
+            Some(restarted) => (restarted, None),
+            None => (false, None),
         }
     };
-    let handed = handed.map_err(runs_said)?;
+
     // A --prepare ends here, with nothing handed over: the server, the
     // firewall, the lines and the release are in place, and nothing that
     // needs the key or a secret was read. Nothing was started, stopped or
     // restarted: the app that runs there, if any, runs on, from the release
     // and under the agent it had (step 4 left a running agent running).
-    let Some(restarted) = handed else {
+    if at.upto.prepares() {
         let host = &server.target.host;
         let from = ssh_allow
             .iter()
@@ -2901,29 +3134,27 @@ async fn run<A: Account>(
             }),
             account.is_some(),
         ));
-    };
-    // What a failure from here on carries for --json: the agent was
-    // restarted, whatever became of the start.
-    let restarted_said = |e: CliError| {
-        let e = runs_said(e);
-        if restarted { agent_restarted(e) } else { e }
-    };
-
-    // 9. Activation, which restarts an app already running there.
-    if !restarted {
-        crate::worker::remote::positions_warning(&m, app, say);
     }
-    say.line(&t!("worker_deploy.starting"));
-    let answer =
-        ctl(&session, &id, Verb::Activate(release.clone()), None).map_err(restarted_said)?;
 
-    if answer["ok"].as_bool() != Some(true) {
-        return Err(restarted_said(activation_failed(
-            &answer,
-            release.as_str(),
-            &scope,
-        )));
-    }
+    let answer = if let Some(already_activated) = answer {
+        already_activated
+    } else {
+        let restarted_said = |e: CliError| if restarted { agent_restarted(e) } else { e };
+        if !restarted {
+            crate::worker::remote::positions_warning(&m, app, say);
+        }
+        say.line(&t!("worker_deploy.starting"));
+        let ans =
+            ctl(&session, &id, Verb::Activate(release.clone()), None).map_err(restarted_said)?;
+        if ans["ok"].as_bool() != Some(true) {
+            return Err(restarted_said(activation_failed(
+                &ans,
+                release.as_str(),
+                &scope,
+            )));
+        }
+        ans
+    };
     let host = &server.target.host;
     let from = ssh_allow
         .iter()
@@ -6137,6 +6368,74 @@ mod tests {
         assert!(
             both.starts_with("refused") && both.ends_with("conflict"),
             "{both}"
+        );
+    }
+
+    #[test]
+    fn access_requires_account_mode_and_satisfies_run_requires() {
+        use super::{Where, app_ready_in};
+        use crate::cli::error::Code;
+        use erpc_secret::gate::Context;
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let app = super::App {
+            dir: crate::worker::Dir::at(home.path()),
+            env: "prod".to_owned(),
+        };
+        let without_account = "name = \"bot\"\nchain = \"solana\"\n\
+            [run]\nrequires = [\"ANTHROPIC_AUTH_TOKEN\", \"ERPC_API_KEY\"]\n\
+            [access]\nai = true\nai_monthly_cap_tokens = 100000\nrpc = true\n\
+            [env.prod]\nhost = \"203.0.113.10\"\n";
+        std::fs::write(home.path().join("erpc.toml"), without_account).expect("write");
+        let err = app_ready_in(Context::empty(), &app, &Where::default())
+            .expect_err("refused without account = true");
+        assert_eq!(err.code, Code::Usage);
+        assert!(err.message.contains("account = true"), "{}", err.message);
+
+        let with_account = "name = \"bot\"\nchain = \"solana\"\n\
+            [run]\nrequires = [\"ANTHROPIC_AUTH_TOKEN\", \"ERPC_API_KEY\", \"SOLANA_RPC_ENDPOINT\"]\n\
+            [access]\nai = true\nai_monthly_cap_tokens = 100000\nrpc = true\n\
+            [env.prod]\naccount = true\n";
+        std::fs::write(home.path().join("erpc.toml"), with_account).expect("write");
+        let kept_manifest = erpc_worker::manifest::Manifest::parse(with_account).expect("parse");
+        let at = Where {
+            kept: Some(kept_manifest),
+            ..Where::default()
+        };
+        let (_, ready) =
+            app_ready_in(Context::empty(), &app, &at).expect("access satisfies run.requires");
+        assert_eq!(ready.name, "bot");
+
+        // Stored account `[access]` policy in CI fails closed when checked-out `erpc.toml`
+        // declares a conflicting `[secrets]` entry before an operator updates the account policy.
+        let migrated_to_secrets = "name = \"bot\"\nchain = \"solana\"\n\
+            [secrets]\nERPC_API_KEY = \"keystore:erpc-worker/bot.ERPC_API_KEY\"\n\
+            [env.prod]\naccount = true\n";
+        std::fs::write(home.path().join("erpc.toml"), migrated_to_secrets).expect("write");
+        let kept_migrated =
+            erpc_worker::manifest::Manifest::parse(migrated_to_secrets).expect("parse");
+        let at_migrated = Where {
+            kept: Some(kept_migrated),
+            ..Where::default()
+        };
+        let stored_rpc = erpc_worker::manifest::ResolvedAccess {
+            ai: false,
+            ai_monthly_cap_tokens: None,
+            rpc: true,
+        };
+        let conflict_err = super::app_ready_for(
+            Context::empty(),
+            &app,
+            &at_migrated,
+            super::EffectiveAccess::Override(Some(&stored_rpc)),
+            true,
+        )
+        .expect_err("stored [access] conflicts with secrets.ERPC_API_KEY");
+        assert_eq!(conflict_err.code, Code::Usage);
+        assert!(
+            conflict_err.message.contains("ERPC_API_KEY"),
+            "{}",
+            conflict_err.message
         );
     }
 }

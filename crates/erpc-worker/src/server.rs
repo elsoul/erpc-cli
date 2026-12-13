@@ -877,6 +877,21 @@ impl Launch {
         m: &crate::manifest::Manifest,
         env: &crate::manifest::Env,
     ) -> Result<Self, String> {
+        let access = m.resolve_access_for(env.access.as_ref());
+        Self::for_app_with_access(m, env, access.as_ref())
+    }
+
+    /// [`Self::for_app`] with an explicit effective `[access]` policy (such
+    /// as the stored account policy on a federated CI deploy).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::for_app`].
+    pub fn for_app_with_access(
+        m: &crate::manifest::Manifest,
+        env: &crate::manifest::Env,
+        access: Option<&crate::manifest::ResolvedAccess>,
+    ) -> Result<Self, String> {
         let pubkey = match &m.wallet {
             Some(wallet) => Some(wallet.pubkey.clone().ok_or(
                 "wallet.pubkey is not set in erpc.toml; the app checks the key it is handed \
@@ -893,12 +908,22 @@ impl Launch {
         for (name, endpoint) in env.line_vars() {
             vars.insert(name.to_owned(), endpoint.to_owned());
         }
+        let mut secrets: std::collections::BTreeSet<String> = m.secrets.keys().cloned().collect();
+        if let Some(access) = access {
+            if access.ai {
+                secrets.insert("ANTHROPIC_AUTH_TOKEN".to_owned());
+                secrets.insert("ERPC_AI_TOKEN".to_owned());
+            }
+            if access.rpc {
+                secrets.insert("ERPC_API_KEY".to_owned());
+            }
+        }
         Ok(Self {
             format: LAUNCH_FORMAT,
             bin: m.bin().to_owned(),
             args: m.run.args.clone(),
             vars,
-            secrets: m.secrets.keys().cloned().collect(),
+            secrets: secrets.into_iter().collect(),
             pubkey,
             health: Health {
                 http: health.and_then(|h| h.http.clone()),
@@ -950,6 +975,16 @@ pub enum Request {
         /// The trading key, as the 64 numbers `solana-keygen` writes.
         #[serde(default)]
         key: Option<zeroize::Zeroizing<Vec<u8>>>,
+    },
+    /// Updates named secrets in memory without touching the trading key or
+    /// other secrets already held.
+    PatchSecrets {
+        /// Secret settings to set or replace.
+        #[serde(default)]
+        set: BTreeMap<String, zeroize::Zeroizing<String>>,
+        /// Secret settings to remove.
+        #[serde(default)]
+        unset: Vec<String>,
     },
     /// Forgets the key and the secrets, and stops the app.
     Lock {},
@@ -1822,9 +1857,48 @@ table inet erpc_worker {
         assert!(
             matches!(r, Request::Unlock { ref secrets, ref key } if secrets.len() == 1 && key.as_ref().is_some_and(|k| k.len() == 2))
         );
+        let patch: Request = serde_json::from_str(
+            r#"{"op":"patch-secrets","set":{"ERPC_API_KEY":"k1"},"unset":["ERPC_AI_TOKEN"]}"#,
+        )
+        .expect("patch-secrets");
+        assert!(
+            matches!(patch, Request::PatchSecrets { ref set, ref unset } if set.len() == 1 && unset == &["ERPC_AI_TOKEN"])
+        );
         assert!(serde_json::from_str::<Request>(r#"{"op":"status"}"#).is_ok());
         assert!(serde_json::from_str::<Request>(r#"{"op":"dump-key"}"#).is_err());
         assert!(serde_json::from_str::<Request>(r#"{"op":"status","x":1}"#).is_err());
+    }
+
+    #[test]
+    fn launch_includes_access_secret_names_sorted_and_deduped() {
+        use crate::manifest::{Manifest, ResolvedAccess};
+        let m = Manifest::parse(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [secrets]\nCUSTOM_SECRET = \"keystore:erpc-worker/bot.CUSTOM_SECRET\"\n\
+             [access]\nai = true\nai_monthly_cap_tokens = 100000\nrpc = true\n\
+             [env.prod]\naccount = true\n",
+        )
+        .expect("manifest");
+        let env = m.env("prod").expect("prod");
+        let launch = Launch::for_app(&m, env).expect("launch");
+        assert_eq!(
+            launch.secrets,
+            vec![
+                "ANTHROPIC_AUTH_TOKEN",
+                "CUSTOM_SECRET",
+                "ERPC_AI_TOKEN",
+                "ERPC_API_KEY",
+            ]
+        );
+        let rpc_only = ResolvedAccess {
+            ai: false,
+            ai_monthly_cap_tokens: None,
+            rpc: true,
+        };
+        let overridden = Launch::for_app_with_access(&m, env, Some(&rpc_only)).expect("launch");
+        assert_eq!(overridden.secrets, vec!["CUSTOM_SECRET", "ERPC_API_KEY"]);
+        let no_access = Launch::for_app_with_access(&m, env, None).expect("launch");
+        assert_eq!(no_access.secrets, vec!["CUSTOM_SECRET"]);
     }
 
     #[test]

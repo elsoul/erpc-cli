@@ -520,10 +520,11 @@ impl Refusal {
     }
 
     /// How long to wait before sending the same request again, in seconds,
-    /// on [`super::Code::RepointIncomplete`], [`super::Code::RateLimited`] and
-    /// a delete's [`super::Code::EndRefused`] while another operation holds
-    /// the environment; `None` when waiting does not help (or the refusal
-    /// does not say).
+    /// on [`super::Code::RepointIncomplete`], [`super::Code::RateLimited`],
+    /// [`super::Code::WorkerDeployInProgress`] and a delete's
+    /// [`super::Code::EndRefused`] while another operation holds the
+    /// environment; `None` when waiting does not help (or the refusal does
+    /// not say).
     #[must_use]
     pub fn retry_after(&self) -> Option<u64> {
         self.data.get("retryAfter").and_then(Value::as_u64)

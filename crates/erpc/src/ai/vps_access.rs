@@ -232,13 +232,72 @@ fn first_holding(
     sockets.into_iter().find(|s| holds(s, line))
 }
 
+/// The user's SSH login identity (private key file or SSH agent), without
+/// requiring a `.pub` file when `ERPC_WORKER_SSH_KEY` points directly at a
+/// private key file in CI.
+pub(crate) fn login_identity() -> Result<Identity, String> {
+    let env_key = std::env::var_os("ERPC_WORKER_SSH_KEY")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    login_identity_with_env(env_key.as_deref())
+}
+
+fn login_identity_with_env(env_key: Option<&Path>) -> Result<Identity, String> {
+    if let Some(path) = env_key {
+        if !path.is_file() {
+            return Err(format!(
+                "ERPC_WORKER_SSH_KEY {} is not a file",
+                path.display()
+            ));
+        }
+        if path.extension().is_none_or(|e| e != "pub") {
+            return Ok(Identity::File(path.to_path_buf()));
+        }
+    }
+    login_key_with_env(env_key).map(|(_, identity)| identity)
+}
+
 /// The user's key: its `.pub` and how its private half is reached.
+///
+/// In CI, `ERPC_WORKER_SSH_KEY` may name either a `.pub` key file (with its
+/// private half in an agent or beside it) or a private key file that has a
+/// sibling `<path>.pub` beside it. Callers that connect over SSH without
+/// reading `.pub` use [`login_identity`] instead.
 pub(crate) fn login_key() -> Result<(PathBuf, Identity), String> {
+    let env_key = std::env::var_os("ERPC_WORKER_SSH_KEY")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    login_key_with_env(env_key.as_deref())
+}
+
+fn login_key_with_env(env_key: Option<&Path>) -> Result<(PathBuf, Identity), String> {
     let (config, home) = key_places();
-    let public = public_key(config.as_deref(), home.as_deref()).ok_or(
-        "no SSH key to log in with: make one (ssh-keygen -t ed25519) or point erpc at yours \
-         with `erpc config set ssh_key /path/to/key.pub`",
-    )?;
+    let public = if let Some(path) = env_key {
+        if !path.is_file() {
+            return Err(format!(
+                "ERPC_WORKER_SSH_KEY {} is not a file",
+                path.display()
+            ));
+        }
+        if path.extension().is_none_or(|e| e != "pub") {
+            let beside = PathBuf::from(format!("{}.pub", path.display()));
+            if !beside.is_file() {
+                return Err(format!(
+                    "ERPC_WORKER_SSH_KEY {} has no public key file {} beside it",
+                    path.display(),
+                    beside.display()
+                ));
+            }
+            let _ = crate::node::common::public_key_line(&beside)?;
+            return Ok((beside, Identity::File(path.to_path_buf())));
+        }
+        path.to_path_buf()
+    } else {
+        public_key(config.as_deref(), home.as_deref()).ok_or(
+            "no SSH key to log in with: make one (ssh-keygen -t ed25519) or point erpc at yours \
+             with `erpc config set ssh_key /path/to/key.pub`",
+        )?
+    };
     let line = crate::node::common::public_key_line(&public)?;
     let private = public.with_extension("");
     let identity =
@@ -284,7 +343,7 @@ pub(crate) fn pinned_target(ip: &str) -> Result<Target, String> {
         .remove(ip)
         .filter(|p| p.key_only)
         .ok_or_else(|| format!("erpc has not made {ip} key-only yet"))?;
-    let (_, identity) = login_key()?;
+    let identity = login_identity()?;
     target(ip, &pin, &identity)
 }
 
@@ -547,7 +606,7 @@ fn secure(
 /// Applies the allow list, then keeps it from a fresh connection; blocking.
 fn allow(ip: &str, addresses: Vec<IpAddr>) -> Result<(), String> {
     let list = AllowList::new(addresses, PORT)?;
-    let (_, identity) = login_key()?;
+    let identity = login_identity()?;
     session(ip, &identity)?
         .run(&RemoteCommand::VpsAllowSsh(list), None)
         .map_err(|e| {
@@ -673,7 +732,7 @@ impl Servers for SshServers {
     fn controller<'a>(&'a self, ip: &'a str) -> Fut<'a, String> {
         let ip = ip.to_owned();
         Box::pin(blocking(move || {
-            let (_, identity) = login_key()?;
+            let identity = login_identity()?;
             let out = session(&ip, &identity)?
                 .run(&RemoteCommand::VpsController, None)
                 .map_err(|e| e.to_string())?;
@@ -695,7 +754,7 @@ impl Servers for SshServers {
     fn open_ssh<'a>(&'a self, ip: &'a str) -> Fut<'a, ()> {
         let ip = ip.to_owned();
         Box::pin(blocking(move || {
-            let (_, identity) = login_key()?;
+            let identity = login_identity()?;
             session(&ip, &identity)?
                 .run(&RemoteCommand::VpsOpenSsh, None)
                 .map(|_| ())
@@ -1621,5 +1680,49 @@ mod tests {
         assert_eq!(value(out, "controller").as_deref(), Some("203.0.113.9"));
         assert_eq!(value(out, "key").as_deref(), Some("installed"));
         assert_eq!(value(out, "sudo"), None);
+    }
+
+    #[test]
+    fn erpc_worker_ssh_key_separates_identity_from_public_key_lookup() {
+        use super::{Identity, login_identity_with_env, login_key_with_env};
+
+        let dir = tempfile::tempdir().expect("dir");
+        let missing = dir.path().join("missing_key");
+        assert!(login_identity_with_env(Some(&missing)).is_err());
+        assert!(login_key_with_env(Some(&missing)).is_err());
+
+        // Bare private key without `<path>.pub`: `login_identity` succeeds, while
+        // `login_key` refuses rather than returning the private key path as `.pub`.
+        let priv_only = dir.path().join("ci_id_ed25519");
+        std::fs::write(&priv_only, "PRIVATE-KEY-PLACEHOLDER\n").expect("write priv");
+        match login_identity_with_env(Some(&priv_only)).expect("identity") {
+            Identity::File(p) => assert_eq!(p, priv_only),
+            Identity::Agent { .. } => panic!("expected file identity"),
+        }
+        let no_pub_err = login_key_with_env(Some(&priv_only)).expect_err("requires .pub");
+        assert!(
+            no_pub_err.contains("has no public key file"),
+            "{no_pub_err}"
+        );
+
+        // Private key with a valid OpenSSH `.pub` beside it: both succeed, and
+        // `login_key` returns the `.pub` path in the first slot.
+        let pub_beside = dir.path().join("ci_id_ed25519.pub");
+        std::fs::write(&pub_beside, format!("{KEY} ci@test\n")).expect("write pub");
+        let (pub_out, id_out) = login_key_with_env(Some(&priv_only)).expect("login_key with .pub");
+        assert_eq!(pub_out, pub_beside);
+        match id_out {
+            Identity::File(p) => assert_eq!(p, priv_only),
+            Identity::Agent { .. } => panic!("expected file identity"),
+        }
+
+        // Passing `.pub` directly also resolves the private file beside it.
+        let (pub_direct, id_direct) =
+            login_key_with_env(Some(&pub_beside)).expect("login_key from .pub");
+        assert_eq!(pub_direct, pub_beside);
+        match id_direct {
+            Identity::File(p) => assert_eq!(p, priv_only),
+            Identity::Agent { .. } => {}
+        }
     }
 }

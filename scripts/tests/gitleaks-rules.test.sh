@@ -73,5 +73,19 @@ check 0 "inside a word ending in dr" "def test_firewall_dr$token"
 check 0 "inside a word ending in st" "st$token"
 check 0 "inside a word ending in pr" "pr$token"
 
+# ERPC account access tokens (erpcat_) and WIF credentials (erpcwif_).
+body43="$(printf 'Ab3-d_9%.0s' 1 2 3 4 5 6)Z"
+for pair in "erpc-account-access-token:erpc""at_" "erpc-wif-credential:erpc""wif_"; do
+  rule="${pair%%:*}"
+  pfx="${pair#*:}"
+  tok="$pfx$body43"
+  check 1 "$rule: bare token" "$tok"
+  check 1 "$rule: bearer header" "Authorization: Bearer $tok"
+  check 1 "$rule: JSON value" "{\"access_token\": \"$tok\"}"
+  check 0 "$rule: inside an identifier" "prefix_$tok"
+  check 0 "$rule: wrong length (42 chars)" "$pfx${body43%?}"
+  check 0 "$rule: wrong length (44 chars)" "${tok}X"
+done
+
 [ "$failures" -eq 0 ] || { echo "$failures case(s) failed"; exit 1; }
 echo "all cases passed"

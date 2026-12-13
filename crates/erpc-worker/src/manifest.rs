@@ -911,6 +911,57 @@ pub struct Inventory {
     pub vault: String,
 }
 
+/// The largest monthly token cap `[access]` takes: `2^53 - 1`, matching
+/// `Number.MAX_SAFE_INTEGER`.
+pub const MAX_ACCESS_CAP_TOKENS: u64 = (1 << 53) - 1;
+
+/// `[access]`: short-lived ERPC AI and RPC credentials minted on deploy for
+/// an environment kept in the ERPC account (`account = true`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Access {
+    /// Mint a scoped ERPC AI credential (`ANTHROPIC_AUTH_TOKEN`,
+    /// `ERPC_AI_TOKEN`, and `ANTHROPIC_BASE_URL` unless `[vars]` sets it).
+    #[serde(default)]
+    pub ai: bool,
+    /// Monthly weighted token cap for the minted ERPC AI credential (`1` to
+    /// [`MAX_ACCESS_CAP_TOKENS`]); required when `ai = true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_monthly_cap_tokens: Option<u64>,
+    /// Mint an IP-restricted ERPC RPC API key (`ERPC_API_KEY`, and
+    /// `SOLANA_RPC_ENDPOINT` unless `[vars]` sets it).
+    #[serde(default)]
+    pub rpc: bool,
+}
+
+/// `[env.<name>.access]`: per-environment override of `[access]`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvAccess {
+    /// Override `access.ai` for this environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<bool>,
+    /// Override `access.ai_monthly_cap_tokens` for this environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_monthly_cap_tokens: Option<u64>,
+    /// Override `access.rpc` for this environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpc: Option<bool>,
+}
+
+/// The effective `[access]` policy for one environment after merging
+/// top-level `[access]` with `[env.<name>.access]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedAccess {
+    /// Whether ERPC AI credential rotation is enabled.
+    pub ai: bool,
+    /// Monthly weighted token cap when `ai` is `true`; `None` when `ai` is
+    /// `false`.
+    pub ai_monthly_cap_tokens: Option<u64>,
+    /// Whether ERPC RPC API key rotation is enabled.
+    pub rpc: bool,
+}
+
 /// `[env.<name>]`: one place the app is deployed.
 ///
 /// Its server facts -- `resource`, `host`, `ssh_user`, `ssh_port`,
@@ -958,6 +1009,9 @@ pub struct Env {
     /// The keys `erpc worker backup on` gave the server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<Backup>,
+    /// Per-environment override of top-level `[access]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<EnvAccess>,
 }
 
 /// `[env.<name>.backup]`: the keys `erpc worker backup on` gave the
@@ -1113,6 +1167,9 @@ pub struct Manifest {
     /// Local services the app needs on its server, which deploy installs.
     #[serde(default, skip_serializing_if = "Services::is_empty")]
     pub services: Services,
+    /// Short-lived ERPC AI and RPC credentials minted on deploy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
     /// Where it is deployed, by environment name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, Env>,
@@ -1226,6 +1283,39 @@ impl Manifest {
         Some(waf.config(&self.unit_id(env), self.run.port?))
     }
 
+    /// Resolves top-level `[access]` merged with `env_access`.
+    ///
+    /// Returns `None` when both `ai` and `rpc` resolve to `false`. When
+    /// `ai` resolves to `false`, `ai_monthly_cap_tokens` is `None`.
+    #[must_use]
+    pub fn resolve_access_for(&self, env_access: Option<&EnvAccess>) -> Option<ResolvedAccess> {
+        let top_ai = self.access.as_ref().is_some_and(|a| a.ai);
+        let top_cap = self.access.as_ref().and_then(|a| a.ai_monthly_cap_tokens);
+        let top_rpc = self.access.as_ref().is_some_and(|a| a.rpc);
+        let ai = env_access.and_then(|e| e.ai).unwrap_or(top_ai);
+        let rpc = env_access.and_then(|e| e.rpc).unwrap_or(top_rpc);
+        if !ai && !rpc {
+            return None;
+        }
+        let ai_monthly_cap_tokens = if ai {
+            env_access.and_then(|e| e.ai_monthly_cap_tokens).or(top_cap)
+        } else {
+            None
+        };
+        Some(ResolvedAccess {
+            ai,
+            ai_monthly_cap_tokens,
+            rpc,
+        })
+    }
+
+    /// The effective `[access]` policy for `env_name`, merging `[access]`
+    /// with `[env.<env_name>.access]`.
+    #[must_use]
+    pub fn effective_access(&self, env_name: &str) -> Option<ResolvedAccess> {
+        self.resolve_access_for(self.env.get(env_name).and_then(|e| e.access.as_ref()))
+    }
+
     /// Why `reference` may not be read as a setting, when it may not: it
     /// is the trading key's. None for any other reference.
     ///
@@ -1315,8 +1405,9 @@ impl Manifest {
                 ));
             }
         }
-        // A setting every environment's data line sets is not missing.
-        let everywhere: Vec<&str> = LineKind::ALL
+        // A setting every environment's data line or `[access]` policy sets
+        // is not missing.
+        let mut everywhere: Vec<&str> = LineKind::ALL
             .into_iter()
             .filter(|kind| {
                 !self.env.is_empty()
@@ -1327,6 +1418,7 @@ impl Manifest {
             })
             .map(LineKind::setting)
             .collect();
+        self.extend_access_everywhere(&mut everywhere);
         for req in self.missing_besides(&everywhere) {
             // A line's setting comes from the line: say so, rather than
             // send the reader to [vars] for an endpoint erpc provides.
@@ -1356,6 +1448,13 @@ impl Manifest {
             );
         }
         for (name, env) in &self.env {
+            if !env.account && self.effective_access(name).is_some() {
+                out.push(format!(
+                    "env.{name}: [access] requires account = true; deploy to `{name}` will refuse \
+                     until the environment is kept in the ERPC account (account = true) or \
+                     `[env.{name}.access]` disables `ai` and `rpc`"
+                ));
+            }
             if env.host.is_some() && env.firewall.ssh_allow.is_empty() {
                 out.push(format!(
                     "env.{name}.firewall.ssh_allow is empty; deploy will allow SSH only from \
@@ -1419,6 +1518,7 @@ impl Manifest {
         self.build_problems(&mut out);
         self.run_problems(&mut out);
         self.waf_problems(&mut out);
+        self.access_problems(&mut out);
         for (name, value) in &self.vars {
             if let Err(problem) = check_env_name(name) {
                 out.push(format!("vars.{name}: {problem}"));
@@ -1631,6 +1731,135 @@ impl Manifest {
             if !(1..=600).contains(&health.timeout_secs) {
                 out.push("run.health.timeout_secs must be 1 to 600".to_owned());
             }
+        }
+    }
+
+    fn access_problems(&self, out: &mut Vec<String>) {
+        let top_ai = self.access.as_ref().is_some_and(|a| a.ai);
+        let top_cap = self.access.as_ref().and_then(|a| a.ai_monthly_cap_tokens);
+        if let Some(access) = &self.access {
+            if let Some(cap) = access.ai_monthly_cap_tokens
+                && !(1..=MAX_ACCESS_CAP_TOKENS).contains(&cap)
+            {
+                out.push(format!(
+                    "access.ai_monthly_cap_tokens must be 1 to {MAX_ACCESS_CAP_TOKENS}"
+                ));
+            }
+            if !access.ai && access.ai_monthly_cap_tokens.is_some() {
+                out.push("access.ai_monthly_cap_tokens requires access.ai = true".to_owned());
+            }
+            if access.ai && access.ai_monthly_cap_tokens.is_none() {
+                let every_env_overrides = !self.env.is_empty()
+                    && self.env.values().all(|e| {
+                        e.access.as_ref().is_some_and(|ea| {
+                            ea.ai == Some(false) || ea.ai_monthly_cap_tokens.is_some()
+                        })
+                    });
+                if !every_env_overrides {
+                    out.push(
+                        "access.ai_monthly_cap_tokens is required when access.ai = true".to_owned(),
+                    );
+                }
+            }
+        }
+        for (name, env) in &self.env {
+            let Some(ea) = &env.access else {
+                continue;
+            };
+            if let Some(cap) = ea.ai_monthly_cap_tokens
+                && !(1..=MAX_ACCESS_CAP_TOKENS).contains(&cap)
+            {
+                out.push(format!(
+                    "env.{name}.access.ai_monthly_cap_tokens must be 1 to {MAX_ACCESS_CAP_TOKENS}"
+                ));
+            }
+            let effective_ai = ea.ai.unwrap_or(top_ai);
+            if !effective_ai && ea.ai_monthly_cap_tokens.is_some() {
+                out.push(format!(
+                    "env.{name}.access.ai_monthly_cap_tokens requires ai = true"
+                ));
+            }
+            if effective_ai && ea.ai_monthly_cap_tokens.or(top_cap).is_none() && !top_ai {
+                out.push(format!(
+                    "env.{name}.access.ai_monthly_cap_tokens is required when env.{name}.access.ai = true"
+                ));
+            }
+        }
+        let any_ai = top_ai
+            || self
+                .env
+                .values()
+                .any(|e| e.access.as_ref().and_then(|a| a.ai) == Some(true));
+        if any_ai {
+            for key in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ERPC_AI_TOKEN"] {
+                if self.vars.contains_key(key) {
+                    out.push(format!(
+                        "vars.{key} conflicts with [access] ai = true, which mints ERPC AI credentials"
+                    ));
+                }
+                if self.secrets.contains_key(key) {
+                    out.push(format!(
+                        "secrets.{key} conflicts with [access] ai = true, which mints ERPC AI credentials"
+                    ));
+                }
+            }
+            if self.secrets.contains_key("ANTHROPIC_BASE_URL") {
+                out.push(
+                    "secrets.ANTHROPIC_BASE_URL conflicts with [access] ai = true; override ANTHROPIC_BASE_URL in [vars] instead"
+                        .to_owned(),
+                );
+            }
+        }
+        let any_rpc = self.access.as_ref().is_some_and(|a| a.rpc)
+            || self
+                .env
+                .values()
+                .any(|e| e.access.as_ref().and_then(|a| a.rpc) == Some(true));
+        if any_rpc {
+            let key = "ERPC_API_KEY";
+            if self.vars.contains_key(key) {
+                out.push(format!(
+                    "vars.{key} conflicts with [access] rpc = true, which mints ERPC_API_KEY"
+                ));
+            }
+            if self.secrets.contains_key(key) {
+                out.push(format!(
+                    "secrets.{key} conflicts with [access] rpc = true, which mints ERPC_API_KEY"
+                ));
+            }
+            if self.secrets.contains_key("SOLANA_RPC_ENDPOINT") {
+                out.push(
+                    "secrets.SOLANA_RPC_ENDPOINT conflicts with [access] rpc = true; override SOLANA_RPC_ENDPOINT in [vars] instead"
+                        .to_owned(),
+                );
+            }
+        }
+    }
+
+    fn extend_access_everywhere(&self, everywhere: &mut Vec<&'static str>) {
+        let ai_everywhere = if self.env.is_empty() {
+            self.effective_access(DEFAULT_ENV).is_some_and(|a| a.ai)
+        } else {
+            self.env
+                .keys()
+                .all(|k| self.effective_access(k).is_some_and(|a| a.ai))
+        };
+        if ai_everywhere {
+            everywhere.extend([
+                "ANTHROPIC_AUTH_TOKEN",
+                "ERPC_AI_TOKEN",
+                "ANTHROPIC_BASE_URL",
+            ]);
+        }
+        let rpc_everywhere = if self.env.is_empty() {
+            self.effective_access(DEFAULT_ENV).is_some_and(|a| a.rpc)
+        } else {
+            self.env
+                .keys()
+                .all(|k| self.effective_access(k).is_some_and(|a| a.rpc))
+        };
+        if rpc_everywhere {
+            everywhere.extend(["ERPC_API_KEY", "SOLANA_RPC_ENDPOINT"]);
         }
     }
 }
@@ -4871,5 +5100,164 @@ host = "203.0.113.10"
         let loaded = Manifest::load(&root.join(FILE_NAME)).expect("load");
         assert_eq!(loaded.name, "bot");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn access_merges_top_level_and_per_environment_overrides() {
+        use super::{MAX_ACCESS_CAP_TOKENS, ResolvedAccess};
+        let text = format!(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [access]\nai = true\nai_monthly_cap_tokens = {MAX_ACCESS_CAP_TOKENS}\nrpc = false\n\
+             [env.prod]\naccount = true\n\
+             [env.prod.access]\nrpc = true\n\
+             [env.staging]\naccount = true\n\
+             [env.staging.access]\nai = false\nrpc = true\n\
+             [env.off]\naccount = true\n\
+             [env.off.access]\nai = false\nrpc = false\n"
+        );
+        let m = Manifest::parse(&text).expect("valid access manifest");
+        assert_eq!(
+            m.effective_access("prod"),
+            Some(ResolvedAccess {
+                ai: true,
+                ai_monthly_cap_tokens: Some(MAX_ACCESS_CAP_TOKENS),
+                rpc: true,
+            })
+        );
+        assert_eq!(
+            m.effective_access("staging"),
+            Some(ResolvedAccess {
+                ai: false,
+                ai_monthly_cap_tokens: None,
+                rpc: true,
+            })
+        );
+        assert_eq!(m.effective_access("off"), None);
+    }
+
+    #[test]
+    fn access_validates_monthly_caps_and_duplicate_setting_conflicts() {
+        use super::MAX_ACCESS_CAP_TOKENS;
+        // Missing ai_monthly_cap_tokens when ai = true.
+        let no_cap = "name = \"bot\"\nchain = \"solana\"\n[access]\nai = true\n";
+        assert!(
+            problems(no_cap)
+                .iter()
+                .any(|p| p.contains("access.ai_monthly_cap_tokens is required"))
+        );
+        // ai_monthly_cap_tokens without ai = true.
+        let cap_without_ai = "name = \"bot\"\nchain = \"solana\"\n[access]\nai = false\nai_monthly_cap_tokens = 100\n";
+        assert!(
+            problems(cap_without_ai)
+                .iter()
+                .any(|p| p.contains("requires access.ai = true"))
+        );
+        // Per-env ai = false with ai_monthly_cap_tokens set.
+        let env_cap_without_ai = "name = \"bot\"\nchain = \"solana\"\n\
+            [access]\nai = true\nai_monthly_cap_tokens = 1000\n\
+            [env.dev]\naccount = true\n\
+            [env.dev.access]\nai = false\nai_monthly_cap_tokens = 500\n";
+        assert!(
+            problems(env_cap_without_ai)
+                .iter()
+                .any(|p| p.contains("env.dev.access.ai_monthly_cap_tokens requires ai = true"))
+        );
+        // Out of range caps (0 and MAX + 1).
+        for bad_cap in [0_u64, MAX_ACCESS_CAP_TOKENS + 1] {
+            let text = format!(
+                "name = \"bot\"\nchain = \"solana\"\n\
+                 [access]\nai = true\nai_monthly_cap_tokens = {bad_cap}\n"
+            );
+            assert!(
+                problems(&text)
+                    .iter()
+                    .any(|p| p.contains("must be 1 to 9007199254740991")),
+                "{bad_cap}"
+            );
+        }
+    }
+
+    #[test]
+    fn access_rejects_duplicate_vars_and_secrets_and_warns_without_account() {
+        // Duplicate setting conflicts in [vars] and [secrets].
+        for key in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ERPC_AI_TOKEN"] {
+            let in_vars = format!(
+                "name = \"bot\"\nchain = \"solana\"\n\
+                 [vars]\n{key} = \"value\"\n\
+                 [access]\nai = true\nai_monthly_cap_tokens = 1000\n"
+            );
+            assert!(
+                problems(&in_vars)
+                    .iter()
+                    .any(|p| p.contains(&format!("vars.{key} conflicts with [access] ai = true"))),
+                "{key}"
+            );
+            let in_secrets = format!(
+                "name = \"bot\"\nchain = \"solana\"\n\
+                 [secrets]\n{key} = \"keystore:erpc-worker/bot.{key}\"\n\
+                 [access]\nai = true\nai_monthly_cap_tokens = 1000\n"
+            );
+            assert!(
+                problems(&in_secrets).iter().any(
+                    |p| p.contains(&format!("secrets.{key} conflicts with [access] ai = true"))
+                ),
+                "{key}"
+            );
+        }
+        let rpc_in_secrets = "name = \"bot\"\nchain = \"solana\"\n\
+            [secrets]\nERPC_API_KEY = \"keystore:erpc-worker/bot.ERPC_API_KEY\"\n\
+            [access]\nrpc = true\n";
+        assert!(
+            problems(rpc_in_secrets)
+                .iter()
+                .any(|p| p.contains("secrets.ERPC_API_KEY conflicts with [access] rpc = true"))
+        );
+        let base_in_secrets = "name = \"bot\"\nchain = \"solana\"\n\
+            [secrets]\nANTHROPIC_BASE_URL = \"keystore:erpc-worker/bot.ANTHROPIC_BASE_URL\"\n\
+            [access]\nai = true\nai_monthly_cap_tokens = 1000\n";
+        assert!(
+            problems(base_in_secrets)
+                .iter()
+                .any(|p| p.contains("secrets.ANTHROPIC_BASE_URL conflicts with [access] ai = true"))
+        );
+        let endpoint_in_secrets = "name = \"bot\"\nchain = \"solana\"\n\
+            [secrets]\nSOLANA_RPC_ENDPOINT = \"keystore:erpc-worker/bot.SOLANA_RPC_ENDPOINT\"\n\
+            [access]\nrpc = true\n";
+        assert!(
+            problems(endpoint_in_secrets)
+                .iter()
+                .any(|p| p
+                    .contains("secrets.SOLANA_RPC_ENDPOINT conflicts with [access] rpc = true"))
+        );
+        // Overrides of ANTHROPIC_BASE_URL and SOLANA_RPC_ENDPOINT in [vars] are allowed.
+        let endpoint = ["https", "rpc.example.net"].join("://");
+        let base_url = ["https", "ai-proxy.example.net"].join("://");
+        let allowed = format!(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [run]\nrequires = [\"ANTHROPIC_AUTH_TOKEN\", \"ERPC_API_KEY\"]\n\
+             [vars]\nANTHROPIC_BASE_URL = \"{base_url}\"\nSOLANA_RPC_ENDPOINT = \"{endpoint}\"\n\
+             [access]\nai = true\nai_monthly_cap_tokens = 500000\nrpc = true\n\
+             [env.prod]\naccount = true\n"
+        );
+        let parsed = Manifest::parse(&allowed).expect("endpoint overrides allowed");
+        assert!(parsed.warnings().is_empty(), "{:?}", parsed.warnings());
+
+        // Non-account environment with effective `[access]` parses (so `move --to account`
+        // can load it) and emits a `warnings()` diagnostic for `erpc worker check`.
+        let non_account_with_access = Manifest::parse(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [access]\nrpc = true\n\
+             [env.staging]\nhost = \"203.0.113.10\"\n\
+             [env.staging.firewall]\nssh_allow = [\"198.51.100.1/32\"]\n",
+        )
+        .expect("parses for worker move");
+        assert!(
+            non_account_with_access
+                .warnings()
+                .iter()
+                .any(|w| w.contains("env.staging: [access] requires account = true")),
+            "{:?}",
+            non_account_with_access.warnings()
+        );
     }
 }

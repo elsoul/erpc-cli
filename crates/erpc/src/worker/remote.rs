@@ -12,9 +12,11 @@
 
 use std::path::{Path, PathBuf};
 
+use erpc_api::worker::access::{AccessTarget, IssuedAccess};
+use erpc_api::worker::{self as account, AccessPolicy, EnvDetail, WorkerError};
 use erpc_ssh::worker::{Command as Worker, ReleaseId, UnitId, Verb};
 use erpc_ssh::{HostKey, RemoteCommand, Session, Stream, Target};
-use erpc_worker::manifest::{Env, Line, Manifest, Resource, ResourceKind};
+use erpc_worker::manifest::{Env, Line, Manifest, ResolvedAccess, Resource, ResourceKind};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -54,7 +56,7 @@ pub(crate) fn target(app: &App, env: &Env) -> Result<Target, CliError> {
         .as_deref()
         .ok_or_else(|| failed(t!("worker_remote.target.no_host_key", env = env_name)))
         .and_then(|k| HostKey::parse(k).map_err(|e| failed(e.to_string())))?;
-    let (_, identity) = crate::ai::vps_access::login_key().map_err(failed)?;
+    let identity = crate::ai::vps_access::login_identity().map_err(failed)?;
     Ok(Target {
         host,
         port: env.ssh_port(),
@@ -159,13 +161,37 @@ pub(crate) fn ctl_ok(
 /// An answer that says it failed, as an error: the agent's own words for
 /// why and, when the app's port is not free, what to change
 /// ([`port_hint`]).
-fn refusal(answer: &Value) -> CliError {
+pub(crate) fn refusal(answer: &Value) -> CliError {
     let why = answer["error"]
         .as_str()
         .map_or_else(|| t!("worker_remote.agent.refused"), str::to_owned);
     match port_hint(&why) {
         Some(hint) => failed(why).hint(hint),
         None => failed(why),
+    }
+}
+
+/// Outcome of one `ctl` command over SSH, distinguishing a parsed JSON
+/// response (`ok: true` or `ok: false`) from an uncertain SSH transport or
+/// unreadable-output failure.
+pub(crate) enum CtlCallResult {
+    /// `ctl` ran and returned a parsed JSON answer.
+    Answered(Value),
+    /// SSH dropped or `ctl` output was unreadable (delivery uncertain).
+    Transport(CliError),
+}
+
+/// Runs `ctl <verb>` and classifies whether a parsed JSON reply was received
+/// or the transport failed cleanly/uncertainly.
+pub(crate) fn ctl_call(
+    session: &Session,
+    id: &UnitId,
+    verb: Verb,
+    stdin: Option<&[u8]>,
+) -> CtlCallResult {
+    match ctl(session, id, verb, stdin) {
+        Ok(answer) => CtlCallResult::Answered(answer),
+        Err(e) => CtlCallResult::Transport(e),
     }
 }
 
@@ -176,19 +202,31 @@ pub(crate) fn port_hint(refusal: &str) -> Option<String> {
     erpc_worker::server::taken_port(refusal).map(|port| t!("worker_remote.agent.port_taken", port))
 }
 
-/// The unlock request: the secrets read from their stores and the key,
-/// as one JSON line in a buffer that is wiped. Built around the values
-/// rather than through a serializer, and in a buffer sized for all of it
-/// before anything goes in: a buffer that grows leaves the copy it grew
-/// from behind, unwiped.
-pub(crate) fn unlock_request(m: &Manifest) -> Result<Zeroizing<Vec<u8>>, CliError> {
-    use core::fmt::Write as _;
-    let mut secrets: Vec<(String, Zeroizing<String>)> = Vec::new();
+/// The five environment variable names managed by `[access]`.
+pub(crate) const ACCESS_SECRET_KEYS: [&str; 5] = [
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ERPC_AI_TOKEN",
+    "ERPC_API_KEY",
+    "SOLANA_RPC_ENDPOINT",
+];
+
+/// Local `[secrets]` and `[wallet]` read on this machine before any remote
+/// credential is minted or any running agent is restarted.
+pub(crate) struct LocalSecrets {
+    quoted_secrets: Vec<(String, Zeroizing<String>)>,
+    keypair: Option<erpc_chain_solana::identity::Keypair>,
+}
+
+/// Reads all `[secrets]` and `[wallet]` referenced by `m` from their local
+/// stores.
+pub(crate) fn read_local_secrets(m: &Manifest) -> Result<LocalSecrets, CliError> {
+    let mut quoted_secrets: Vec<(String, Zeroizing<String>)> = Vec::new();
     for (name, reference) in &m.secrets {
         let value = secrets::read(reference).map_err(failed)?;
         let quoted = json_string(&value);
         let name = serde_json::to_string(name).map_err(|e| failed(e.to_string()))?;
-        secrets.push((name, quoted));
+        quoted_secrets.push((name, quoted));
     }
     let keypair = match &m.wallet {
         Some(wallet) => {
@@ -196,16 +234,44 @@ pub(crate) fn unlock_request(m: &Manifest) -> Result<Zeroizing<Vec<u8>>, CliErro
         }
         None => None,
     };
-    // Every byte is at most "255," for the key, and the rest is known.
+    Ok(LocalSecrets {
+        quoted_secrets,
+        keypair,
+    })
+}
+
+/// Encodes an `unlock` request from already-read `local` secrets and any
+/// `extra` `[access]` secrets into one pre-sized wiped buffer that never
+/// reallocates.
+pub(crate) fn encode_unlock_request(
+    local: &LocalSecrets,
+    extra: &[(String, Zeroizing<String>)],
+) -> Result<Zeroizing<Vec<u8>>, CliError> {
+    use core::fmt::Write as _;
+    let mut quoted_extra: Vec<(String, Zeroizing<String>)> = Vec::with_capacity(extra.len());
+    for (name, value) in extra {
+        let key = serde_json::to_string(name).map_err(|e| failed(e.to_string()))?;
+        quoted_extra.push((key, json_string(value)));
+    }
     let size = 64
-        + secrets
+        + local
+            .quoted_secrets
             .iter()
+            .chain(quoted_extra.iter())
             .map(|(n, v)| n.len() + v.len() + 2)
             .sum::<usize>()
-        + keypair.as_ref().map_or(4, |k| k.bytes().len() * 4 + 2);
+        + local
+            .keypair
+            .as_ref()
+            .map_or(4, |k| k.bytes().len() * 4 + 2);
     let mut line = Zeroizing::new(String::with_capacity(size));
     line.push_str("{\"op\":\"unlock\",\"secrets\":{");
-    for (i, (name, quoted)) in secrets.iter().enumerate() {
+    for (i, (name, quoted)) in local
+        .quoted_secrets
+        .iter()
+        .chain(quoted_extra.iter())
+        .enumerate()
+    {
         if i > 0 {
             line.push(',');
         }
@@ -214,7 +280,7 @@ pub(crate) fn unlock_request(m: &Manifest) -> Result<Zeroizing<Vec<u8>>, CliErro
         line.push_str(quoted);
     }
     line.push_str("},\"key\":");
-    match &keypair {
+    match &local.keypair {
         Some(keypair) => {
             line.push('[');
             for (i, b) in keypair.bytes().iter().enumerate() {
@@ -232,6 +298,252 @@ pub(crate) fn unlock_request(m: &Manifest) -> Result<Zeroizing<Vec<u8>>, CliErro
     let mut out = Zeroizing::new(Vec::with_capacity(line.len()));
     out.extend_from_slice(line.as_bytes());
     Ok(out)
+}
+
+/// The unlock request: the secrets read from their stores and the key,
+/// as one JSON line in a buffer that is wiped. Built around the values
+/// rather than through a serializer, and in a buffer sized for all of it
+/// before anything goes in: a buffer that grows leaves the copy it grew
+/// from behind, unwiped.
+pub(crate) fn unlock_request(m: &Manifest) -> Result<Zeroizing<Vec<u8>>, CliError> {
+    unlock_request_with_extra(m, &[])
+}
+
+/// [`unlock_request`] merged with `extra` minted `[access]` secrets.
+pub(crate) fn unlock_request_with_extra(
+    m: &Manifest,
+    extra: &[(String, Zeroizing<String>)],
+) -> Result<Zeroizing<Vec<u8>>, CliError> {
+    let local = read_local_secrets(m)?;
+    encode_unlock_request(&local, extra)
+}
+
+/// Encodes a `patch-secrets` request in one pre-sized wiped buffer that never
+/// reallocates.
+pub(crate) fn patch_secrets_request(
+    set: &[(String, Zeroizing<String>)],
+    unset: &[&str],
+) -> Result<Zeroizing<Vec<u8>>, CliError> {
+    let mut quoted_set: Vec<(String, Zeroizing<String>)> = Vec::with_capacity(set.len());
+    for (name, value) in set {
+        let key = serde_json::to_string(name).map_err(|e| failed(e.to_string()))?;
+        quoted_set.push((key, json_string(value)));
+    }
+    let mut quoted_unset: Vec<String> = Vec::with_capacity(unset.len());
+    for name in unset {
+        quoted_unset.push(serde_json::to_string(name).map_err(|e| failed(e.to_string()))?);
+    }
+    let size = 64
+        + quoted_set
+            .iter()
+            .map(|(n, v)| n.len() + v.len() + 2)
+            .sum::<usize>()
+        + quoted_unset.iter().map(|n| n.len() + 1).sum::<usize>();
+    let mut line = Zeroizing::new(String::with_capacity(size));
+    line.push_str("{\"op\":\"patch-secrets\",\"set\":{");
+    for (i, (name, quoted)) in quoted_set.iter().enumerate() {
+        if i > 0 {
+            line.push(',');
+        }
+        line.push_str(name);
+        line.push(':');
+        line.push_str(quoted);
+    }
+    line.push_str("},\"unset\":[");
+    for (i, name) in quoted_unset.iter().enumerate() {
+        if i > 0 {
+            line.push(',');
+        }
+        line.push_str(name);
+    }
+    line.push_str("]}\n");
+    debug_assert!(
+        line.len() <= size,
+        "the patch-secrets buffer was sized too small"
+    );
+    let mut out = Zeroizing::new(Vec::with_capacity(line.len()));
+    out.extend_from_slice(line.as_bytes());
+    Ok(out)
+}
+
+/// Computes `(set, unset)` secret pairs for `issued` against `m.vars` (which
+/// may override `ANTHROPIC_BASE_URL` or `SOLANA_RPC_ENDPOINT`) and `m.secrets`
+/// (whose operator-managed keys are never removed or overwritten).
+pub(crate) fn issued_access_secrets(
+    m: &Manifest,
+    issued: Option<&IssuedAccess>,
+) -> (Vec<(String, Zeroizing<String>)>, Vec<&'static str>) {
+    let retain_non_user = |keys: &[&'static str]| -> Vec<&'static str> {
+        keys.iter()
+            .copied()
+            .filter(|k| !m.secrets.contains_key(*k))
+            .collect()
+    };
+    let Some(issued) = issued else {
+        return (Vec::new(), retain_non_user(&ACCESS_SECRET_KEYS));
+    };
+    let mut set = Vec::new();
+    let mut unset = Vec::new();
+    match &issued.ai {
+        Some(ai) => {
+            if !m.secrets.contains_key("ANTHROPIC_AUTH_TOKEN") {
+                set.push(("ANTHROPIC_AUTH_TOKEN".to_owned(), ai.token.clone()));
+            }
+            if !m.secrets.contains_key("ERPC_AI_TOKEN") {
+                set.push(("ERPC_AI_TOKEN".to_owned(), ai.token.clone()));
+            }
+            if m.vars.contains_key("ANTHROPIC_BASE_URL") {
+                unset.push("ANTHROPIC_BASE_URL");
+            } else if !m.secrets.contains_key("ANTHROPIC_BASE_URL") {
+                set.push((
+                    "ANTHROPIC_BASE_URL".to_owned(),
+                    Zeroizing::new(ai.base_url.clone()),
+                ));
+            }
+        }
+        None => {
+            unset.extend([
+                "ANTHROPIC_AUTH_TOKEN",
+                "ERPC_AI_TOKEN",
+                "ANTHROPIC_BASE_URL",
+            ]);
+        }
+    }
+    match &issued.rpc {
+        Some(rpc) => {
+            if !m.secrets.contains_key("ERPC_API_KEY") {
+                set.push(("ERPC_API_KEY".to_owned(), rpc.api_key.clone()));
+            }
+            if m.vars.contains_key("SOLANA_RPC_ENDPOINT") {
+                unset.push("SOLANA_RPC_ENDPOINT");
+            } else if !m.secrets.contains_key("SOLANA_RPC_ENDPOINT") {
+                set.push((
+                    "SOLANA_RPC_ENDPOINT".to_owned(),
+                    rpc.solana_rpc_endpoint.clone(),
+                ));
+            }
+        }
+        None => {
+            unset.extend(["ERPC_API_KEY", "SOLANA_RPC_ENDPOINT"]);
+        }
+    }
+    unset.retain(|k| !m.secrets.contains_key(*k));
+    (set, unset)
+}
+
+/// Resolves [`AccessTarget`] from `record`: `AccessTarget::Server` when an
+/// active server is attached, else `AccessTarget::SelfHosted`.
+pub(crate) fn access_target(record: &EnvDetail) -> AccessTarget {
+    match record
+        .servers
+        .iter()
+        .find(|s| s.slot == account::Slot::Active)
+    {
+        Some(server) => AccessTarget::Server {
+            server_id: server.id.clone(),
+        },
+        None => AccessTarget::SelfHosted,
+    }
+}
+
+/// Converts a stored [`AccessPolicy`] into an effective [`ResolvedAccess`].
+pub(crate) fn resolved_of_policy(policy: &AccessPolicy) -> Option<ResolvedAccess> {
+    if !policy.ai && !policy.rpc {
+        return None;
+    }
+    Some(ResolvedAccess {
+        ai: policy.ai,
+        ai_monthly_cap_tokens: if policy.ai {
+            policy.ai_monthly_cap_tokens
+        } else {
+            None
+        },
+        rpc: policy.rpc,
+    })
+}
+
+/// Mints `[access]` credentials, retrying `WorkerDeployInProgress` and
+/// `RateLimited` up to 3 attempts using `retry_after()`.
+pub(crate) async fn issue_access_waiting(
+    api: &impl Account,
+    app: &App,
+    name: &str,
+    target: &AccessTarget,
+) -> Result<IssuedAccess, CliError> {
+    const TRIES: u32 = 3;
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match api.issue_access(name, &app.env, target).await {
+            Ok(issued) => return Ok(issued),
+            Err(WorkerError::Refused(r))
+                if matches!(
+                    r.code,
+                    Some(account::Code::WorkerDeployInProgress | account::Code::RateLimited)
+                ) && tries < TRIES =>
+            {
+                let wait = r.retry_after().unwrap_or(6).min(30);
+                if wait > 0 {
+                    tokio::time::sleep(core::time::Duration::from_secs(wait)).await;
+                }
+            }
+            Err(e) => return Err(crate::worker::account::worker_error(name, app, &e)),
+        }
+    }
+}
+
+/// Whether the running `erpc-worker-agent` already holds the operator's
+/// `[wallet]` key (if any) and every user-defined `[secrets]` entry in `m`.
+pub(crate) fn agent_holds_user_secrets(m: &Manifest, status: &Value) -> bool {
+    if status.get("ok").and_then(Value::as_bool) == Some(false) || !status["agent"].is_object() {
+        return false;
+    }
+    let key_ok = status["agent"]["key_held"].as_bool().unwrap_or(false) || m.wallet.is_none();
+    if !key_ok {
+        return false;
+    }
+    let held: std::collections::BTreeSet<&str> = status["agent"]["secrets_held"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    m.secrets.keys().all(|name| held.contains(name.as_str()))
+}
+
+/// Whether `status` indicates the worker is locked for `m` and `access`
+/// (missing its trading key, any user `[secrets]` entry, or any required
+/// `[access]` secret).
+pub(crate) fn status_is_locked(
+    m: &Manifest,
+    access: Option<&ResolvedAccess>,
+    status: &Value,
+) -> bool {
+    if status.get("ok").and_then(Value::as_bool) == Some(false) || !status["agent"].is_object() {
+        return true;
+    }
+    if status["agent"]["state"].as_str() == Some("locked") {
+        return true;
+    }
+    if !agent_holds_user_secrets(m, status) {
+        return true;
+    }
+    let held: std::collections::BTreeSet<&str> = status["agent"]["secrets_held"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if let Some(access) = access {
+        if access.ai && (!held.contains("ANTHROPIC_AUTH_TOKEN") || !held.contains("ERPC_AI_TOKEN"))
+        {
+            return true;
+        }
+        if access.rpc && !held.contains("ERPC_API_KEY") {
+            return true;
+        }
+    }
+    false
 }
 
 /// `value` as a JSON string, in a buffer sized for the longest it can be
@@ -801,11 +1113,7 @@ fn unlock_if_said_locked(
     session: &Session,
     say: &Say,
 ) -> Result<(), CliError> {
-    let held = answer["agent"]["key_held"].as_bool().unwrap_or(false) || m.wallet.is_none();
-    let secrets_held = answer["agent"]["secrets_held"]
-        .as_array()
-        .map_or(0, Vec::len);
-    if held && secrets_held >= m.secrets.len() {
+    if !status_is_locked(m, None, answer) {
         return Ok(());
     }
     say.line(&t!("worker_remote.unlocking"));
@@ -836,18 +1144,42 @@ pub(crate) async fn start(
         }
         go_ahead(yes, &start_refused(again))?;
         let verb = if again { Verb::Restart } else { Verb::Start };
-        let answer = start_steps(
-            held.map(|(api, kept)| (api, m.name.as_str(), kept)),
-            app,
-            again,
-            Steps {
-                status: || ctl(&session, &id, Verb::Status, None),
-                unlock: |status: &Value| unlock_if_said_locked(&m, status, &id, &session, &say),
-                start: || ctl_ok(&session, &id, verb, None),
-            },
-        )
-        .await?;
-        let text = format!("{}: {}", id.as_str(), describe(&answer["status"]));
+        let stored_access = held
+            .and_then(|(_, kept)| kept.record.facts.access.as_ref())
+            .and_then(resolved_of_policy);
+        let (answer, warning) = if let (Some((api, kept)), Some(access)) = (held, stored_access) {
+            start_steps_with_access(
+                (api, m.name.as_str(), kept),
+                &m,
+                &access,
+                app,
+                again,
+                &say,
+                || ctl(&session, &id, Verb::Status, None),
+                || read_local_secrets(&m),
+                |payload| ctl_call(&session, &id, Verb::Unlock, Some(payload)),
+                || ctl_call(&session, &id, verb, None),
+            )
+            .await?
+        } else {
+            let answer = start_steps(
+                held.map(|(api, kept)| (api, m.name.as_str(), kept)),
+                app,
+                again,
+                Steps {
+                    status: || ctl(&session, &id, Verb::Status, None),
+                    unlock: |status: &Value| unlock_if_said_locked(&m, status, &id, &session, &say),
+                    start: || ctl_ok(&session, &id, verb, None),
+                },
+            )
+            .await?;
+            (answer, None)
+        };
+        let mut text = format!("{}: {}", id.as_str(), describe(&answer["status"]));
+        if let Some(warning) = warning {
+            use std::fmt::Write as _;
+            let _ = write!(text, "\nwarning: {warning}");
+        }
         Ok(done(json, &answer, text))
     };
     run()
@@ -863,6 +1195,208 @@ fn start_refused(again: bool) -> String {
         t!("worker_remote.start.restart_refused")
     } else {
         t!("worker_remote.start.refused")
+    }
+}
+
+/// `start` / `restart` for an environment kept in the ERPC account with
+/// `[access]` enabled:
+/// - When the worker is already unlocked, starts/restarts without calling
+///   `issue_access`.
+/// - When the worker is locked (e.g. after a VPS reboot), reads local
+///   `[wallet]`/`[secrets]` first, records running, mints fresh `[access]`
+///   credentials, sends `Verb::Unlock`, runs `Start`/`Restart`, and settles
+///   the lease (`commit_access` on success, `abandon_access(true)` if `Unlock`
+///   answered `ok: false`, or `abandon_access(false)` on uncertain transport
+///   failure or `Start`/`Restart` failure after `Unlock`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "injectable step closures for deterministic unit testing"
+)]
+pub(crate) async fn start_steps_with_access<A, S, R, U, G>(
+    (api, name, kept): Held<'_, A>,
+    m: &Manifest,
+    access: &ResolvedAccess,
+    app: &App,
+    again: bool,
+    say: &Say,
+    status_fn: S,
+    read_secrets_fn: R,
+    unlock_fn: U,
+    start_fn: G,
+) -> Result<(Value, Option<String>), CliError>
+where
+    A: Account,
+    S: FnOnce() -> Result<Value, CliError>,
+    R: FnOnce() -> Result<LocalSecrets, CliError>,
+    U: FnOnce(&[u8]) -> CtlCallResult,
+    G: FnOnce() -> CtlCallResult,
+{
+    let status = status_fn()?;
+    let locked = status_is_locked(m, Some(access), &status);
+    let local = if locked {
+        Some(read_secrets_fn()?)
+    } else {
+        None
+    };
+    let has_server = crate::worker::account::has_server_in_use(&kept.record);
+    if has_server {
+        crate::worker::account::record_running(api, app, name, true)
+            .await
+            .map_err(|u| {
+                let (env, error) = (app.env.as_str(), u.error.message.as_str());
+                let said = CliError::new(
+                    u.error.code,
+                    if again {
+                        t!("worker_account.not_recorded_restart", env, error)
+                    } else {
+                        t!("worker_account.not_recorded_start", env, error)
+                    },
+                );
+                let maybe = u
+                    .unknown
+                    .then(|| t!("worker_account.may_say_running", scope = app.scope()));
+                match (u.error.hint, maybe) {
+                    (Some(hint), Some(maybe)) => {
+                        said.hint(format!("{hint}{}{maybe}", t!("worker_account.hint_sep")))
+                    }
+                    (Some(hint), None) | (None, Some(hint)) => said.hint(hint),
+                    (None, None) => said,
+                }
+            })?;
+    }
+    let add_running_note = |e: CliError| {
+        if !has_server {
+            return e;
+        }
+        let note = t!("worker_account.says_running", scope = app.scope());
+        match e.hint.clone() {
+            Some(hint) => e.hint(format!("{hint}{}{note}", t!("worker_account.hint_sep"))),
+            None => e.hint(note),
+        }
+    };
+    let target = access_target(&kept.record);
+    let issued = match &local {
+        Some(local) => Some(
+            unlock_locked_with_access(api, m, app, name, &target, local, say, unlock_fn)
+                .await
+                .map_err(&add_running_note)?,
+        ),
+        None => None,
+    };
+
+    match start_fn() {
+        CtlCallResult::Answered(ans) if ans["ok"].as_bool() != Some(false) => {
+            let mut warning = None;
+            if let Some(issued) = &issued
+                && let Err(e) = api
+                    .commit_access(name, &app.env, &target, issued.generation, &issued.lease_id)
+                    .await
+            {
+                warning = Some(format!(
+                    "minted [access] credentials are live, but committing generation {} failed ({e})",
+                    issued.generation
+                ));
+            }
+            Ok((ans, warning))
+        }
+        CtlCallResult::Answered(ans) => {
+            if let Some(issued) = &issued {
+                let _ = api
+                    .abandon_access(
+                        name,
+                        &app.env,
+                        &target,
+                        issued.generation,
+                        &issued.lease_id,
+                        false,
+                    )
+                    .await;
+            }
+            Err(add_running_note(refusal(&ans)))
+        }
+        CtlCallResult::Transport(e) => {
+            if let Some(issued) = &issued {
+                let _ = api
+                    .abandon_access(
+                        name,
+                        &app.env,
+                        &target,
+                        issued.generation,
+                        &issued.lease_id,
+                        false,
+                    )
+                    .await;
+            }
+            Err(add_running_note(e))
+        }
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal helper sharing start_steps_with_access parameters"
+)]
+async fn unlock_locked_with_access<A, U>(
+    api: &A,
+    m: &Manifest,
+    app: &App,
+    name: &str,
+    target: &AccessTarget,
+    local: &LocalSecrets,
+    say: &Say,
+    unlock_fn: U,
+) -> Result<IssuedAccess, CliError>
+where
+    A: Account,
+    U: FnOnce(&[u8]) -> CtlCallResult,
+{
+    say.line(&t!("worker_remote.unlocking"));
+    let issued = issue_access_waiting(api, app, name, target).await?;
+    let (extra, _) = issued_access_secrets(m, Some(&issued));
+    let payload = match encode_unlock_request(local, &extra) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = api
+                .abandon_access(
+                    name,
+                    &app.env,
+                    target,
+                    issued.generation,
+                    &issued.lease_id,
+                    true,
+                )
+                .await;
+            return Err(e);
+        }
+    };
+    match unlock_fn(&payload) {
+        CtlCallResult::Answered(ans) if ans["ok"].as_bool() == Some(false) => {
+            let _ = api
+                .abandon_access(
+                    name,
+                    &app.env,
+                    target,
+                    issued.generation,
+                    &issued.lease_id,
+                    true,
+                )
+                .await;
+            Err(refusal(&ans))
+        }
+        CtlCallResult::Transport(e) => {
+            let _ = api
+                .abandon_access(
+                    name,
+                    &app.env,
+                    target,
+                    issued.generation,
+                    &issued.lease_id,
+                    false,
+                )
+                .await;
+            Err(e)
+        }
+        CtlCallResult::Answered(_) => Ok(issued),
     }
 }
 
@@ -5219,5 +5753,152 @@ mod an_environment_kept_in_the_account {
         let sharing =
             sharing_host_in(&one, "prod", "203.0.113.10", || Ok(listed)).expect("compared");
         assert!(sharing.named.is_empty());
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "covers unlocked no-mint, locked mint+commit, and unlock-refusal abandon paths"
+    )]
+    async fn start_steps_with_access_mints_only_when_locked_and_settles_lease() {
+        use crate::worker::account::stand_in::Fake;
+        use erpc_api::worker::AccessPolicy;
+
+        let m = Manifest::parse(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [access]\nai = true\nai_monthly_cap_tokens = 1000000\nrpc = true\n\
+             [env.prod]\naccount = true\n",
+        )
+        .expect("manifest");
+        let access = m.effective_access("prod").expect("access");
+        let mut rec: EnvDetail = serde_json::from_value(json!({
+            "name": "prod",
+            "revision": 3,
+            "factsFormat": 2,
+            "facts": {
+                "host": "203.0.113.10",
+                "sshUser": "ubuntu",
+                "hostKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+                "firewall": { "sshAllow": ["198.51.100.7/32"], "appAllow": [] },
+                "starting": {}
+            },
+            "servers": [{
+                "id": "0b8e7c52-91d4-4f6a-8e23-7d1a5c9b3e60",
+                "slot": "active",
+                "cores": 2,
+                "memoryGb": 4,
+                "region": "amsterdam",
+                "hourly": true,
+                "appRunning": false,
+                "state": "active"
+            }],
+            "lines": []
+        }))
+        .expect("env");
+        rec.facts.access = Some(AccessPolicy {
+            ai: true,
+            ai_monthly_cap_tokens: Some(1_000_000),
+            rpc: true,
+        });
+        let held = Kept {
+            manifest: m.clone(),
+            record: rec.clone(),
+            app_id: "6f1c2b9e-4d3a-4e8b-9a71-2c5d8e0f4b13".to_owned(),
+            uid: "42".to_owned(),
+        };
+        let app = App::at("apps/bot", "prod");
+        let say = Say { quiet: true };
+
+        // 1. Locked after reboot -> mints fresh access, unlocks, starts, commits.
+        let fake = Fake::new(rec.clone());
+        let mut unlocked_payload = String::new();
+        let (ans, warn) = start_steps_with_access(
+            (&fake, "bot", &held),
+            &m,
+            &access,
+            &app,
+            false,
+            &say,
+            || {
+                Ok(json!({
+                    "agent": { "state": "locked", "key_held": false, "secrets_held": [] }
+                }))
+            },
+            || read_local_secrets(&m),
+            |payload| {
+                unlocked_payload = String::from_utf8(payload.to_vec()).expect("utf8");
+                CtlCallResult::Answered(json!({ "ok": true }))
+            },
+            || CtlCallResult::Answered(json!({ "ok": true, "status": { "state": "running" } })),
+        )
+        .await
+        .expect("started from locked");
+        assert_eq!(ans["ok"], true);
+        assert!(warn.is_none());
+        assert!(unlocked_payload.contains("ANTHROPIC_AUTH_TOKEN"));
+        assert!(unlocked_payload.contains("ERPC_API_KEY"));
+        assert_eq!(
+            *fake.log.borrow(),
+            [
+                "record true",
+                "issue_lease server(0b8e7c52-91d4-4f6a-8e23-7d1a5c9b3e60)",
+                "commit_access gen=1 lease=lease-default",
+            ]
+        );
+
+        // 2. Already unlocked -> restarts WITHOUT calling `issue_access`.
+        let fake_unlocked = Fake::new(rec);
+        let (ans2, _) = start_steps_with_access(
+            (&fake_unlocked, "bot", &held),
+            &m,
+            &access,
+            &app,
+            true,
+            &say,
+            || {
+                Ok(json!({
+                    "agent": {
+                        "state": "running",
+                        "key_held": false,
+                        "secrets_held": ["ANTHROPIC_AUTH_TOKEN", "ERPC_AI_TOKEN", "ERPC_API_KEY"]
+                    }
+                }))
+            },
+            || panic!("local secrets not read when unlocked"),
+            |_| panic!("unlock not sent when already unlocked"),
+            || CtlCallResult::Answered(json!({ "ok": true, "status": { "state": "running" } })),
+        )
+        .await
+        .expect("restarted without re-minting");
+        assert_eq!(ans2["ok"], true);
+        assert_eq!(*fake_unlocked.log.borrow(), ["record true"]);
+
+        // 3. Unreachable `erpc-worker-agent` socket (`ok: false, agent: null`) is
+        //    never treated as holding user secrets even when `m` has no `[wallet]` or `[secrets]`.
+        let dead_status = json!({
+            "ok": false,
+            "agent": null,
+            "error": "socket unreachable"
+        });
+        assert!(!agent_holds_user_secrets(&m, &dead_status));
+        assert!(status_is_locked(&m, Some(&access), &dead_status));
+
+        // 4. `issued_access_secrets` never unsets or overwrites operator-managed
+        //    `[secrets]` entries even when `[access]` is disabled or partial.
+        let m_static = Manifest::parse(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [secrets]\nERPC_API_KEY = \"keystore:erpc-worker/bot.ERPC_API_KEY\"\n\
+             SOLANA_RPC_ENDPOINT = \"keystore:erpc-worker/bot.SOLANA_RPC_ENDPOINT\"\n\
+             [env.prod]\naccount = true\n",
+        )
+        .expect("static secrets manifest");
+        let (set_none, unset_none) = issued_access_secrets(&m_static, None);
+        assert!(set_none.is_empty());
+        assert!(!unset_none.contains(&"ERPC_API_KEY"), "{unset_none:?}");
+        assert!(
+            !unset_none.contains(&"SOLANA_RPC_ENDPOINT"),
+            "{unset_none:?}"
+        );
+        assert!(unset_none.contains(&"ANTHROPIC_AUTH_TOKEN"));
     }
 }

@@ -503,6 +503,26 @@ open_enum! {
         /// the account's now ([`Refusal::hourly_cents`]: the price now, when
         /// it says): nothing was written or bought.
         PriceChanged = "price_changed",
+        /// Another deploy currently holds the environment's credential lease
+        /// ([`Refusal::retry_after`]).
+        WorkerDeployInProgress = "worker_deploy_in_progress",
+        /// The credential generation being committed or abandoned has been
+        /// superseded.
+        StaleGeneration = "stale_generation",
+        /// The account has reached its worker credential limit.
+        WorkerCredentialLimitReached = "worker_credential_limit_reached",
+        /// Self-hosted environment access credentials require a human CLI
+        /// session rather than CI federation.
+        SelfHostedAccessRequiresCli = "self_hosted_access_requires_cli",
+        /// The named server is no longer owned by this account.
+        WorkerServerNotOwned = "worker_server_not_owned",
+        /// The environment has no host IPv4 address on record to restrict the
+        /// credential to.
+        WorkerHostIpRequired = "worker_host_ip_required",
+        /// A federated CI deploy credential cannot create a new environment.
+        FederationCannotCreateEnv = "federation_cannot_create_env",
+        /// A federated CI deploy credential cannot mutate environment facts.
+        FederationFactsImmutable = "federation_facts_immutable",
     }
 }
 
@@ -1208,6 +1228,23 @@ pub struct Facts {
     /// The cores asked for: 1, 2, 4, 8 or 16.
     #[serde(default)]
     pub desired_cores: Option<u16>,
+    /// Short-lived ERPC AI and RPC credential rotation policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<AccessPolicy>,
+}
+
+/// The `[access]` credential rotation policy stored in an environment's
+/// [`Facts`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessPolicy {
+    /// Whether ERPC AI credential rotation is enabled.
+    pub ai: bool,
+    /// Monthly weighted token cap when `ai` is `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_monthly_cap_tokens: Option<u64>,
+    /// Whether ERPC RPC API key rotation is enabled.
+    pub rpc: bool,
 }
 
 /// Who may reach a server: addresses in CIDR form.
@@ -1908,6 +1945,7 @@ pub async fn adopt_line(
     written_env(status, &text)
 }
 
+pub mod access;
 pub mod login;
 pub mod money;
 pub mod seal;

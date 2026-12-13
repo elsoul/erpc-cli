@@ -26,6 +26,13 @@ inputs:
   account-id:
     description: The ERPC account id the rule belongs to, a decimal number
     required: true
+  scope:
+    description: >-
+      Credential scope to request: `ai.messages` (default, exports
+      ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN and ERPC_AI_TOKEN) or
+      `worker.deploy` (exports ERPC_WORKER_DEPLOY_TOKEN for `erpc worker deploy`)
+    required: false
+    default: ai.messages
 outputs:
   expires-at:
     description: When the credential expires, as an ISO 8601 UTC time

@@ -23,15 +23,21 @@
 //! only when it reaches the server the way this machine wrote it.
 
 use erpc_api::worker::{
-    self as account, Deployed, DeployedApp, DeployedSecret, DeployedWaf, EnvDetail, PutEnv,
-    SecretSource, Service, WorkerError,
+    self as account, AccessPolicy, Deployed, DeployedApp, DeployedSecret, DeployedWaf, EnvDetail,
+    PutEnv, SecretSource, Service, WorkerError,
 };
-use erpc_worker::manifest::{Line, LineKind, Manifest, SecretRef};
+use erpc_ssh::worker::{ReleaseId, RunningAgent, Verb};
+use erpc_worker::manifest::{Line, LineKind, Manifest, ResolvedAccess, SecretRef};
+use serde_json::{Value, json};
 
 use crate::cli::error::{CliError, Code};
 use crate::worker::App;
 use crate::worker::account::{self as kept, Account, Anchor, Kept};
 use crate::worker::deploy::Where;
+use crate::worker::remote::{
+    CtlCallResult, LocalSecrets, access_target, agent_holds_user_secrets, encode_unlock_request,
+    issue_access_waiting, issued_access_secrets, patch_secrets_request, resolved_of_policy,
+};
 
 fn failed(message: String) -> CliError {
     CliError::new(Code::Failed, message)
@@ -56,10 +62,17 @@ const ALLOW_MAX: usize = crate::worker::firewall::ACCOUNT_SSH_MAX;
 /// `--udp-any-source` is taken, and refused only once the record is read
 /// and holds no UDP Forwarding line in use ([`ready`]).
 pub(crate) fn refuse_options(at: &Where, app: &App) -> Result<(), CliError> {
+    refuse_options_for(at, app, false)
+}
+
+/// [`refuse_options`], allowing `--fingerprint` when `federation` is `true`
+/// so an ephemeral CI runner can pin the expected SSH host key fingerprint.
+pub(crate) fn refuse_options_for(at: &Where, app: &App, federation: bool) -> Result<(), CliError> {
+    let refused_fingerprint = at.fingerprint.is_some() && !federation;
     let asked = at.host.is_some()
         || at.user.is_some()
         || at.port.is_some()
-        || at.fingerprint.is_some()
+        || refused_fingerprint
         || at.vps.is_some()
         || at.new_vps
         || at.region.is_some()
@@ -79,6 +92,63 @@ pub(crate) fn refuse_options(at: &Where, app: &App) -> Result<(), CliError> {
         );
     }
     Ok(())
+}
+
+/// Maps a manifest's [`ResolvedAccess`] to the account's [`AccessPolicy`].
+pub(crate) fn policy_of(resolved: &ResolvedAccess) -> AccessPolicy {
+    AccessPolicy {
+        ai: resolved.ai,
+        ai_monthly_cap_tokens: resolved.ai_monthly_cap_tokens,
+        rpc: resolved.rpc,
+    }
+}
+
+fn describe_policy(policy: Option<&AccessPolicy>) -> String {
+    match policy {
+        None => "none".to_owned(),
+        Some(p) => match p.ai_monthly_cap_tokens {
+            Some(cap) => format!("ai={}, ai_monthly_cap_tokens={cap}, rpc={}", p.ai, p.rpc),
+            None => format!("ai={}, rpc={}", p.ai, p.rpc),
+        },
+    }
+}
+
+/// Resolves the effective `[access]` policy for a deploy of `env_name`:
+/// - On a human deploy (`!api.is_federation()`): `m.effective_access(env_name)`.
+/// - On a federated CI deploy (`api.is_federation()`): `record.facts.access`,
+///   returning a warning if `m.effective_access(env_name)` differs from it.
+pub(crate) fn resolve_deploy_access<A: Account>(
+    api: &A,
+    m: &Manifest,
+    env_name: &str,
+    record: &EnvDetail,
+) -> (Option<ResolvedAccess>, Option<String>) {
+    let desired = m.effective_access(env_name);
+    let desired_policy = desired.as_ref().map(policy_of);
+    if api.is_federation() {
+        let stored = record.facts.access.as_ref().and_then(resolved_of_policy);
+        let warning = (desired_policy != record.facts.access).then(|| {
+            format!(
+                "erpc.toml [access] differs from the stored environment policy; using the stored policy ({})",
+                describe_policy(record.facts.access.as_ref())
+            )
+        });
+        (stored, warning)
+    } else {
+        (desired, None)
+    }
+}
+
+/// How `record_runs_for` reconciles `facts.access` before minting credentials.
+#[derive(Debug, Clone)]
+pub(crate) enum PolicySync {
+    /// Leave `facts.access` untouched (used by callers without `[access]` context).
+    Unchanged,
+    /// Human deploy: write updated `Some(policy)` before `issue_access`, or
+    /// defer `None` + `retire_access` until `write_deploy` after activation.
+    Human(Option<ResolvedAccess>),
+    /// Federated CI deploy: never mutate `facts`.
+    Federation,
 }
 
 /// Refuses a record a deploy cannot carry yet: a server coming in or going
@@ -619,6 +689,9 @@ pub(crate) struct Deploying<'a, A> {
     pub(crate) pins: std::path::PathBuf,
     /// Whether this deploy recorded that the app runs.
     pub(crate) recorded: bool,
+    /// Whether `[access]` was disabled on a human deploy and should be
+    /// cleared in `facts` and retired once activation succeeds.
+    pub(crate) retire_access_on_deploy: bool,
     /// What is said at the end besides: a pin that could not be written.
     pub(crate) warnings: Vec<String>,
 }
@@ -635,6 +708,7 @@ impl<'a, A: Account> Deploying<'a, A> {
             uid: held.uid.clone(),
             pins,
             recorded: false,
+            retire_access_on_deploy: false,
             warnings: Vec::new(),
         }
     }
@@ -657,11 +731,13 @@ impl<'a, A: Account> Deploying<'a, A> {
             self.trusted = now.clone();
             // The account took the write: a pin that could not follow is
             // said, and asked about next time, not taken for a write lost.
-            if let Err(error) = kept::pin(
-                &self.pins,
-                &kept::pin_key(&self.uid, self.name, &app.env),
-                &now,
-            ) {
+            if !self.api.is_federation()
+                && let Err(error) = kept::pin(
+                    &self.pins,
+                    &kept::pin_key(&self.uid, self.name, &app.env),
+                    &now,
+                )
+            {
                 self.warnings
                     .push(t!("worker_deploy_account.pin_not_updated", error));
             }
@@ -674,6 +750,9 @@ impl<'a, A: Account> Deploying<'a, A> {
     /// firewall commands show what changed since. Said, not failed, when
     /// it cannot be written.
     pub(crate) fn saw_app_list(&mut self, app: &App) {
+        if self.api.is_federation() {
+            return;
+        }
         let key = kept::pin_key(&self.uid, self.name, &app.env);
         if let Err(error) = kept::see_app(&self.pins, &key, &self.record.facts.firewall.app_allow) {
             self.warnings
@@ -689,6 +768,9 @@ impl<'a, A: Account> Deploying<'a, A> {
         app: &App,
         ssh_allow: &[String],
     ) -> Result<(), String> {
+        if self.api.is_federation() {
+            return Ok(());
+        }
         // Entries erpc does not read are never dropped from the account
         // without a word: a deploy is stopped before it builds anything
         // ([`ready`]), and this write refused all the same.
@@ -747,6 +829,16 @@ impl<'a, A: Account> Deploying<'a, A> {
     /// use, and its answer must still be the one trusted. Anything else, or
     /// a record the account does not take, hands nothing over.
     pub(crate) async fn record_runs(&mut self, app: &App) -> Result<(), CliError> {
+        self.record_runs_for(app, PolicySync::Unchanged).await
+    }
+
+    /// [`Self::record_runs`], also syncing `facts.access` according to
+    /// `policy_sync` before any `[access]` credentials are minted.
+    pub(crate) async fn record_runs_for(
+        &mut self,
+        app: &App,
+        policy_sync: PolicySync,
+    ) -> Result<(), CliError> {
         let env = app.env.as_str();
         let changed = || {
             failed(t!("worker_deploy_account.changed_before_hand_over", env)).hint(t!(
@@ -779,6 +871,26 @@ impl<'a, A: Account> Deploying<'a, A> {
             return Err(changed());
         }
         self.record = fresh;
+        match policy_sync {
+            PolicySync::Unchanged | PolicySync::Federation => {}
+            PolicySync::Human(Some(desired)) => {
+                let desired_policy = Some(policy_of(&desired));
+                if self.record.facts.access != desired_policy {
+                    let mut facts = self.record.facts.clone();
+                    facts.access = desired_policy;
+                    let body =
+                        PutEnv::new(self.record.revision, facts).keeping_deploy(&self.record);
+                    self.put(app, body)
+                        .await
+                        .map_err(|u| failed(u.deploy_said(env)))?;
+                }
+            }
+            PolicySync::Human(None) => {
+                if self.record.facts.access.is_some() {
+                    self.retire_access_on_deploy = true;
+                }
+            }
+        }
         if !kept::has_server_in_use(&self.record) {
             return Ok(());
         }
@@ -814,19 +926,35 @@ impl<'a, A: Account> Deploying<'a, A> {
     }
 
     /// Once the app runs: the deploy of `release`, and what it shipped,
-    /// put on the account's record.
+    /// put on the account's record. When `[access]` was disabled on a human
+    /// deploy, clears `facts.access` and calls `retire_access` (best-effort).
     pub(crate) async fn write_deploy(
         &mut self,
         app: &App,
         release: &str,
         shipped: DeployedApp,
     ) -> Result<(), String> {
+        let should_retire = self.retire_access_on_deploy && !self.api.is_federation();
+        let mut facts = self.record.facts.clone();
+        if should_retire {
+            facts.access = None;
+        }
         let deployed = Deployed::new(release, erpc_ops::run::utc_now());
-        let body = PutEnv::new(self.record.revision, self.record.facts.clone())
-            .with_deploy(deployed, shipped);
-        self.put(app, body)
+        let body = PutEnv::new(self.record.revision, facts).with_deploy(deployed, shipped);
+        let put_result = self
+            .put(app, body)
             .await
-            .map_err(|u| u.deploy_said(&app.env))
+            .map_err(|u| u.deploy_said(&app.env));
+        if should_retire && put_result.is_ok() {
+            self.retire_access_on_deploy = false;
+            let target = access_target(&self.record);
+            if let Err(e) = self.api.retire_access(self.name, &app.env, &target).await {
+                self.warnings.push(format!(
+                    "disabled [access], but retiring old credentials failed ({e})"
+                ));
+            }
+        }
+        put_result
     }
 }
 
@@ -845,6 +973,311 @@ pub(crate) async fn record_then_hand_over<A: Account, T>(
         account.record_runs(app).await?;
     }
     hand()
+}
+
+enum SecretInjection {
+    Unlock(LocalSecrets),
+    Patch,
+}
+
+/// Steps 8 & 9 of a deploy to an environment kept in the ERPC account,
+/// implementing the full `[access]` credential mint, injection (`unlock` or
+/// `patch-secrets`), activation, and lease settlement (`commit` / `abandon`)
+/// lifecycle.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "single atomic rotation and lease settlement state machine"
+)]
+pub(crate) async fn rotate_and_activate<A: Account>(
+    account: &mut Deploying<'_, A>,
+    m: &Manifest,
+    app: &App,
+    effective_access: Option<&ResolvedAccess>,
+    prepares: bool,
+    restart_agent: bool,
+    release: &ReleaseId,
+    scope: &str,
+    read_local: impl FnOnce(&Manifest) -> Result<LocalSecrets, CliError>,
+    on_restarting: impl FnOnce(),
+    on_activating: impl FnOnce(bool),
+    mut ctl_fn: impl FnMut(Verb, Option<&[u8]>) -> CtlCallResult,
+    after_restart_err: impl Fn(CliError) -> CliError,
+    agent_restarted_err: impl Fn(CliError) -> CliError,
+    activation_err: impl Fn(&Value) -> CliError,
+) -> Result<Option<(bool, Value)>, CliError> {
+    if prepares {
+        return Ok(None);
+    }
+
+    // 1. Decide `Unlock` vs `PatchSecrets`, reading local secrets (or probing
+    //    `ctl status` on CI) BEFORE touching `record_runs` or `issue_access`,
+    //    so a missing secret or declined prompt never mints a credential.
+    let has_user_secrets = m.wallet.is_some() || !m.secrets.is_empty();
+    let injection = if account.api.is_federation() {
+        if restart_agent && has_user_secrets {
+            return Err(failed(format!(
+                "the worker agent on environment {} needs a restart for a newer binary, which clears in-memory secrets; run `erpc worker deploy{scope}` once from an operator terminal",
+                app.env
+            )));
+        }
+        if restart_agent {
+            SecretInjection::Unlock(read_local(m)?)
+        } else {
+            match ctl_fn(Verb::Status, None) {
+                CtlCallResult::Transport(e) => return Err(e),
+                CtlCallResult::Answered(st)
+                    if st.get("ok").and_then(Value::as_bool) == Some(false)
+                        || !st["agent"].is_object() =>
+                {
+                    return Err(crate::worker::remote::refusal(&st));
+                }
+                CtlCallResult::Answered(st) if !agent_holds_user_secrets(m, &st) => {
+                    return Err(failed(format!(
+                        "worker on environment {} is locked (missing its trading key or [secrets]); unlock it once from an operator terminal with `erpc worker start{scope}` or `erpc worker deploy{scope}` before deploying from CI",
+                        app.env
+                    )));
+                }
+                CtlCallResult::Answered(_) => SecretInjection::Patch,
+            }
+        }
+    } else {
+        SecretInjection::Unlock(read_local(m)?)
+    };
+
+    // 2. Re-read environment, sync `facts.access` on human deploys when newly
+    //    enabled/changed, and record `app_running = true`.
+    let policy_sync = if account.api.is_federation() {
+        PolicySync::Federation
+    } else {
+        PolicySync::Human(effective_access.cloned())
+    };
+    account.record_runs_for(app, policy_sync).await?;
+
+    // 3. Mint `[access]` credentials when effective `access` is active.
+    let target = access_target(&account.record);
+    let issued = if effective_access.is_some() {
+        Some(issue_access_waiting(account.api, app, account.name, &target).await?)
+    } else {
+        None
+    };
+
+    // 4. Restart the agent if a newer binary was installed at step 4, then
+    //    inject credentials (`Unlock` or `PatchSecrets`).
+    if restart_agent {
+        on_restarting();
+        match ctl_fn(Verb::Setup(RunningAgent::Restart), None) {
+            CtlCallResult::Answered(ans) if ans["ok"].as_bool() != Some(false) => {}
+            CtlCallResult::Answered(ans) => {
+                if let Some(issued) = &issued {
+                    let _ = account
+                        .api
+                        .abandon_access(
+                            account.name,
+                            &app.env,
+                            &target,
+                            issued.generation,
+                            &issued.lease_id,
+                            true,
+                        )
+                        .await;
+                }
+                return Err(after_restart_err(crate::worker::remote::refusal(&ans)));
+            }
+            CtlCallResult::Transport(e) => {
+                if let Some(issued) = &issued {
+                    let _ = account
+                        .api
+                        .abandon_access(
+                            account.name,
+                            &app.env,
+                            &target,
+                            issued.generation,
+                            &issued.lease_id,
+                            true,
+                        )
+                        .await;
+                }
+                return Err(after_restart_err(e));
+            }
+        }
+    }
+
+    let wrap_step8_err = |e: CliError| {
+        if restart_agent {
+            after_restart_err(e)
+        } else {
+            e
+        }
+    };
+    let inject_call = match injection {
+        SecretInjection::Unlock(local) => {
+            let (extra, _) = issued_access_secrets(m, issued.as_ref());
+            let bytes = match encode_unlock_request(&local, &extra) {
+                Ok(b) => b,
+                Err(e) => {
+                    if let Some(issued) = &issued {
+                        let _ = account
+                            .api
+                            .abandon_access(
+                                account.name,
+                                &app.env,
+                                &target,
+                                issued.generation,
+                                &issued.lease_id,
+                                true,
+                            )
+                            .await;
+                    }
+                    return Err(wrap_step8_err(e));
+                }
+            };
+            Some((Verb::Unlock, bytes))
+        }
+        SecretInjection::Patch => match issued.as_ref() {
+            None => None,
+            Some(iss) => {
+                let (set, unset) = issued_access_secrets(m, Some(iss));
+                if set.is_empty() && unset.is_empty() {
+                    None
+                } else {
+                    let bytes = match patch_secrets_request(&set, &unset) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            let _ = account
+                                .api
+                                .abandon_access(
+                                    account.name,
+                                    &app.env,
+                                    &target,
+                                    iss.generation,
+                                    &iss.lease_id,
+                                    true,
+                                )
+                                .await;
+                            return Err(wrap_step8_err(e));
+                        }
+                    };
+                    Some((Verb::PatchSecrets, bytes))
+                }
+            }
+        },
+    };
+
+    if let Some((inject_verb, payload)) = inject_call {
+        match ctl_fn(inject_verb, Some(&payload)) {
+            CtlCallResult::Answered(ans) if ans["ok"].as_bool() == Some(false) => {
+                if let Some(issued) = &issued {
+                    let _ = account
+                        .api
+                        .abandon_access(
+                            account.name,
+                            &app.env,
+                            &target,
+                            issued.generation,
+                            &issued.lease_id,
+                            true,
+                        )
+                        .await;
+                }
+                return Err(wrap_step8_err(crate::worker::remote::refusal(&ans)));
+            }
+            CtlCallResult::Transport(e) => {
+                if let Some(issued) = &issued {
+                    let _ = account
+                        .api
+                        .abandon_access(
+                            account.name,
+                            &app.env,
+                            &target,
+                            issued.generation,
+                            &issued.lease_id,
+                            false,
+                        )
+                        .await;
+                }
+                return Err(wrap_step8_err(e));
+            }
+            CtlCallResult::Answered(_) => {}
+        }
+    }
+
+    // 5. Step 9: Activate the release and settle the credential lease.
+    let wrap_step9_err = |e: CliError| {
+        if restart_agent {
+            agent_restarted_err(e)
+        } else {
+            e
+        }
+    };
+    on_activating(restart_agent);
+    match ctl_fn(Verb::Activate(release.clone()), None) {
+        CtlCallResult::Answered(answer) if answer["ok"].as_bool() == Some(true) => {
+            if let Some(issued) = &issued
+                && let Err(e) = account
+                    .api
+                    .commit_access(
+                        account.name,
+                        &app.env,
+                        &target,
+                        issued.generation,
+                        &issued.lease_id,
+                    )
+                    .await
+            {
+                account.warnings.push(format!(
+                    "minted [access] credentials are live, but committing generation {} failed ({e}); superseded credentials remain active until the next deploy",
+                    issued.generation
+                ));
+            }
+            Ok(Some((restart_agent, answer)))
+        }
+        CtlCallResult::Answered(answer) => {
+            if let Some(issued) = &issued {
+                if answer["rolled_back"] == json!(true) {
+                    let _ = account
+                        .api
+                        .commit_access(
+                            account.name,
+                            &app.env,
+                            &target,
+                            issued.generation,
+                            &issued.lease_id,
+                        )
+                        .await;
+                } else {
+                    let _ = account
+                        .api
+                        .abandon_access(
+                            account.name,
+                            &app.env,
+                            &target,
+                            issued.generation,
+                            &issued.lease_id,
+                            false,
+                        )
+                        .await;
+                }
+            }
+            Err(wrap_step9_err(activation_err(&answer)))
+        }
+        CtlCallResult::Transport(e) => {
+            if let Some(issued) = &issued {
+                let _ = account
+                    .api
+                    .abandon_access(
+                        account.name,
+                        &app.env,
+                        &target,
+                        issued.generation,
+                        &issued.lease_id,
+                        false,
+                    )
+                    .await;
+            }
+            Err(wrap_step9_err(e))
+        }
+    }
 }
 
 /// The busy answers a put is sent again after, at most.
@@ -2231,5 +2664,719 @@ mod tests {
         assert!(e.message.contains("were not handed over"), "{}", e.message);
         assert!(e.message.contains("198.51.100.66:10001"), "{}", e.message);
         assert!(fake.written.borrow().is_empty());
+    }
+
+    fn issued_fixture(generation: u64, lease: &str) -> erpc_api::worker::access::IssuedAccess {
+        let ai_url = ["https", "ai-proxy.example.net"].join("://");
+        let rpc_url = ["https", "edge.erpc.global"].join("://");
+        erpc_api::worker::access::IssuedAccess {
+            generation,
+            lease_id: lease.to_owned(),
+            allowed_cidrs: vec!["203.0.113.10/32".to_owned()],
+            ai: Some(erpc_api::worker::access::IssuedAiAccess {
+                token: zeroize::Zeroizing::new(format!("ai-tok-g{generation}")),
+                base_url: ai_url,
+                monthly_cap_tokens: 2_000_000,
+            }),
+            rpc: Some(erpc_api::worker::access::IssuedRpcAccess {
+                api_key: zeroize::Zeroizing::new(format!("rpc-key-g{generation}")),
+                solana_rpc_endpoint: zeroize::Zeroizing::new(rpc_url),
+            }),
+        }
+    }
+
+    fn access_manifest() -> Manifest {
+        Manifest::parse(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [access]\nai = true\nai_monthly_cap_tokens = 2000000\nrpc = true\n\
+             [env.prod]\naccount = true\n",
+        )
+        .expect("access manifest")
+    }
+
+    fn release_id() -> ReleaseId {
+        ReleaseId::new("20261115T120000Z-1a2b3c4d").expect("release id")
+    }
+
+    #[tokio::test]
+    async fn rotation_happy_path_syncs_policy_before_mint_injects_and_commits() {
+        let dir = tempfile::tempdir().expect("dir");
+        let r = record();
+        let held = kept(r.clone());
+        let fake = Fake::new(r);
+        fake.access_issues
+            .borrow_mut()
+            .push(Ok(issued_fixture(5, "lease-5")));
+        let m = access_manifest();
+        let desired = m.effective_access("prod");
+        let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+        let mut seen_stdin = String::new();
+        let out = rotate_and_activate(
+            &mut d,
+            &m,
+            &app(),
+            desired.as_ref(),
+            false,
+            false,
+            &release_id(),
+            " --env prod",
+            crate::worker::remote::read_local_secrets,
+            || {},
+            |_| {},
+            |verb, stdin| match verb {
+                Verb::Unlock => {
+                    seen_stdin = String::from_utf8(stdin.expect("stdin").to_vec()).expect("utf8");
+                    CtlCallResult::Answered(json!({ "ok": true }))
+                }
+                Verb::Activate(_) => CtlCallResult::Answered(json!({ "ok": true })),
+                other => panic!("unexpected verb {other:?}"),
+            },
+            |e| e,
+            |e| e,
+            |_| failed("activation failed".to_owned()),
+        )
+        .await
+        .expect("rotated")
+        .expect("started");
+        assert!(!out.0);
+        assert_eq!(out.1["ok"], true);
+        // Policy sync `put_env` happened BEFORE `issue_access`, followed by `commit_access`.
+        assert_eq!(
+            *fake.log.borrow(),
+            [
+                "put_env",
+                "record true",
+                "issue_lease server(0b8e7c52-91d4-4f6a-8e23-7d1a5c9b3e60)",
+                "commit_access gen=5 lease=lease-5",
+            ]
+        );
+        assert_eq!(
+            fake.env.borrow().facts.access,
+            Some(AccessPolicy {
+                ai: true,
+                ai_monthly_cap_tokens: Some(2_000_000),
+                rpc: true,
+            })
+        );
+        assert!(seen_stdin.contains("\"ANTHROPIC_AUTH_TOKEN\":\"ai-tok-g5\""));
+        assert!(seen_stdin.contains("\"ERPC_AI_TOKEN\":\"ai-tok-g5\""));
+        assert!(seen_stdin.contains("\"ERPC_API_KEY\":\"rpc-key-g5\""));
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "covers all rotation failure, retry, retire, and CI federation scenarios"
+    )]
+    async fn rotation_covers_all_failure_retry_retire_and_federation_patch_scenarios() {
+        let m = access_manifest();
+        let desired = m.effective_access("prod");
+        let rel = release_id();
+
+        // Scenario 1-a: activate fails with `rolled_back: true` -> previous release
+        // restarted with G_new -> calls `commit_access` before returning error.
+        {
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access = desired.as_ref().map(policy_of);
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            fake.access_issues
+                .borrow_mut()
+                .push(Ok(issued_fixture(2, "lease-rb")));
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            let err = rotate_and_activate(
+                &mut d,
+                &m,
+                &app(),
+                desired.as_ref(),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                crate::worker::remote::read_local_secrets,
+                || {},
+                |_| {},
+                |verb, _| match verb {
+                    Verb::Unlock => CtlCallResult::Answered(json!({ "ok": true })),
+                    Verb::Activate(_) => CtlCallResult::Answered(json!({
+                        "ok": false,
+                        "rolled_back": true,
+                        "running": "20261029T154037Z-6914df5f"
+                    })),
+                    other => panic!("{other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("rolled back".to_owned()),
+            )
+            .await
+            .expect_err("rolled back fails");
+            assert_eq!(err.message, "rolled back");
+            assert!(
+                fake.log
+                    .borrow()
+                    .contains(&"commit_access gen=2 lease=lease-rb".to_owned()),
+                "{:?}",
+                fake.log.borrow()
+            );
+        }
+
+        // Scenario 1-b: activate fails with `unchanged: true` -> old child still
+        // runs G_old while agent RAM holds G_new -> `abandon_access(revoke=false)`.
+        {
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access = desired.as_ref().map(policy_of);
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            fake.access_issues
+                .borrow_mut()
+                .push(Ok(issued_fixture(3, "lease-unch")));
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            let _ = rotate_and_activate(
+                &mut d,
+                &m,
+                &app(),
+                desired.as_ref(),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                crate::worker::remote::read_local_secrets,
+                || {},
+                |_| {},
+                |verb, _| match verb {
+                    Verb::Unlock => CtlCallResult::Answered(json!({ "ok": true })),
+                    Verb::Activate(_) => CtlCallResult::Answered(json!({
+                        "ok": false,
+                        "unchanged": true
+                    })),
+                    other => panic!("{other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("unchanged".to_owned()),
+            )
+            .await
+            .expect_err("unchanged fails");
+            assert!(
+                fake.log
+                    .borrow()
+                    .contains(&"abandon_access gen=3 lease=lease-unch revoke=false".to_owned()),
+                "{:?}",
+                fake.log.borrow()
+            );
+        }
+
+        // Scenario 1-c: unlock explicitly answers `ok: false` -> G_new never
+        // entered agent RAM -> `abandon_access(revoke=true)`.
+        {
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access = desired.as_ref().map(policy_of);
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            fake.access_issues
+                .borrow_mut()
+                .push(Ok(issued_fixture(4, "lease-refused")));
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            let _ = rotate_and_activate(
+                &mut d,
+                &m,
+                &app(),
+                desired.as_ref(),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                crate::worker::remote::read_local_secrets,
+                || {},
+                |_| {},
+                |verb, _| match verb {
+                    Verb::Unlock => CtlCallResult::Answered(json!({
+                        "ok": false,
+                        "error": "socket refused"
+                    })),
+                    other => panic!("{other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("never activated".to_owned()),
+            )
+            .await
+            .expect_err("unlock refused");
+            assert!(
+                fake.log
+                    .borrow()
+                    .contains(&"abandon_access gen=4 lease=lease-refused revoke=true".to_owned()),
+                "{:?}",
+                fake.log.borrow()
+            );
+        }
+
+        // Scenario 2: uncertain SSH transport failure during unlock ->
+        // `abandon_access(revoke=false)`.
+        {
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access = desired.as_ref().map(policy_of);
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            fake.access_issues
+                .borrow_mut()
+                .push(Ok(issued_fixture(6, "lease-drop")));
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            let _ = rotate_and_activate(
+                &mut d,
+                &m,
+                &app(),
+                desired.as_ref(),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                crate::worker::remote::read_local_secrets,
+                || {},
+                |_| {},
+                |verb, _| match verb {
+                    Verb::Unlock => CtlCallResult::Transport(failed("ssh reset".to_owned())),
+                    other => panic!("{other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("never activated".to_owned()),
+            )
+            .await
+            .expect_err("ssh dropped");
+            assert!(
+                fake.log
+                    .borrow()
+                    .contains(&"abandon_access gen=6 lease=lease-drop revoke=false".to_owned()),
+                "{:?}",
+                fake.log.borrow()
+            );
+        }
+
+        // Scenario 3 & 5: `worker_deploy_in_progress` retries `issue_access`, and
+        // `commit_access` failure after `activate` `ok: true` warns without failing!
+        {
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access = desired.as_ref().map(policy_of);
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            fake.access_issues.borrow_mut().push(Err(refused(
+                409,
+                "worker_deploy_in_progress",
+                json!({ "retryAfter": 0 }),
+            )));
+            fake.access_issues
+                .borrow_mut()
+                .push(Ok(issued_fixture(7, "lease-retry")));
+            fake.access_commits
+                .borrow_mut()
+                .push(Err(refused(503, "unavailable", Value::Null)));
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            let ok = rotate_and_activate(
+                &mut d,
+                &m,
+                &app(),
+                desired.as_ref(),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                crate::worker::remote::read_local_secrets,
+                || {},
+                |_| {},
+                |verb, _| match verb {
+                    Verb::Unlock | Verb::Activate(_) => {
+                        CtlCallResult::Answered(json!({ "ok": true }))
+                    }
+                    other => panic!("{other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("activation".to_owned()),
+            )
+            .await
+            .expect("commit failure never fails deploy");
+            assert!(ok.is_some());
+            assert_eq!(
+                fake.log
+                    .borrow()
+                    .iter()
+                    .filter(|l| l.starts_with("issue_lease"))
+                    .count(),
+                2
+            );
+            assert!(
+                d.warnings
+                    .iter()
+                    .any(|w| w.contains("committing generation 7 failed")),
+                "{:?}",
+                d.warnings
+            );
+        }
+
+        // Local secret read failure aborts BEFORE `record_runs` or `issue_access`.
+        {
+            let dir = tempfile::tempdir().expect("dir");
+            let r = record();
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            let _ = rotate_and_activate(
+                &mut d,
+                &m,
+                &app(),
+                desired.as_ref(),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                |_| Err(failed("declined local secret".to_owned())),
+                || {},
+                |_| {},
+                |_, _| panic!("ctl not reached"),
+                |e| e,
+                |e| e,
+                |_| failed("activation".to_owned()),
+            )
+            .await
+            .expect_err("aborted before minting");
+            assert!(fake.log.borrow().is_empty(), "{:?}", fake.log.borrow());
+        }
+
+        // Disabling `[access]` on a human deploy keeps `facts.access` until
+        // activation succeeds, then `write_deploy` clears `facts.access` and
+        // calls `retire_access`.
+        {
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access = desired.as_ref().map(policy_of);
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            let m_off =
+                Manifest::parse("name = \"bot\"\nchain = \"solana\"\n[env.prod]\naccount = true\n")
+                    .expect("manifest without access");
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            rotate_and_activate(
+                &mut d,
+                &m_off,
+                &app(),
+                None,
+                false,
+                false,
+                &rel,
+                " --env prod",
+                crate::worker::remote::read_local_secrets,
+                || {},
+                |_| {},
+                |verb, _| match verb {
+                    Verb::Unlock | Verb::Activate(_) => {
+                        CtlCallResult::Answered(json!({ "ok": true }))
+                    }
+                    other => panic!("{other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("activation".to_owned()),
+            )
+            .await
+            .expect("activated");
+            assert!(
+                fake.env.borrow().facts.access.is_some(),
+                "policy kept during steps 1-9"
+            );
+            let shipped = deployed_app(&m_off).expect("shipped");
+            d.write_deploy(&app(), rel.as_str(), shipped)
+                .await
+                .expect("write_deploy");
+            assert_eq!(fake.env.borrow().facts.access, None);
+            assert!(
+                fake.log
+                    .borrow()
+                    .iter()
+                    .any(|l| l.starts_with("retire_lease")),
+                "{:?}",
+                fake.log.borrow()
+            );
+        }
+
+        // CI `federation` deploy: skips `write_firewall`, warns on policy
+        // mismatch, uses stored policy, and injects via `Verb::PatchSecrets`!
+        {
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access = Some(AccessPolicy {
+                ai: false,
+                ai_monthly_cap_tokens: None,
+                rpc: true,
+            });
+            let held = kept(r.clone());
+            let fake = Fake::new(r.clone());
+            *fake.federation.borrow_mut() = true;
+            let mut rpc_only_issue = issued_fixture(9, "lease-ci");
+            rpc_only_issue.ai = None;
+            fake.access_issues.borrow_mut().push(Ok(rpc_only_issue));
+
+            let m_ci = Manifest::parse(
+                "name = \"bot\"\nchain = \"solana\"\n\
+                 [secrets]\nCUSTOM_TOKEN = \"keystore:erpc-worker/bot.CUSTOM_TOKEN\"\n\
+                 [wallet]\nsource = \"keystore:erpc-worker/bot.wallet\"\n\
+                 pubkey = \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\"\n\
+                 [access]\nai = true\nai_monthly_cap_tokens = 999999\nrpc = true\n\
+                 [env.prod]\naccount = true\n",
+            )
+            .expect("ci manifest");
+            let (effective, warn) = resolve_deploy_access(&fake, &m_ci, "prod", &r);
+            assert!(
+                warn.as_deref()
+                    .is_some_and(|w| w.contains("erpc.toml [access] differs")),
+                "{warn:?}"
+            );
+            assert_eq!(
+                effective,
+                Some(ResolvedAccess {
+                    ai: false,
+                    ai_monthly_cap_tokens: None,
+                    rpc: true,
+                })
+            );
+
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            d.write_firewall(&app(), &["198.51.100.99/32".to_owned()])
+                .await
+                .expect("skipped on federation");
+            assert!(
+                fake.log.borrow().is_empty(),
+                "federation never mutates facts"
+            );
+
+            let mut patch_payload = String::new();
+            rotate_and_activate(
+                &mut d,
+                &m_ci,
+                &app(),
+                effective.as_ref(),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                |_| panic!("CI never reads local keystore when patching"),
+                || {},
+                |_| {},
+                |verb, stdin| match verb {
+                    Verb::Status => CtlCallResult::Answered(json!({
+                        "agent": {
+                            "state": "running",
+                            "key_held": true,
+                            "secrets_held": ["CUSTOM_TOKEN"]
+                        }
+                    })),
+                    Verb::PatchSecrets => {
+                        patch_payload =
+                            String::from_utf8(stdin.expect("stdin").to_vec()).expect("utf8");
+                        CtlCallResult::Answered(json!({ "ok": true }))
+                    }
+                    Verb::Activate(_) => CtlCallResult::Answered(json!({ "ok": true })),
+                    other => panic!("unexpected verb {other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("activation".to_owned()),
+            )
+            .await
+            .expect("federation patch-secrets deploy");
+
+            let parsed_patch: Value = serde_json::from_str(&patch_payload).expect("json");
+            assert_eq!(parsed_patch["op"], "patch-secrets");
+            assert_eq!(parsed_patch["set"]["ERPC_API_KEY"], "rpc-key-g9");
+            assert!(
+                parsed_patch["unset"]
+                    .as_array()
+                    .expect("unset")
+                    .contains(&json!("ANTHROPIC_AUTH_TOKEN"))
+            );
+            assert!(
+                fake.log
+                    .borrow()
+                    .contains(&"commit_access gen=9 lease=lease-ci".to_owned())
+            );
+        }
+
+        // CI `federation` deploy with an unreachable `erpc-worker-agent`
+        // socket (`ctl status` returning `ok: false, agent: null`) fails with
+        // the refusal error BEFORE minting `[access]` credentials or
+        // misreporting an `[access]`-only app as holding user secrets!
+        {
+            let dir = tempfile::tempdir().expect("dir");
+            let mut r = record();
+            r.facts.access = Some(AccessPolicy {
+                ai: true,
+                ai_monthly_cap_tokens: Some(2_000_000),
+                rpc: true,
+            });
+            let held = kept(r.clone());
+            let fake = Fake::new(r);
+            *fake.federation.borrow_mut() = true;
+            fake.access_issues
+                .borrow_mut()
+                .push(Ok(issued_fixture(10, "never-minted")));
+            let m_access_only = access_manifest();
+            let mut d = Deploying::new(&fake, "bot", &held, dir.path().join("worker_account.json"));
+            let err = rotate_and_activate(
+                &mut d,
+                &m_access_only,
+                &app(),
+                m_access_only.effective_access("prod").as_ref(),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                |_| panic!("CI never reads local keystore"),
+                || {},
+                |_| {},
+                |verb, _| match verb {
+                    Verb::Status => CtlCallResult::Answered(json!({
+                        "ok": false,
+                        "agent": null,
+                        "error": "supervisor socket /run/erpc-worker-agent/bot-prod/ctl.sock is unreachable"
+                    })),
+                    other => panic!("unexpected verb {other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("activation".to_owned()),
+            )
+            .await
+            .expect_err("unreachable agent socket refuses before minting");
+            assert!(
+                err.message.contains("ctl.sock is unreachable"),
+                "{}",
+                err.message
+            );
+            assert!(
+                fake.log.borrow().is_empty(),
+                "must not call record_runs or issue_access when ctl status fails: {:?}",
+                fake.log.borrow()
+            );
+        }
+
+        // CI `federation` deploy of an app with static `ERPC_API_KEY` in
+        // `[secrets]` (both with `[access]` disabled and with partial `[access]
+        // ai = true, rpc = false`) NEVER removes `ERPC_API_KEY` from RAM!
+        {
+            let m_static = Manifest::parse(
+                "name = \"bot\"\nchain = \"solana\"\n\
+                 [secrets]\nERPC_API_KEY = \"keystore:erpc-worker/bot.ERPC_API_KEY\"\n\
+                 [env.prod]\naccount = true\n",
+            )
+            .expect("static manifest");
+
+            // (a) No `[access]` enabled -> skips `Verb::PatchSecrets` completely.
+            let r_no_access = record();
+            let held_no = kept(r_no_access.clone());
+            let fake_no = Fake::new(r_no_access);
+            *fake_no.federation.borrow_mut() = true;
+            let mut d_no = Deploying::new(&fake_no, "bot", &held_no, std::path::PathBuf::new());
+            rotate_and_activate(
+                &mut d_no,
+                &m_static,
+                &app(),
+                None,
+                false,
+                false,
+                &rel,
+                " --env prod",
+                |_| panic!("CI never reads local keystore"),
+                || {},
+                |_| {},
+                |verb, _| match verb {
+                    Verb::Status => CtlCallResult::Answered(json!({
+                        "agent": {
+                            "state": "running",
+                            "key_held": false,
+                            "secrets_held": ["ERPC_API_KEY"]
+                        }
+                    })),
+                    Verb::PatchSecrets => {
+                        panic!("PatchSecrets must not be called when effective_access is None")
+                    }
+                    Verb::Activate(_) => CtlCallResult::Answered(json!({ "ok": true })),
+                    other => panic!("unexpected verb {other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("activation".to_owned()),
+            )
+            .await
+            .expect("zero-secret CI deploy without [access] leaves RAM secrets untouched");
+
+            // (b) Partial `[access] ai = true, rpc = false` with static `ERPC_API_KEY` in `[secrets]`.
+            let mut r_ai = record();
+            r_ai.facts.access = Some(AccessPolicy {
+                ai: true,
+                ai_monthly_cap_tokens: Some(1_000_000),
+                rpc: false,
+            });
+            let held_ai = kept(r_ai.clone());
+            let fake_ai = Fake::new(r_ai);
+            *fake_ai.federation.borrow_mut() = true;
+            let mut ai_only_issue = issued_fixture(11, "lease-ai-only");
+            ai_only_issue.rpc = None;
+            fake_ai.access_issues.borrow_mut().push(Ok(ai_only_issue));
+            let mut d_ai = Deploying::new(&fake_ai, "bot", &held_ai, std::path::PathBuf::new());
+            let mut partial_patch = String::new();
+            rotate_and_activate(
+                &mut d_ai,
+                &m_static,
+                &app(),
+                Some(&ResolvedAccess {
+                    ai: true,
+                    ai_monthly_cap_tokens: Some(1_000_000),
+                    rpc: false,
+                }),
+                false,
+                false,
+                &rel,
+                " --env prod",
+                |_| panic!("CI never reads local keystore"),
+                || {},
+                |_| {},
+                |verb, stdin| match verb {
+                    Verb::Status => CtlCallResult::Answered(json!({
+                        "agent": {
+                            "state": "running",
+                            "key_held": false,
+                            "secrets_held": ["ERPC_API_KEY"]
+                        }
+                    })),
+                    Verb::PatchSecrets => {
+                        partial_patch =
+                            String::from_utf8(stdin.expect("stdin").to_vec()).expect("utf8");
+                        CtlCallResult::Answered(json!({ "ok": true }))
+                    }
+                    Verb::Activate(_) => CtlCallResult::Answered(json!({ "ok": true })),
+                    other => panic!("unexpected verb {other:?}"),
+                },
+                |e| e,
+                |e| e,
+                |_| failed("activation".to_owned()),
+            )
+            .await
+            .expect("partial [access] CI deploy preserves static ERPC_API_KEY");
+            let parsed_partial: Value = serde_json::from_str(&partial_patch).expect("json");
+            assert_eq!(parsed_partial["set"]["ANTHROPIC_AUTH_TOKEN"], "ai-tok-g11");
+            assert!(
+                !parsed_partial["unset"]
+                    .as_array()
+                    .expect("unset")
+                    .contains(&json!("ERPC_API_KEY")),
+                "must not unset operator ERPC_API_KEY: {parsed_partial}"
+            );
+        }
     }
 }

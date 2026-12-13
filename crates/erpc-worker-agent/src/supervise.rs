@@ -261,6 +261,28 @@ impl Supervisor {
                 }
                 Ok(())
             }
+            Request::PatchSecrets { set, unset } => {
+                for name in &unset {
+                    self.secrets.remove(name);
+                }
+                for (name, value) in set {
+                    self.secrets.insert(name, value);
+                }
+                self.reason = None;
+                say(&format!(
+                    "patched secrets: key {}, {} secret(s)",
+                    if self.key.is_some() {
+                        "held"
+                    } else {
+                        "not given"
+                    },
+                    self.secrets.len()
+                ));
+                if self.wanted && self.running.is_none() {
+                    self.next_start = None;
+                }
+                Ok(())
+            }
             Request::Lock {} => {
                 // A lock is a stop that also forgets. Without `want(false)`
                 // the next tick started an app that needs no key or secret
@@ -716,6 +738,82 @@ mod tests {
         } else {
             let refused = asked.expect_err("refused");
             assert!(refused.contains("only root"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn patch_secrets_preserves_key_and_other_secrets_without_logging_names_or_values() {
+        use std::collections::BTreeMap;
+        use std::time::{Duration, Instant};
+
+        use erpc_worker::server::Request;
+        use zeroize::Zeroizing;
+
+        SAID.with_borrow_mut(Vec::clear);
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut worker = wanted_worker(tmp.path());
+        worker
+            .handle(Request::Unlock {
+                secrets: BTreeMap::from([
+                    (
+                        "CUSTOM_SECRET".to_owned(),
+                        Zeroizing::new("keep-me".to_owned()),
+                    ),
+                    (
+                        "ERPC_API_KEY".to_owned(),
+                        Zeroizing::new("old-rpc".to_owned()),
+                    ),
+                    (
+                        "ERPC_AI_TOKEN".to_owned(),
+                        Zeroizing::new("old-ai".to_owned()),
+                    ),
+                ]),
+                key: Some(Zeroizing::new(vec![7_u8; 64])),
+            })
+            .expect("unlock");
+        worker.reason = Some("locked".to_owned());
+        worker.next_start = Some(Instant::now() + Duration::from_secs(30));
+
+        worker
+            .handle(Request::PatchSecrets {
+                set: BTreeMap::from([(
+                    "ERPC_API_KEY".to_owned(),
+                    Zeroizing::new("fresh-rpc-secret".to_owned()),
+                )]),
+                unset: vec!["ERPC_AI_TOKEN".to_owned()],
+            })
+            .expect("patch-secrets");
+
+        assert_eq!(worker.key.as_ref().map(|k| k[0]), Some(7));
+        assert_eq!(worker.secrets.len(), 2);
+        assert_eq!(
+            worker.secrets.get("CUSTOM_SECRET"),
+            Some(&Zeroizing::new("keep-me".to_owned()))
+        );
+        assert_eq!(
+            worker.secrets.get("ERPC_API_KEY"),
+            Some(&Zeroizing::new("fresh-rpc-secret".to_owned()))
+        );
+        assert!(!worker.secrets.contains_key("ERPC_AI_TOKEN"));
+        assert_eq!(worker.reason, None);
+        assert!(worker.next_start.is_none());
+
+        let logs = SAID.with_borrow(Clone::clone);
+        assert!(
+            logs.iter()
+                .any(|l| l == "patched secrets: key held, 2 secret(s)"),
+            "{logs:?}"
+        );
+        for forbidden in [
+            "CUSTOM_SECRET",
+            "ERPC_API_KEY",
+            "ERPC_AI_TOKEN",
+            "fresh-rpc-secret",
+        ] {
+            assert!(
+                logs.iter().all(|l| !l.contains(forbidden)),
+                "log leaked {forbidden}: {logs:?}"
+            );
         }
     }
 }

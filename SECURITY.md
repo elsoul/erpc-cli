@@ -60,6 +60,10 @@ On the operator's machine `erpc` keeps these secrets:
 - an `erpc worker` app's trading key and secret settings, in 1Password, the
   keychain or, on a machine with neither, the worker keystore described below.
 
+Minted worker `[access]` credentials (an `erpcat_` ERPC AI token and an
+IP-restricted shared RPC API key) and federated CI `erpcwif_` (`worker.deploy`)
+credentials are held in memory only and never written to disk on either machine.
+
 Node keys that erpc holds for you, and the `erpc wallet` key, are made or read in
 memory and stored in 1Password; `docs/nodes.md` lists the keys that stay on node
 hosts instead. One command writes them to disk: `erpc validator vote-account` writes
@@ -168,16 +172,44 @@ they are in.
 - The refresh token is sent only to its issuer's token and revoke endpoints,
   checked against the issuer's host before each request.
 - Every request that carries the session has a URL whose host is a
-  compile-time constant, and so is its path up to the one value a path may
+  compile-time constant, and so is its path up to the values a path may
   carry: a storage access key id, an integer; a gasless session id,
   checked to be a UUID before the URL is built; a federation rule id,
-  checked to be `erpcfr_` and 26 of `a-z` and `2-7`; or a linked X account
+  checked to be `erpcfr_` and 26 of `a-z` and `2-7`; a worker app name
+  (1 to 32 lowercase letters, digits and single hyphens, starting with a
+  letter) and environment name (1 to 16 of the same); or a linked X account
   selector, checked to be `acct_` and 24 of `0-9` and `a-f` or an X
   username of 1 to 15 ASCII letters, digits and `_`. Query values are
   percent-encoded. On the account routes they are a region, a bare metal
   category, a page cursor or a product id, and are letters, digits, `-`
   and `_` only, checked before the request is sent;
   `erpc storage` sends the file path or prefix the operator named, encoded.
+- Federated CI `erpc worker deploy`: when `ERPC_WORKER_DEPLOY_TOKEN` is set in
+  the environment (checked to be `erpcwif_` and 43 of `A-Z`, `a-z`, `0-9`, `_`
+  and `-`), or when `ERPC_FEDERATION_RULE_ID`, `ERPC_ACCOUNT_ID`,
+  `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` are set,
+  `erpc worker deploy` holds the short-lived `erpcwif_` (`worker.deploy`)
+  credential in memory only (writing no session file or SSH host pin to disk)
+  and sends it as a bearer token only to `user-api.erpc.global` (`AuthClient` /
+  `AUTH_API_TOKEN_DESTINATIONS`). When `erpc` exchanges the job's GitHub OIDC
+  token directly without the GitHub Action, `ACTIONS_ID_TOKEN_REQUEST_TOKEN` is
+  sent as a bearer token only to `ACTIONS_ID_TOKEN_REQUEST_URL` (supplied by
+  the GitHub Actions runner; checked to be `https` with no userinfo; redirects
+  disabled, with `audience` set to `https://user-api.erpc.global`), and the
+  returned GitHub identity token is sent in the JSON body, with no
+  `Authorization` header, to the compile-time constant
+  `https://user-api.erpc.global/v1/oauth/token` (`https` required, redirects
+  disabled; a `#[cfg(test)]`-only entry point permits loopback `http` in unit
+  tests). Unlike the GitHub Action, direct
+  exchange inside `erpc` does not emit GitHub Actions `::add-mask::` workflow
+  commands to standard output.
+- Worker `[access]` minted credentials: when `[access]` is enabled on an
+  environment kept in the ERPC account (`account = true`), `erpc worker deploy`
+  and `erpc worker start` / `restart` receive the minted `erpcat_` ERPC AI
+  token and IP-restricted shared RPC API key in memory (`Zeroizing`) from
+  `POST /v3/worker/apps/<app>/envs/<env>/access` on `user-api.erpc.global` and
+  stream them over SSH standard input to `erpc-worker-agent` (`unlock` or
+  `patch-secrets`), never writing them to disk on either machine.
 - `erpc federation create` reads a repository's ids from GitHub's API with
   no credential: no token from the environment or `gh`, and no
   `Authorization` header. A test checks the headers the request itself
@@ -430,19 +462,27 @@ ERPC's documentation (`read_skill`), asks the person to choose
 
 ### The GitHub Action
 
-The Action in `.github/actions/federation` gives a job a short-lived ERPC AI
-credential in exchange for the identity token GitHub issues to that job. Its
+The Action in `.github/actions/federation` gives a job a short-lived ERPC
+credential (`erpcwif_`) in exchange for the identity token GitHub issues to
+that job. Its optional `scope` input selects one of two closed targets, and its
 `README.md` has the details.
 
-- It asks GitHub for the job's identity token with the audience
-  `https://ai.erpc.global`. The request token the runner gives the job goes to
-  the identity token URL the runner gives it; the request to ERPC AI carries
-  no `Authorization` header. The identity token, the rule id and the account
-  id go to `https://ai.erpc.global/v1/oauth/token`, an address that is a
-  constant in the Action's code: to choose it, the Action reads no input,
-  environment variable or argument. It does not follow a redirect from there.
-  The identity token is masked as soon as it is read, is written to no file,
-  and appears in the log only in its mask command.
+- It reads `scope` as either `ai.messages` (the default when unset) or
+  `worker.deploy`, and refuses any other value before making a request:
+  - For `ai.messages`, it asks GitHub for the job's identity token with the
+    audience `https://ai.erpc.global` and sends the identity token, the rule id
+    and the account id to `https://ai.erpc.global/v1/oauth/token`.
+  - For `worker.deploy`, it asks GitHub for the job's identity token with the
+    audience `https://user-api.erpc.global` and sends the identity token, the
+    rule id and the account id to `https://user-api.erpc.global/v1/oauth/token`.
+  Both exchange addresses and audiences are compile-time constants in the
+  Action's code: beyond selecting between the two closed `scope` entries, the
+  Action reads no input, environment variable or argument to choose a host or
+  URL. The request token the runner gives the job goes only to the identity
+  token URL the runner gives it (`https`, or loopback `http` in tests); the
+  exchange request carries no `Authorization` header and does not follow
+  redirects. The identity token is masked as soon as it is read, is written to
+  no file, and appears in the log only in its mask command.
 - That is a source gate, not a sandbox. Node reads `NODE_OPTIONS` from the
   step's environment, and `--import` can load code that replaces `fetch` before
   the Action runs. Node's proxy and certificate variables (`HTTPS_PROXY` with
@@ -450,23 +490,33 @@ credential in exchange for the identity token GitHub issues to that job. Its
   sent through and whom it trusts. Whoever can set the step's environment
   already runs code in a job that has `id-token: write`, so this gives that
   person nothing the job does not already have.
-- The credential is masked before it is written. It is written only to the
-  job's environment file (`GITHUB_ENV`), as `ANTHROPIC_AUTH_TOKEN` and
-  `ERPC_AI_TOKEN`, and it appears in the log only in its mask command. Every
-  later step of the job can read it. The step's outputs, `expires-at` and
-  `scope`, carry no secret.
-- It stops before any request when `ANTHROPIC_API_KEY` is set in its
-  environment. It sees only its own environment, which is the workflow's, the
-  job's, its own step's and what earlier steps wrote to `GITHUB_ENV`, not the
-  `env:` of a later step, another variable name or code. It writes
+- The credential is verified against the requested `scope` and masked before it
+  is written. It is written only to the job's environment file (`GITHUB_ENV`)
+  and appears in the log only in its mask command:
+  - For `ai.messages`, it writes `ANTHROPIC_BASE_URL`
+    (`https://ai.erpc.global`), `ANTHROPIC_AUTH_TOKEN` and `ERPC_AI_TOKEN`.
+  - For `worker.deploy`, it writes `ERPC_WORKER_DEPLOY_TOKEN` only (it neither
+    checks nor writes `ANTHROPIC_*`).
+  Every later step of the job can read what was written to `GITHUB_ENV`. The
+  step's outputs, `expires-at` and `scope`, carry no secret.
+- For `ai.messages`, it stops before any request when `ANTHROPIC_API_KEY` is set
+  in its environment (or when `ANTHROPIC_BASE_URL` or `ANTHROPIC_AUTH_TOKEN` is
+  already set to another host or a value that is not an `erpcwif_` credential).
+  It sees only its own environment, which is the workflow's, the job's, its own
+  step's and what earlier steps wrote to `GITHUB_ENV`, not the `env:` of a
+  later step, another variable name or code. Because `ai.messages` writes
   `ANTHROPIC_BASE_URL` for every later step, and the Anthropic TypeScript SDK
   (measured with 1.11.0 and 1.18.0) sent a key given to it in code to that base
-  URL, which is ERPC AI. So no Anthropic API key, however it is passed, belongs
-  in a job that runs the Action. The README says what that leaves.
-- Tests with loopback fakes, in `.github/actions/federation/test/`, cover the
-  request and its audience, the mask coming before the write, the credential
-  and the identity token each appearing once in the log, the refusal of a
-  redirect, and the stop on `ANTHROPIC_API_KEY`. They run in the
+  URL, which is ERPC AI, no Anthropic API key, however it is passed, belongs
+  in a job that runs the Action with `ai.messages`. The README says what that
+  leaves. For `worker.deploy`, it stops before any request when
+  `ERPC_WORKER_DEPLOY_TOKEN` is already set in its environment to a value that
+  is not an `erpcwif_` credential.
+- Tests with loopback fakes, in `.github/actions/federation/test/`, cover both
+  scopes and their audiences and exchange endpoints, the mask coming before the
+  write, the credential and the identity token each appearing once in the log,
+  the refusal of a redirect or scope mismatch, and the pre-flight stops on
+  `ANTHROPIC_API_KEY` and `ERPC_WORKER_DEPLOY_TOKEN`. They run in the
   `federation action tests` job of `.github/workflows/ci.yml`, which the
   `ci result` check waits for, so a change that breaks them does not merge.
 
@@ -479,8 +529,10 @@ Report any of the following as a vulnerability, through the channel above:
 - a token sent anywhere not described above;
 - the federation Action sending or writing a credential or an identity token
   anywhere not described under "The GitHub Action", showing one in the log other
-  than in its mask command, or going on to a request while `ANTHROPIC_API_KEY`
-  is set in its environment.
+  than in its mask command, going on to an `ai.messages` request while
+  `ANTHROPIC_API_KEY` is set in its environment, or going on to a
+  `worker.deploy` request while `ERPC_WORKER_DEPLOY_TOKEN` is set to a
+  non-`erpcwif_` value.
 
 Do not infer from this repository which protections are already in force. What
 the code does today is what the code in this repository does today.
