@@ -913,9 +913,15 @@ impl Launch {
             if access.ai {
                 secrets.insert("ANTHROPIC_AUTH_TOKEN".to_owned());
                 secrets.insert("ERPC_AI_TOKEN".to_owned());
+                if !vars.contains_key("ANTHROPIC_BASE_URL") {
+                    secrets.insert("ANTHROPIC_BASE_URL".to_owned());
+                }
             }
             if access.rpc {
                 secrets.insert("ERPC_API_KEY".to_owned());
+                if !vars.contains_key("SOLANA_RPC_ENDPOINT") {
+                    secrets.insert("SOLANA_RPC_ENDPOINT".to_owned());
+                }
             }
         }
         Ok(Self {
@@ -1885,9 +1891,11 @@ table inet erpc_worker {
             launch.secrets,
             vec![
                 "ANTHROPIC_AUTH_TOKEN",
+                "ANTHROPIC_BASE_URL",
                 "CUSTOM_SECRET",
                 "ERPC_AI_TOKEN",
                 "ERPC_API_KEY",
+                "SOLANA_RPC_ENDPOINT",
             ]
         );
         let rpc_only = ResolvedAccess {
@@ -1896,9 +1904,36 @@ table inet erpc_worker {
             rpc: true,
         };
         let overridden = Launch::for_app_with_access(&m, env, Some(&rpc_only)).expect("launch");
-        assert_eq!(overridden.secrets, vec!["CUSTOM_SECRET", "ERPC_API_KEY"]);
+        assert_eq!(
+            overridden.secrets,
+            vec!["CUSTOM_SECRET", "ERPC_API_KEY", "SOLANA_RPC_ENDPOINT"]
+        );
         let no_access = Launch::for_app_with_access(&m, env, None).expect("launch");
         assert_eq!(no_access.secrets, vec!["CUSTOM_SECRET"]);
+
+        // When `[vars]` overrides ANTHROPIC_BASE_URL or SOLANA_RPC_ENDPOINT,
+        // `Launch.vars` holds the override and `Launch.secrets` omits it.
+        let rpc_override = ["https", "custom-rpc.example.net"].join("://");
+        let ai_override = ["https", "custom-ai.example.net"].join("://");
+        let m_vars = Manifest::parse(&format!(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [vars]\nANTHROPIC_BASE_URL = \"{ai_override}\"\nSOLANA_RPC_ENDPOINT = \"{rpc_override}\"\n\
+             [access]\nai = true\nai_monthly_cap_tokens = 100000\nrpc = true\n\
+             [env.prod]\naccount = true\n"
+        ))
+        .expect("manifest with vars overrides");
+        let launch_vars = Launch::for_app(&m_vars, m_vars.env("prod").expect("prod")).expect("ok");
+        assert_eq!(
+            launch_vars.secrets,
+            vec!["ANTHROPIC_AUTH_TOKEN", "ERPC_AI_TOKEN", "ERPC_API_KEY"]
+        );
+        assert_eq!(
+            launch_vars
+                .vars
+                .get("SOLANA_RPC_ENDPOINT")
+                .map(String::as_str),
+            Some(rpc_override.as_str())
+        );
     }
 
     #[test]

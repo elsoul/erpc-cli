@@ -73,7 +73,7 @@ pub(crate) fn run(id: &str, dir: &Path, socket: &Path, verb: &Verb) -> ExitCode 
         Verb::WafRemove => locked(dir, || wafctl::remove(&wafctl::Host::server(), id)),
         Verb::Status => status(id, dir, socket),
         Verb::Unlock => unlock(socket),
-        Verb::PatchSecrets => patch_secrets(socket),
+        Verb::PatchSecrets => apply_patch(socket),
         Verb::Lock => forward(socket, r#"{"op":"lock"}"#),
         Verb::Start => forward(socket, r#"{"op":"start"}"#),
         Verb::Stop => forward(socket, r#"{"op":"stop"}"#),
@@ -165,11 +165,11 @@ fn unlock(socket: &Path) -> Result<Value, String> {
 
 /// Reads a `patch-secrets` request from standard input into one wiped buffer
 /// and forwards it to the agent socket without parsing or retaining copies.
-fn patch_secrets(socket: &Path) -> Result<Value, String> {
-    patch_secrets_from(&mut std::io::stdin().lock(), socket)
+fn apply_patch(socket: &Path) -> Result<Value, String> {
+    apply_patch_from(&mut std::io::stdin().lock(), socket)
 }
 
-fn patch_secrets_from(from: &mut impl std::io::Read, socket: &Path) -> Result<Value, String> {
+fn apply_patch_from(from: &mut impl std::io::Read, socket: &Path) -> Result<Value, String> {
     #[allow(clippy::cast_possible_truncation, reason = "256 KiB")]
     let line = crate::wiped::read(from, MAX_UNLOCK as usize, false)
         .map_err(|e| format!("could not read standard input: {e}"))?
@@ -1687,7 +1687,7 @@ mod tests {
             got
         });
         let input = br#"{"op":"patch-secrets","set":{"ERPC_API_KEY":"k1"},"unset":[]}"#;
-        let answer = super::patch_secrets_from(&mut &input[..], &socket).expect("forwarded");
+        let answer = super::apply_patch_from(&mut &input[..], &socket).expect("forwarded");
         assert_eq!(answer["ok"], true);
         let received = server.join().expect("server");
         assert_eq!(
@@ -1696,11 +1696,11 @@ mod tests {
         );
 
         assert!(
-            super::patch_secrets_from(&mut &br#"{"op":"unlock"}"#[..], &socket).is_err(),
+            super::apply_patch_from(&mut &br#"{"op":"unlock"}"#[..], &socket).is_err(),
             "wrong op refused"
         );
         assert!(
-            super::patch_secrets_from(
+            super::apply_patch_from(
                 &mut &b"{\"op\":\"patch-secrets\"}\n{\"op\":\"lock\"}"[..],
                 &socket,
             )

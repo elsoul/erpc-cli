@@ -3,18 +3,29 @@ SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# ERPC AI federation Action
+# ERPC federation Action
 
-This Action gives a GitHub Actions job a short-lived credential for ERPC AI.
-No secret is stored anywhere: the job proves who it is with the identity
-token GitHub issues to it, and ERPC AI answers with a credential for one
-federation rule.
+This Action gives a GitHub Actions job a short-lived ERPC credential
+(`erpcwif_`) for ERPC AI (`ai.messages`, the default) or for deploying an ERPC
+Worker environment (`worker.deploy`). No secret is stored anywhere: the job
+proves who it is with the identity token GitHub issues to it, and ERPC answers
+with a credential bound to one federation rule.
 
-The Action asks GitHub for the job's identity token with the audience
-`https://ai.erpc.global`, exchanges it at
-`https://ai.erpc.global/v1/oauth/token` under the rule you name, and exports
-the credential to the steps after it. Both addresses are constants inside the
-Action: to choose them, it reads no input, environment variable or argument.
+The optional `scope` input selects one of two closed targets compiled into the
+Action:
+- `ai.messages` (default): asks GitHub for an identity token with audience
+  `https://ai.erpc.global`, exchanges it at
+  `https://ai.erpc.global/v1/oauth/token`, and exports `ANTHROPIC_BASE_URL`,
+  `ANTHROPIC_AUTH_TOKEN` and `ERPC_AI_TOKEN`.
+- `worker.deploy`: asks GitHub for an identity token with audience
+  `https://user-api.erpc.global`, exchanges it at
+  `https://user-api.erpc.global/v1/oauth/token`, and exports
+  `ERPC_WORKER_DEPLOY_TOKEN` for `erpc worker deploy`.
+
+Every target's audience, exchange URL and base URL are constants inside the
+Action: `scope` only selects between those two entries, and the Action reads no
+URL, host or endpoint override from any input, environment variable or
+argument.
 
 This is a source gate, not a sandbox. Node reads `NODE_OPTIONS` from the
 step's environment, and its `--import` option can load code that replaces

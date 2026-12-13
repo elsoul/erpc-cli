@@ -433,8 +433,13 @@ impl Supervisor {
             .env("HOME", &self.state_dir)
             .env("LANG", "C.UTF-8")
             .env("ERPC_WORKER_STATE_DIR", &self.state_dir)
+            .envs(
+                self.secrets
+                    .iter()
+                    .filter(|(k, _)| launch.secrets.iter().any(|s| s == *k))
+                    .map(|(k, v)| (k, v.as_str())),
+            )
             .envs(&launch.vars)
-            .envs(self.secrets.iter().map(|(k, v)| (k, v.as_str())))
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
         if let Some(pubkey) = &launch.pubkey {
@@ -815,5 +820,123 @@ mod tests {
                 "log leaked {forbidden}: {logs:?}"
             );
         }
+    }
+
+    fn stage_and_run(
+        worker: &mut super::Supervisor,
+        id: &str,
+        script: &str,
+        vars: std::collections::BTreeMap<String, String>,
+        secrets: Vec<String>,
+    ) -> String {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use erpc_worker::server::{self, Health, Launch};
+
+        let dir = worker.dir.join("releases").join(id);
+        std::fs::create_dir_all(&dir).expect("release dir");
+        let app = dir.join("app");
+        std::fs::write(&app, script).expect("script");
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let launch = Launch {
+            format: server::LAUNCH_FORMAT,
+            bin: "app".to_owned(),
+            args: Vec::new(),
+            vars,
+            secrets,
+            pubkey: None,
+            health: Health {
+                http: None,
+                timeout_secs: 5,
+            },
+            keep_releases: 2,
+        };
+        std::fs::write(
+            dir.join(server::LAUNCH_FILE),
+            serde_json::to_vec(&launch).expect("json"),
+        )
+        .expect("write launch");
+        let current = worker.dir.join("current");
+        let _ = std::fs::remove_file(&current);
+        std::os::unix::fs::symlink(&dir, &current).expect("current symlink");
+        assert!(worker.start_app(), "{id} started");
+        let mut child = worker.running.take().expect("running child").child;
+        let _ = child.wait();
+        std::fs::read_to_string(worker.state_dir.join("env.out")).expect("read env.out")
+    }
+
+    #[test]
+    fn start_app_passes_only_launch_secrets_and_lets_launch_vars_override_retained_secrets() {
+        use std::collections::BTreeMap;
+
+        use erpc_worker::server::Request;
+        use zeroize::Zeroizing;
+
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut worker = wanted_worker(tmp.path());
+        worker
+            .handle(Request::Unlock {
+                secrets: BTreeMap::from([
+                    (
+                        "ERPC_API_KEY".to_owned(),
+                        Zeroizing::new("minted-key".to_owned()),
+                    ),
+                    (
+                        "SOLANA_RPC_ENDPOINT".to_owned(),
+                        Zeroizing::new("https://edge.erpc.global/?api-key=minted-key".to_owned()),
+                    ),
+                    (
+                        "ERPC_AI_TOKEN".to_owned(),
+                        Zeroizing::new("retained-r1-ai".to_owned()),
+                    ),
+                    (
+                        "SHARED_KEY".to_owned(),
+                        Zeroizing::new("secret-value".to_owned()),
+                    ),
+                ]),
+                key: None,
+            })
+            .expect("unlock");
+
+        let dump_script = "#!/bin/sh\n\
+            printf 'API=%s\\nRPC=%s\\nAI=%s\\nSHARED=%s\\n' \
+            \"${ERPC_API_KEY:-NONE}\" \"${SOLANA_RPC_ENDPOINT:-NONE}\" \
+            \"${ERPC_AI_TOKEN:-NONE}\" \"${SHARED_KEY:-NONE}\" \
+            > \"$ERPC_WORKER_STATE_DIR/env.out\"\n\
+            exit 0\n";
+
+        let out_r2 = stage_and_run(
+            &mut worker,
+            "20261213T100000Z-22222222",
+            dump_script,
+            BTreeMap::from([
+                (
+                    "SOLANA_RPC_ENDPOINT".to_owned(),
+                    "override-rpc-endpoint".to_owned(),
+                ),
+                ("SHARED_KEY".to_owned(), "var-wins".to_owned()),
+            ]),
+            vec!["ERPC_API_KEY".to_owned(), "SHARED_KEY".to_owned()],
+        );
+        assert_eq!(
+            out_r2,
+            "API=minted-key\nRPC=override-rpc-endpoint\nAI=NONE\nSHARED=var-wins\n"
+        );
+
+        let out_r1 = stage_and_run(
+            &mut worker,
+            "20261213T090000Z-11111111",
+            dump_script,
+            BTreeMap::new(),
+            vec![
+                "ERPC_AI_TOKEN".to_owned(),
+                "ERPC_API_KEY".to_owned(),
+                "SOLANA_RPC_ENDPOINT".to_owned(),
+            ],
+        );
+        assert_eq!(
+            out_r1,
+            "API=minted-key\nRPC=https://edge.erpc.global/?api-key=minted-key\nAI=retained-r1-ai\nSHARED=NONE\n"
+        );
     }
 }

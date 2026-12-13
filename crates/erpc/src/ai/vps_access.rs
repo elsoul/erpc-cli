@@ -232,18 +232,29 @@ fn first_holding(
     sockets.into_iter().find(|s| holds(s, line))
 }
 
+fn env_ssh_key_path() -> Result<Option<PathBuf>, String> {
+    let Some(raw) = std::env::var_os("ERPC_WORKER_SSH_KEY") else {
+        return Ok(None);
+    };
+    if raw.is_empty() || raw.to_str().is_some_and(|s| s.trim().is_empty()) {
+        return Err("ERPC_WORKER_SSH_KEY is set to an empty path".to_owned());
+    }
+    Ok(Some(PathBuf::from(raw)))
+}
+
 /// The user's SSH login identity (private key file or SSH agent), without
 /// requiring a `.pub` file when `ERPC_WORKER_SSH_KEY` points directly at a
 /// private key file in CI.
 pub(crate) fn login_identity() -> Result<Identity, String> {
-    let env_key = std::env::var_os("ERPC_WORKER_SSH_KEY")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
+    let env_key = env_ssh_key_path()?;
     login_identity_with_env(env_key.as_deref())
 }
 
 fn login_identity_with_env(env_key: Option<&Path>) -> Result<Identity, String> {
     if let Some(path) = env_key {
+        if path.as_os_str().is_empty() || path.to_str().is_some_and(|s| s.trim().is_empty()) {
+            return Err("ERPC_WORKER_SSH_KEY is set to an empty path".to_owned());
+        }
         if !path.is_file() {
             return Err(format!(
                 "ERPC_WORKER_SSH_KEY {} is not a file",
@@ -264,15 +275,16 @@ fn login_identity_with_env(env_key: Option<&Path>) -> Result<Identity, String> {
 /// sibling `<path>.pub` beside it. Callers that connect over SSH without
 /// reading `.pub` use [`login_identity`] instead.
 pub(crate) fn login_key() -> Result<(PathBuf, Identity), String> {
-    let env_key = std::env::var_os("ERPC_WORKER_SSH_KEY")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
+    let env_key = env_ssh_key_path()?;
     login_key_with_env(env_key.as_deref())
 }
 
 fn login_key_with_env(env_key: Option<&Path>) -> Result<(PathBuf, Identity), String> {
     let (config, home) = key_places();
     let public = if let Some(path) = env_key {
+        if path.as_os_str().is_empty() || path.to_str().is_some_and(|s| s.trim().is_empty()) {
+            return Err("ERPC_WORKER_SSH_KEY is set to an empty path".to_owned());
+        }
         if !path.is_file() {
             return Err(format!(
                 "ERPC_WORKER_SSH_KEY {} is not a file",
@@ -1687,6 +1699,10 @@ mod tests {
         use super::{Identity, login_identity_with_env, login_key_with_env};
 
         let dir = tempfile::tempdir().expect("dir");
+        assert!(login_identity_with_env(Some(std::path::Path::new(""))).is_err());
+        assert!(login_key_with_env(Some(std::path::Path::new(""))).is_err());
+        assert!(login_identity_with_env(Some(std::path::Path::new("   "))).is_err());
+        assert!(login_key_with_env(Some(std::path::Path::new("   "))).is_err());
         let missing = dir.path().join("missing_key");
         assert!(login_identity_with_env(Some(&missing)).is_err());
         assert!(login_key_with_env(Some(&missing)).is_err());

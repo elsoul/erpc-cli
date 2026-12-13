@@ -366,9 +366,61 @@ pub(crate) fn patch_secrets_request(
     Ok(out)
 }
 
-/// Computes `(set, unset)` secret pairs for `issued` against `m.vars` (which
-/// may override `ANTHROPIC_BASE_URL` or `SOLANA_RPC_ENDPOINT`) and `m.secrets`
+/// Encodes a `patch-secrets` request combining already-read `local` `[secrets]`
+/// and `extra` `[access]` secrets with `unset: []` (preserving existing agent
+/// RAM secrets during pre-activation health checks), or `None` when both are
+/// empty.
+pub(crate) fn encode_patch_with_local(
+    local: &LocalSecrets,
+    extra: &[(String, Zeroizing<String>)],
+) -> Result<Option<Zeroizing<Vec<u8>>>, CliError> {
+    if local.quoted_secrets.is_empty() && extra.is_empty() {
+        return Ok(None);
+    }
+    let mut quoted_extra: Vec<(String, Zeroizing<String>)> = Vec::with_capacity(extra.len());
+    for (name, value) in extra {
+        let key = serde_json::to_string(name).map_err(|e| failed(e.to_string()))?;
+        quoted_extra.push((key, json_string(value)));
+    }
+    let size = 64
+        + local
+            .quoted_secrets
+            .iter()
+            .chain(quoted_extra.iter())
+            .map(|(n, v)| n.len() + v.len() + 2)
+            .sum::<usize>();
+    let mut line = Zeroizing::new(String::with_capacity(size));
+    line.push_str("{\"op\":\"patch-secrets\",\"set\":{");
+    for (i, (name, quoted)) in local
+        .quoted_secrets
+        .iter()
+        .chain(quoted_extra.iter())
+        .enumerate()
+    {
+        if i > 0 {
+            line.push(',');
+        }
+        line.push_str(name);
+        line.push(':');
+        line.push_str(quoted);
+    }
+    line.push_str("},\"unset\":[]}\n");
+    debug_assert!(
+        line.len() <= size,
+        "the patch-secrets buffer was sized too small"
+    );
+    let mut out = Zeroizing::new(Vec::with_capacity(line.len()));
+    out.extend_from_slice(line.as_bytes());
+    Ok(Some(out))
+}
+
+/// Computes `(set, unset)` secret pairs for `issued` against `m.secrets`
 /// (whose operator-managed keys are never removed or overwritten).
+///
+/// `ANTHROPIC_BASE_URL` and `SOLANA_RPC_ENDPOINT` are always emitted into `set`
+/// when their capability is enabled (unless managed in `m.secrets`): per-release
+/// `[vars]` overrides take precedence via `Launch.vars` / `Launch.secrets`,
+/// keeping the minted default in agent RAM for rollback to an earlier release.
 pub(crate) fn issued_access_secrets(
     m: &Manifest,
     issued: Option<&IssuedAccess>,
@@ -392,9 +444,7 @@ pub(crate) fn issued_access_secrets(
             if !m.secrets.contains_key("ERPC_AI_TOKEN") {
                 set.push(("ERPC_AI_TOKEN".to_owned(), ai.token.clone()));
             }
-            if m.vars.contains_key("ANTHROPIC_BASE_URL") {
-                unset.push("ANTHROPIC_BASE_URL");
-            } else if !m.secrets.contains_key("ANTHROPIC_BASE_URL") {
+            if !m.secrets.contains_key("ANTHROPIC_BASE_URL") {
                 set.push((
                     "ANTHROPIC_BASE_URL".to_owned(),
                     Zeroizing::new(ai.base_url.clone()),
@@ -414,9 +464,7 @@ pub(crate) fn issued_access_secrets(
             if !m.secrets.contains_key("ERPC_API_KEY") {
                 set.push(("ERPC_API_KEY".to_owned(), rpc.api_key.clone()));
             }
-            if m.vars.contains_key("SOLANA_RPC_ENDPOINT") {
-                unset.push("SOLANA_RPC_ENDPOINT");
-            } else if !m.secrets.contains_key("SOLANA_RPC_ENDPOINT") {
+            if !m.secrets.contains_key("SOLANA_RPC_ENDPOINT") {
                 set.push((
                     "SOLANA_RPC_ENDPOINT".to_owned(),
                     rpc.solana_rpc_endpoint.clone(),
@@ -1231,6 +1279,7 @@ where
     U: FnOnce(&[u8]) -> CtlCallResult,
     G: FnOnce() -> CtlCallResult,
 {
+    crate::worker::deploy::check_effective_access_conflicts(m, app, access)?;
     let status = status_fn()?;
     let locked = status_is_locked(m, Some(access), &status);
     let local = if locked {
@@ -1240,29 +1289,7 @@ where
     };
     let has_server = crate::worker::account::has_server_in_use(&kept.record);
     if has_server {
-        crate::worker::account::record_running(api, app, name, true)
-            .await
-            .map_err(|u| {
-                let (env, error) = (app.env.as_str(), u.error.message.as_str());
-                let said = CliError::new(
-                    u.error.code,
-                    if again {
-                        t!("worker_account.not_recorded_restart", env, error)
-                    } else {
-                        t!("worker_account.not_recorded_start", env, error)
-                    },
-                );
-                let maybe = u
-                    .unknown
-                    .then(|| t!("worker_account.may_say_running", scope = app.scope()));
-                match (u.error.hint, maybe) {
-                    (Some(hint), Some(maybe)) => {
-                        said.hint(format!("{hint}{}{maybe}", t!("worker_account.hint_sep")))
-                    }
-                    (Some(hint), None) | (None, Some(hint)) => said.hint(hint),
-                    (None, None) => said,
-                }
-            })?;
+        record_start_running(api, app, name, again).await?;
     }
     let add_running_note = |e: CliError| {
         if !has_server {
@@ -1330,6 +1357,38 @@ where
             Err(add_running_note(e))
         }
     }
+}
+
+async fn record_start_running<A: Account>(
+    api: &A,
+    app: &App,
+    name: &str,
+    again: bool,
+) -> Result<(), CliError> {
+    crate::worker::account::record_running(api, app, name, true)
+        .await
+        .map(drop)
+        .map_err(|u| {
+            let (env, error) = (app.env.as_str(), u.error.message.as_str());
+            let said = CliError::new(
+                u.error.code,
+                if again {
+                    t!("worker_account.not_recorded_restart", env, error)
+                } else {
+                    t!("worker_account.not_recorded_start", env, error)
+                },
+            );
+            let maybe = u
+                .unknown
+                .then(|| t!("worker_account.may_say_running", scope = app.scope()));
+            match (u.error.hint, maybe) {
+                (Some(hint), Some(maybe)) => {
+                    said.hint(format!("{hint}{}{maybe}", t!("worker_account.hint_sep")))
+                }
+                (Some(hint), None) | (None, Some(hint)) => said.hint(hint),
+                (None, None) => said,
+            }
+        })
 }
 
 #[allow(
@@ -5894,11 +5953,72 @@ mod an_environment_kept_in_the_account {
         .expect("static secrets manifest");
         let (set_none, unset_none) = issued_access_secrets(&m_static, None);
         assert!(set_none.is_empty());
-        assert!(!unset_none.contains(&"ERPC_API_KEY"), "{unset_none:?}");
-        assert!(
-            !unset_none.contains(&"SOLANA_RPC_ENDPOINT"),
-            "{unset_none:?}"
-        );
+        assert!(!unset_none.contains(&"ERPC_API_KEY"));
+        assert!(!unset_none.contains(&"SOLANA_RPC_ENDPOINT"));
         assert!(unset_none.contains(&"ANTHROPIC_AUTH_TOKEN"));
+
+        // 5. Undeployed local `erpc.toml` conflicting with stored `facts.access`
+        //    (such as adding `[secrets] ANTHROPIC_API_KEY` after removing `[access]`)
+        //    is refused fail-closed BEFORE touching SSH, local stores, or `user-api`.
+        let m_conflicting_local = Manifest::parse(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [secrets]\nANTHROPIC_API_KEY = \"keystore:erpc-worker/bot.ANTHROPIC_API_KEY\"\n\
+             [env.prod]\naccount = true\n",
+        )
+        .expect("conflicting local manifest");
+        let fake_conflict = Fake::new(held.record.clone());
+        let conflict_err = start_steps_with_access(
+            (&fake_conflict, "bot", &held),
+            &m_conflicting_local,
+            &access,
+            &app,
+            false,
+            &say,
+            || panic!("status must not be called when local manifest conflicts with stored access"),
+            || panic!("local secrets must not be read on conflict"),
+            |_| panic!("unlock must not be called on conflict"),
+            || panic!("start must not be called on conflict"),
+        )
+        .await
+        .expect_err("refused on conflict");
+        assert_eq!(conflict_err.code, Code::Usage);
+        assert!(conflict_err.message.contains("ANTHROPIC_API_KEY"));
+        assert!(fake_conflict.log.borrow().is_empty());
+
+        // 6. Undeployed local `[vars] SOLANA_RPC_ENDPOINT` override still streams
+        //    minted `SOLANA_RPC_ENDPOINT` into `Unlock` so deployed release R1
+        //    (which lacks that `[vars]` override on disk) keeps its endpoint!
+        let rpc_override = ["https", "custom-rpc.example.net"].join("://");
+        let m_local_vars_override = Manifest::parse(&format!(
+            "name = \"bot\"\nchain = \"solana\"\n\
+             [vars]\nSOLANA_RPC_ENDPOINT = \"{rpc_override}\"\n\
+             [access]\nai = true\nai_monthly_cap_tokens = 1000000\nrpc = true\n\
+             [env.prod]\naccount = true\n"
+        ))
+        .expect("local vars override manifest");
+        let fake_vars = Fake::new(held.record.clone());
+        let mut vars_unlock_payload = String::new();
+        start_steps_with_access(
+            (&fake_vars, "bot", &held),
+            &m_local_vars_override,
+            &access,
+            &app,
+            false,
+            &say,
+            || {
+                Ok(json!({
+                    "agent": { "state": "locked", "key_held": false, "secrets_held": [] }
+                }))
+            },
+            || read_local_secrets(&m_local_vars_override),
+            |payload| {
+                vars_unlock_payload = String::from_utf8(payload.to_vec()).expect("utf8");
+                CtlCallResult::Answered(json!({ "ok": true }))
+            },
+            || CtlCallResult::Answered(json!({ "ok": true, "status": { "state": "running" } })),
+        )
+        .await
+        .expect("started with local vars override");
+        assert!(vars_unlock_payload.contains("SOLANA_RPC_ENDPOINT"));
     }
 }

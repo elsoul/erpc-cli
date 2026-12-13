@@ -2253,10 +2253,17 @@ fn app_ready_in(
     app: &App,
     at: &Where,
 ) -> Result<(PathBuf, Manifest), CliError> {
-    app_ready_for(context, app, at, EffectiveAccess::FromManifest, false)
+    app_ready_for(
+        context,
+        app,
+        at,
+        EffectiveAccess::FromManifest,
+        false,
+        false,
+    )
 }
 
-fn check_effective_access_conflicts(
+pub(crate) fn check_effective_access_conflicts(
     m: &Manifest,
     app: &App,
     access: &erpc_worker::manifest::ResolvedAccess,
@@ -2313,12 +2320,14 @@ fn app_ready_for(
     at: &Where,
     access_override: EffectiveAccess<'_>,
     federation: bool,
+    assuming_account: bool,
 ) -> Result<(PathBuf, Manifest), CliError> {
     let (path, m) = if let Some(kept) = &at.kept {
         (crate::worker::load(&app.dir)?.0, kept.clone())
     } else {
         let raw = crate::worker::load(&app.dir)?;
         if raw.1.effective_access(&app.env).is_some()
+            && !assuming_account
             && !crate::worker::account::kept_there(&raw.1, &app.env)
         {
             return Err(CliError::new(
@@ -2337,6 +2346,7 @@ fn app_ready_for(
         EffectiveAccess::FromManifest => manifest_access.as_ref(),
     };
     if effective_access.is_some()
+        && !assuming_account
         && at.kept.is_none()
         && !crate::worker::account::kept_there(&m, &app.env)
     {
@@ -2494,7 +2504,7 @@ where
     O: FnOnce() -> F,
     F: core::future::Future<Output = Result<Api, CliError>>,
 {
-    let (path, m) = ready_here(app, at, access_override, federation, login)?;
+    let (path, m) = ready_here(app, at, access_override, federation, false, login)?;
     let id = UnitId::new(&m.unit_id(&app.env)).map_err(failed)?;
     // Lines to forget are checked now, before anything is built or bought.
     take_lines(
@@ -2538,6 +2548,7 @@ fn ready_here(
     at: &Where,
     access_override: EffectiveAccess<'_>,
     federation: bool,
+    assuming_account: bool,
     login: impl FnOnce() -> Result<(), String>,
 ) -> Result<(PathBuf, Manifest), CliError> {
     let (path, m) = app_ready_for(
@@ -2546,6 +2557,7 @@ fn ready_here(
         at,
         access_override,
         federation,
+        assuming_account,
     )?;
     // A build that fails after a VPS was bought leaves it charged; so does
     // a Rust too old for the app, which only a probe that asks `rustc`
@@ -2578,7 +2590,7 @@ fn ready_here(
 /// ([`crate::worker::first_deploy`]). `at.kept` is erpc.toml as read when
 /// it keeps the environment in the account already.
 pub(crate) fn ready_to_start(app: &App, at: &Where) -> Result<(PathBuf, Manifest), CliError> {
-    ready_here(app, at, EffectiveAccess::FromManifest, false, || {
+    ready_here(app, at, EffectiveAccess::FromManifest, false, true, || {
         crate::ai::vps_access::login_key().map(drop)
     })
 }
@@ -3073,8 +3085,10 @@ async fn run<A: Account>(
                 )
             ),
             said_in!(lang, t!("worker_deploy.done.prepared_next", scope)),
-            said_in!(lang, t!("worker_deploy.done.ssh_only", from)),
         ];
+        if !from.is_empty() {
+            text.push(said_in!(lang, t!("worker_deploy.done.ssh_only", from)));
+        }
         if waiting == WaitingAgent::Kept {
             text.push(said_in!(lang, t!("worker_deploy.done.agent_kept", scope)));
         }
@@ -3161,13 +3175,13 @@ async fn run<A: Account>(
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(", ");
-    let mut text = vec![
-        said_in!(
-            lang,
-            t!("worker_deploy.done.runs", name, release = rel, host, worker)
-        ),
-        said_in!(lang, t!("worker_deploy.done.ssh_only", from)),
-    ];
+    let mut text = vec![said_in!(
+        lang,
+        t!("worker_deploy.done.runs", name, release = rel, host, worker)
+    )];
+    if !from.is_empty() {
+        text.push(said_in!(lang, t!("worker_deploy.done.ssh_only", from)));
+    }
     if let Some(previous) = rollback_to(answer["previous"].as_str(), account.is_some()) {
         text.push(said_in!(
             lang,
@@ -6392,6 +6406,25 @@ mod tests {
         assert_eq!(err.code, Code::Usage);
         assert!(err.message.contains("account = true"), "{}", err.message);
 
+        // Brand-new app with `[access]` and no `[env.prod]` table yet: `assuming_account = true`
+        // (used by `first_deploy::new_server` -> `ready_to_start`) succeeds before `account = true`
+        // is written, while `assuming_account = false` still refuses.
+        let fresh_access_app = "name = \"bot\"\nchain = \"solana\"\n\
+            [run]\nrequires = [\"ANTHROPIC_AUTH_TOKEN\", \"ERPC_API_KEY\"]\n\
+            [access]\nai = true\nai_monthly_cap_tokens = 100000\nrpc = true\n";
+        std::fs::write(home.path().join("erpc.toml"), fresh_access_app).expect("write");
+        assert!(app_ready_in(Context::empty(), &app, &Where::default()).is_err());
+        let (_, ready_first) = super::app_ready_for(
+            Context::empty(),
+            &app,
+            &Where::default(),
+            super::EffectiveAccess::FromManifest,
+            false,
+            true,
+        )
+        .expect("ready_to_start allows [access] before keep_in_account writes account = true");
+        assert_eq!(ready_first.name, "bot");
+
         let with_account = "name = \"bot\"\nchain = \"solana\"\n\
             [run]\nrequires = [\"ANTHROPIC_AUTH_TOKEN\", \"ERPC_API_KEY\", \"SOLANA_RPC_ENDPOINT\"]\n\
             [access]\nai = true\nai_monthly_cap_tokens = 100000\nrpc = true\n\
@@ -6429,6 +6462,7 @@ mod tests {
             &at_migrated,
             super::EffectiveAccess::Override(Some(&stored_rpc)),
             true,
+            false,
         )
         .expect_err("stored [access] conflicts with secrets.ERPC_API_KEY");
         assert_eq!(conflict_err.code, Code::Usage);

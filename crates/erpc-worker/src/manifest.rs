@@ -1292,16 +1292,17 @@ impl Manifest {
         let top_ai = self.access.as_ref().is_some_and(|a| a.ai);
         let top_cap = self.access.as_ref().and_then(|a| a.ai_monthly_cap_tokens);
         let top_rpc = self.access.as_ref().is_some_and(|a| a.rpc);
-        let ai = env_access.and_then(|e| e.ai).unwrap_or(top_ai);
-        let rpc = env_access.and_then(|e| e.rpc).unwrap_or(top_rpc);
-        if !ai && !rpc {
-            return None;
-        }
-        let ai_monthly_cap_tokens = if ai {
+        let raw_ai = env_access.and_then(|e| e.ai).unwrap_or(top_ai);
+        let ai_monthly_cap_tokens = if raw_ai {
             env_access.and_then(|e| e.ai_monthly_cap_tokens).or(top_cap)
         } else {
             None
         };
+        let ai = raw_ai && ai_monthly_cap_tokens.is_some();
+        let rpc = env_access.and_then(|e| e.rpc).unwrap_or(top_rpc);
+        if !ai && !rpc {
+            return None;
+        }
         Some(ResolvedAccess {
             ai,
             ai_monthly_cap_tokens,
@@ -1314,6 +1315,69 @@ impl Manifest {
     #[must_use]
     pub fn effective_access(&self, env_name: &str) -> Option<ResolvedAccess> {
         self.resolve_access_for(self.env.get(env_name).and_then(|e| e.access.as_ref()))
+    }
+
+    /// Why `name` cannot be stored under `[secrets]` alongside this manifest's
+    /// `[access]` / `[env.<name>.access]` configuration, if any environment
+    /// enables the conflicting `[access]` capability.
+    #[must_use]
+    pub fn access_secret_conflict(&self, name: &str) -> Option<String> {
+        if self.any_access_ai() {
+            if matches!(
+                name,
+                "ANTHROPIC_AUTH_TOKEN" | "ANTHROPIC_API_KEY" | "ERPC_AI_TOKEN"
+            ) {
+                return Some(format!(
+                    "secrets.{name} conflicts with [access] ai = true, which mints ERPC AI credentials"
+                ));
+            }
+            if name == "ANTHROPIC_BASE_URL" {
+                return Some(
+                    "secrets.ANTHROPIC_BASE_URL conflicts with [access] ai = true; override ANTHROPIC_BASE_URL in [vars] instead"
+                        .to_owned(),
+                );
+            }
+        }
+        if self.any_access_rpc() {
+            if name == "ERPC_API_KEY" {
+                return Some(
+                    "secrets.ERPC_API_KEY conflicts with [access] rpc = true, which mints ERPC_API_KEY"
+                        .to_owned(),
+                );
+            }
+            if name == "SOLANA_RPC_ENDPOINT" {
+                return Some(
+                    "secrets.SOLANA_RPC_ENDPOINT conflicts with [access] rpc = true; override SOLANA_RPC_ENDPOINT in [vars] instead"
+                        .to_owned(),
+                );
+            }
+        }
+        None
+    }
+
+    /// The environment variables `[access]` provides across every environment
+    /// (or `default` when no `[env.*]` table is present yet).
+    #[must_use]
+    pub fn access_everywhere_vars(&self) -> Vec<&'static str> {
+        let mut everywhere = Vec::new();
+        self.extend_access_everywhere(&mut everywhere);
+        everywhere
+    }
+
+    fn any_access_ai(&self) -> bool {
+        self.access.as_ref().is_some_and(|a| a.ai)
+            || self
+                .env
+                .values()
+                .any(|e| e.access.as_ref().and_then(|a| a.ai) == Some(true))
+    }
+
+    fn any_access_rpc(&self) -> bool {
+        self.access.as_ref().is_some_and(|a| a.rpc)
+            || self
+                .env
+                .values()
+                .any(|e| e.access.as_ref().and_then(|a| a.rpc) == Some(true))
     }
 
     /// Why `reference` may not be read as a setting, when it may not: it
@@ -1749,17 +1813,9 @@ impl Manifest {
                 out.push("access.ai_monthly_cap_tokens requires access.ai = true".to_owned());
             }
             if access.ai && access.ai_monthly_cap_tokens.is_none() {
-                let every_env_overrides = !self.env.is_empty()
-                    && self.env.values().all(|e| {
-                        e.access.as_ref().is_some_and(|ea| {
-                            ea.ai == Some(false) || ea.ai_monthly_cap_tokens.is_some()
-                        })
-                    });
-                if !every_env_overrides {
-                    out.push(
-                        "access.ai_monthly_cap_tokens is required when access.ai = true".to_owned(),
-                    );
-                }
+                out.push(
+                    "access.ai_monthly_cap_tokens is required when access.ai = true".to_owned(),
+                );
             }
         }
         for (name, env) in &self.env {
@@ -1785,53 +1841,33 @@ impl Manifest {
                 ));
             }
         }
-        let any_ai = top_ai
-            || self
-                .env
-                .values()
-                .any(|e| e.access.as_ref().and_then(|a| a.ai) == Some(true));
-        if any_ai {
+        if self.any_access_ai() {
             for key in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ERPC_AI_TOKEN"] {
                 if self.vars.contains_key(key) {
                     out.push(format!(
                         "vars.{key} conflicts with [access] ai = true, which mints ERPC AI credentials"
                     ));
                 }
-                if self.secrets.contains_key(key) {
-                    out.push(format!(
-                        "secrets.{key} conflicts with [access] ai = true, which mints ERPC AI credentials"
-                    ));
-                }
-            }
-            if self.secrets.contains_key("ANTHROPIC_BASE_URL") {
-                out.push(
-                    "secrets.ANTHROPIC_BASE_URL conflicts with [access] ai = true; override ANTHROPIC_BASE_URL in [vars] instead"
-                        .to_owned(),
-                );
             }
         }
-        let any_rpc = self.access.as_ref().is_some_and(|a| a.rpc)
-            || self
-                .env
-                .values()
-                .any(|e| e.access.as_ref().and_then(|a| a.rpc) == Some(true));
-        if any_rpc {
-            let key = "ERPC_API_KEY";
-            if self.vars.contains_key(key) {
-                out.push(format!(
-                    "vars.{key} conflicts with [access] rpc = true, which mints ERPC_API_KEY"
-                ));
-            }
-            if self.secrets.contains_key(key) {
-                out.push(format!(
-                    "secrets.{key} conflicts with [access] rpc = true, which mints ERPC_API_KEY"
-                ));
-            }
-            if self.secrets.contains_key("SOLANA_RPC_ENDPOINT") {
-                out.push(
-                    "secrets.SOLANA_RPC_ENDPOINT conflicts with [access] rpc = true; override SOLANA_RPC_ENDPOINT in [vars] instead"
-                        .to_owned(),
-                );
+        if self.any_access_rpc() && self.vars.contains_key("ERPC_API_KEY") {
+            out.push(
+                "vars.ERPC_API_KEY conflicts with [access] rpc = true, which mints ERPC_API_KEY"
+                    .to_owned(),
+            );
+        }
+        for key in [
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_API_KEY",
+            "ERPC_AI_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "ERPC_API_KEY",
+            "SOLANA_RPC_ENDPOINT",
+        ] {
+            if self.secrets.contains_key(key)
+                && let Some(problem) = self.access_secret_conflict(key)
+            {
+                out.push(problem);
             }
         }
     }
@@ -2410,9 +2446,11 @@ fn json_web_token(value: &str) -> bool {
     })
 }
 
-/// The prefixes services give their tokens: Stripe's secret and restricted
-/// keys, GitHub's tokens, Slack's.
-const TOKEN_PREFIXES: [&str; 15] = [
+/// The prefixes services give their tokens: ERPC's access and federated
+/// credentials, Stripe's secret and restricted keys, GitHub's tokens, Slack's.
+const TOKEN_PREFIXES: [&str; 17] = [
+    "erpcat_",
+    "erpcwif_",
     "sk_live_",
     "sk_test_",
     "rk_live_",
@@ -5173,6 +5211,58 @@ host = "203.0.113.10"
                     .iter()
                     .any(|p| p.contains("must be 1 to 9007199254740991")),
                 "{bad_cap}"
+            );
+        }
+        // Top-level ai = true without ai_monthly_cap_tokens is still rejected
+        // even when every currently listed [env.<name>.access] overrides ai or cap.
+        let top_no_cap_with_env_overrides = "name = \"bot\"\nchain = \"solana\"\n\
+            [access]\nai = true\n\
+            [env.dev]\naccount = true\n\
+            [env.dev.access]\nai = false\n\
+            [env.prod]\naccount = true\n\
+            [env.prod.access]\nai_monthly_cap_tokens = 250000\n";
+        assert!(
+            problems(top_no_cap_with_env_overrides)
+                .iter()
+                .any(|p| p
+                    .contains("access.ai_monthly_cap_tokens is required when access.ai = true"))
+        );
+        // Structurally constructed Manifest without cap never produces ai = true with cap = None.
+        let mut hand_built = Manifest::parse("name = \"bot\"\nchain = \"solana\"\n").expect("ok");
+        hand_built.access = Some(super::Access {
+            ai: true,
+            ai_monthly_cap_tokens: None,
+            rpc: false,
+        });
+        assert_eq!(hand_built.resolve_access_for(None), None);
+        hand_built.access = Some(super::Access {
+            ai: true,
+            ai_monthly_cap_tokens: None,
+            rpc: true,
+        });
+        assert_eq!(
+            hand_built.resolve_access_for(None),
+            Some(super::ResolvedAccess {
+                ai: false,
+                ai_monthly_cap_tokens: None,
+                rpc: true,
+            })
+        );
+    }
+
+    #[test]
+    fn credentials_in_vars_detects_erpcat_and_erpcwif_tokens() {
+        for prefix in ["erpcat_", "erpcwif_"] {
+            let token = format!("{prefix}{}", "a1".repeat(22));
+            let text = format!(
+                "name = \"bot\"\nchain = \"solana\"\n[vars]\nUPSTREAM_HEADER = \"{token}\"\n"
+            );
+            let m = Manifest::parse(&text).expect("parses");
+            let found = m.credentials_in_vars();
+            assert_eq!(
+                found,
+                vec![("UPSTREAM_HEADER", super::Credential::Token)],
+                "{prefix}"
             );
         }
     }

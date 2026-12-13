@@ -3,11 +3,14 @@
 
 /**
  * The exchange behind the federation Action (action.yml): the job's GitHub
- * identity token for a short-lived ERPC AI credential.
+ * identity token for a short-lived ERPC federated credential (`erpcwif_`).
  *
- * The exchange URL, the audience of the identity token and the base URL the
- * later steps get are constants here: this code reads no input, environment
- * variable or argument to choose them. `run` takes the environment and a
+ * The optional `scope` input (`INPUT_SCOPE`, defaulting to `ai.messages`)
+ * selects one of two frozen entries in `TARGETS` (`ai.messages` at
+ * `https://ai.erpc.global`, or `worker.deploy` at `https://user-api.erpc.global`).
+ * Every target's exchange URL, identity-token audience and base URL are
+ * constants here: this code reads no URL, host or endpoint override from any
+ * input, environment variable or argument. `run` takes the environment and a
  * fetch only so that a test can hand it a loopback fake. The README says what
  * this does not hold against.
  *

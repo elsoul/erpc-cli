@@ -699,6 +699,137 @@ pub(crate) fn any_source_for_account(action: &Action) -> bool {
     load(&app.dir).is_ok_and(|(_, m)| account::kept_there(&m, &app.env))
 }
 
+/// Runs `Action::Deploy`, boxed out of [`run`] so [`run`]'s future stays small
+/// across platforms.
+async fn run_deploy(json: bool, app: App, mut at: deploy::Where, yes: bool) -> Outcome {
+    let is_federation = crate::worker::account::federation_configured();
+    if let Err(e) = validate_non_account_deploy(&app, &at, is_federation) {
+        return e.into();
+    }
+    // The first deploy that starts a new server makes the app an
+    // ERPC Worker in the account, and its server is started there:
+    // the deploy then goes on as one to an environment kept there.
+    // The data lines a first deploy starts in the account, once its
+    // server is logged in to: what the first step says of them.
+    let next_lines = if is_federation {
+        None
+    } else {
+        let next = match Box::pin(crate::worker::first_deploy::first(json, &app, &at, yes)).await {
+            Ok(next) => next,
+            Err(e) => return e.into(),
+        };
+        if let crate::worker::first_deploy::First::Picked(id) = next.first {
+            at.vps = Some(id);
+        }
+        next.lines
+    };
+    let started = next_lines.is_some();
+    if started {
+        let _ = crate::worker::first_deploy::after_started(&mut at);
+    }
+    let then = |e: CliError| {
+        if started {
+            crate::worker::first_deploy::after_start(e, &app)
+        } else {
+            e
+        }
+    };
+    if let Ok((_, m)) = crate::worker::load(&app.dir)
+        && crate::worker::account::kept_there(&m, &app.env)
+    {
+        if let Err(e) = crate::worker::deploy_account::refuse_options_for(&at, &app, is_federation)
+        {
+            return then(e).into();
+        }
+        if !is_federation
+            && let Err(e) = Box::pin(crate::worker::first_login::before_deploy(
+                json, &app, &m.name,
+            ))
+            .await
+        {
+            return then(e).into();
+        }
+    }
+    if let Some(lines) = &next_lines
+        && let Err(e) = Box::pin(crate::worker::line_start::for_deploy(&app, lines)).await
+    {
+        return then(e).into();
+    }
+    let held = Box::pin(crate::worker::account::held_for_deploy(
+        json,
+        &app,
+        at.fingerprint.as_deref(),
+    ))
+    .await
+    .and_then(|held| crate::worker::first_deploy::held_after(started, held, &app));
+    match held {
+        Ok(None) => {
+            Box::pin(deploy::deploy(
+                json,
+                &app,
+                &at,
+                yes,
+                None::<(&crate::worker::account::Signed, _)>,
+            ))
+            .await
+        }
+        Ok(Some((signed, kept))) => {
+            let pins = if signed.is_federation() {
+                None
+            } else {
+                match crate::worker::account::pins_path() {
+                    Ok(p) => Some(p),
+                    Err(e) => return then(CliError::new(Code::Failed, e)).into(),
+                }
+            };
+            match Box::pin(deploy_kept(
+                json,
+                &app,
+                at,
+                yes,
+                (&signed, &kept),
+                pins.as_deref(),
+            ))
+            .await
+            {
+                done @ (Outcome::Done(_) | Outcome::Problems(_)) => done,
+                failed => failed
+                    .error()
+                    .map_or(Outcome::Done(String::new()), |e| then(e).into()),
+            }
+        }
+        Err(e) => then(e).into(),
+    }
+}
+
+fn validate_non_account_deploy(
+    app: &App,
+    at: &deploy::Where,
+    is_federation: bool,
+) -> Result<(), CliError> {
+    if let Ok((_, m)) = crate::worker::load(&app.dir)
+        && !crate::worker::account::kept_there(&m, &app.env)
+    {
+        if is_federation {
+            return Err(CliError::new(
+                Code::Usage,
+                format!(
+                    "federated CI deploy requires environment {} to be kept in the ERPC account (`account = true` under [env.{}])",
+                    app.env, app.env
+                ),
+            ));
+        }
+        if at.host.is_none() && at.fingerprint.is_some() {
+            return Err(CliError::new(
+                Code::Usage,
+                "--fingerprint requires --host (or a federated CI deploy on an environment with account = true)"
+                    .to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// `erpc worker deploy` of an environment kept in the account, through
 /// `api`, with this machine's pins at `pins` (absent on stateless federated
 /// CI runs): refused, or what changed in its app's list said and agreed to
@@ -1414,7 +1545,7 @@ pub(crate) async fn run(json: bool, mut action: Action, asking: Asking) -> Outco
             prepare,
             yes,
         } => {
-            let mut at = deploy::Where {
+            let at = deploy::Where {
                 host,
                 user,
                 port,
@@ -1443,136 +1574,7 @@ pub(crate) async fn run(json: bool, mut action: Action, asking: Asking) -> Outco
                 upto: deploy::Upto::from_prepare(prepare),
                 kept: None,
             };
-            let is_federation = crate::worker::account::federation_configured();
-            if let Ok((_, m)) = crate::worker::load(&app.dir)
-                && !crate::worker::account::kept_there(&m, &app.env)
-            {
-                if is_federation {
-                    return CliError::new(
-                        Code::Usage,
-                        format!(
-                            "federated CI deploy requires environment {} to be kept in the ERPC account (`account = true` under [env.{}])",
-                            app.env, app.env
-                        ),
-                    )
-                    .into();
-                }
-                if at.host.is_none() && at.fingerprint.is_some() {
-                    return CliError::new(
-                        Code::Usage,
-                        "--fingerprint requires --host (or a federated CI deploy on an environment with account = true)"
-                            .to_owned(),
-                    )
-                    .into();
-                }
-            }
-            // The first deploy that starts a new server makes the app an
-            // ERPC Worker in the account, and its server is started there:
-            // the deploy then goes on as one to an environment kept there.
-            // The data lines a first deploy starts in the account, once its
-            // server is logged in to: what the first step says of them.
-            let next_lines = if is_federation {
-                None
-            } else {
-                let next = match Box::pin(crate::worker::first_deploy::first(json, &app, &at, yes))
-                    .await
-                {
-                    Ok(next) => next,
-                    Err(e) => return e.into(),
-                };
-                if let crate::worker::first_deploy::First::Picked(id) = next.first {
-                    at.vps = Some(id);
-                }
-                next.lines
-            };
-            let started = next_lines.is_some();
-            if started {
-                let _ = crate::worker::first_deploy::after_started(&mut at);
-            }
-            let then = |e: CliError| {
-                if started {
-                    crate::worker::first_deploy::after_start(e, &app)
-                } else {
-                    e
-                }
-            };
-            // The options a deploy there does not take are refused before
-            // the account or the server is reached.
-            if let Ok((_, m)) = crate::worker::load(&app.dir)
-                && crate::worker::account::kept_there(&m, &app.env)
-                && let Err(e) =
-                    crate::worker::deploy_account::refuse_options_for(&at, &app, is_federation)
-            {
-                return then(e).into();
-            }
-            // A server in use with no host key on the account's record (one
-            // `server start` started) is logged in to first, at a terminal.
-            if !is_federation
-                && let Ok((_, m)) = crate::worker::load(&app.dir)
-                && crate::worker::account::kept_there(&m, &app.env)
-                && let Err(e) = Box::pin(crate::worker::first_login::before_deploy(
-                    json, &app, &m.name,
-                ))
-                .await
-            {
-                return then(e).into();
-            }
-            // The lines asked, and those kept on this machine for it, once
-            // its server is logged in to.
-            if let Some(lines) = &next_lines
-                && let Err(e) = Box::pin(crate::worker::line_start::for_deploy(&app, lines)).await
-            {
-                return then(e).into();
-            }
-            // erpc.toml keeps it in the account once its server was started:
-            // never read as one with no server, which would buy one as before.
-            let held = Box::pin(crate::worker::account::held_for_deploy(
-                json,
-                &app,
-                at.fingerprint.as_deref(),
-            ))
-            .await
-            .and_then(|held| crate::worker::first_deploy::held_after(started, held, &app));
-            match held {
-                Ok(None) => {
-                    // Boxed: a deploy's state is large, and this future
-                    // would hold it.
-                    Box::pin(deploy::deploy(
-                        json,
-                        &app,
-                        &at,
-                        yes,
-                        None::<(&crate::worker::account::Signed, _)>,
-                    ))
-                    .await
-                }
-                Ok(Some((signed, kept))) => {
-                    let pins = if signed.is_federation() {
-                        None
-                    } else {
-                        match crate::worker::account::pins_path() {
-                            Ok(p) => Some(p),
-                            Err(e) => return then(CliError::new(Code::Failed, e)).into(),
-                        }
-                    };
-                    match Box::pin(deploy_kept(
-                        json,
-                        &app,
-                        at,
-                        yes,
-                        (&signed, &kept),
-                        pins.as_deref(),
-                    ))
-                    .await
-                    {
-                        done @ (Outcome::Done(_) | Outcome::Problems(_)) => done,
-                        failed => failed
-                            .error()
-                            .map_or(Outcome::Done(String::new()), |e| then(e).into()),
-                    }
-                }
-                Err(e) => then(e).into(),
-            }
+            Box::pin(run_deploy(json, app, at, yes)).await
         }
         Action::Bench {
             app,
