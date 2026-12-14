@@ -190,17 +190,14 @@ else
       "scripts/build-worker-agents.sh must run in rebuild-compare and in the generated release.yml"
 fi
 
-# The worker-agent preflight must exercise every runner in the release plan.
-# Both macOS targets build on the elsoul self-hosted Mac (dist's runner
-# `macmini`); CI's worker-agents job reaches that machine through its
-# macos-15 leg, routed to the Mac's labels, with macos-15 as the fallback for
-# a fork's pull request. So `macmini` in the plan stands for that leg here.
-release_runners=$(printf '%s' "$plan" | jq -r '.ci.github.artifacts_matrix.include[].runner' | sed 's/^macmini$/macos-15/' | sort -u)
+# Compare platform coverage. CI exercises macOS on its macos-15 leg.
+# The two release builds have a dedicated label, checked separately below.
+release_runners=$(printf '%s' "$plan" | jq -r '.ci.github.artifacts_matrix.include[].runner' | sed 's/^macmini-release$/macos-15/' | sort -u)
 ci_runners=$(sed -n 's/.*runner: \[\(.*\)\].*/\1/p' "$repo_root/.github/workflows/ci.yml" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sort -u)
 if [ -n "$release_runners" ] && [ "$release_runners" = "$ci_runners" ]; then
-  ok "worker-agent CI covers the exact release runner set"
+  ok "worker-agent CI covers every release platform"
 else
-  bad "worker-agent CI covers the exact release runner set" "CI and cargo-dist runner sets differ"
+  bad "worker-agent CI covers every release platform" "CI and cargo-dist platform sets differ"
 fi
 worker_agents=$(awk '
   /^  worker-agents:/ { inside = 1; next }
@@ -213,24 +210,35 @@ if printf '%s\n' "$worker_agents" | grep -Fxq "        matrix.runner == 'macos-1
    && printf '%s\n' "$worker_agents" | grep -Fxq '        || matrix.runner'; then
   ok "worker-agent CI routes its macos-15 leg to the self-hosted Mac"
 else
-  bad "worker-agent CI routes its macos-15 leg to the self-hosted Mac" "the release builds there; CI must too"
+  bad "worker-agent CI routes its macos-15 leg to the self-hosted Mac" "expected the CI labels and the matrix fallback"
 fi
-apple_runner=$(printf '%s' "$plan" | jq -r '.ci.github.artifacts_matrix.include[] | select(.targets[] == "aarch64-apple-darwin") | .runner')
-if [ "$apple_runner" = macmini ]; then
-  ok "Apple Silicon releases build on the self-hosted Mac"
+
+# Both Apple targets must use the dedicated Apple Silicon runner, even
+# when one of them could otherwise pass the platform check via macos-15.
+apple_builds_use_release_runner() {
+  jq -e '
+    [.ci.github.artifacts_matrix.include[] | .targets[] as $target
+      | select(($target | endswith("-apple-darwin")) or .runner == "macmini-release")
+      | [$target, .runner, .host]] | sort == [
+        ["aarch64-apple-darwin", "macmini-release", "aarch64-apple-darwin"],
+        ["x86_64-apple-darwin", "macmini-release", "aarch64-apple-darwin"]
+      ]' >/dev/null
+}
+if printf '%s' "$plan" | apple_builds_use_release_runner; then
+  ok "both macOS release builds use the dedicated Apple Silicon runner"
 else
-  bad "Apple Silicon releases build on the self-hosted Mac" "$apple_runner"
+  bad "both macOS release builds use the dedicated Apple Silicon runner" "check github-custom-runners in dist-workspace.toml"
 fi
-# The Intel macOS binary is cross-compiled on the same Apple Silicon machine:
-# the macos-15-intel image was the slowest release build (15 to 43 minutes).
-intel_runner=$(printf '%s' "$plan" | jq -r '.ci.github.artifacts_matrix.include[] | select(.targets[] == "x86_64-apple-darwin") | .runner')
-if [ "$intel_runner" = macmini ]; then
-  ok "Intel macOS releases are cross-compiled on the self-hosted Mac"
-else
-  bad "Intel macOS releases are cross-compiled on the self-hosted Mac" "$intel_runner"
-fi
-# On that machine the release build must not read what CI writes there
-# (.github/build-setup.yml): no sccache, its own CARGO_HOME, no tool cache.
+for target in aarch64-apple-darwin x86_64-apple-darwin; do
+  wrong_plan=$(printf '%s' "$plan" | jq --arg target "$target" '
+    (.ci.github.artifacts_matrix.include[] | select(.targets | index($target)) | .runner) = "macmini"') || exit 2
+  if printf '%s' "$wrong_plan" | apple_builds_use_release_runner; then
+    bad "rejects the old release label for $target" "accepted macmini"
+  else
+    ok "rejects the old release label for $target"
+  fi
+done
+# The release build isolates its caches across jobs (.github/build-setup.yml).
 setup="$repo_root/.github/build-setup.yml"
 if grep -Fxq '      echo "RUSTC_WRAPPER="' "$setup" \
    && grep -Fxq '      echo "CARGO_HOME=$cargo_home"' "$setup" \
