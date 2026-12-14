@@ -238,6 +238,13 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     ok "rejects the old release label for $target"
   fi
 done
+wrong_host=$(printf '%s' "$plan" | jq '
+  (.ci.github.artifacts_matrix.include[] | select(.targets | index("x86_64-apple-darwin")) | .host) = "x86_64-apple-darwin"') || exit 2
+if printf '%s' "$wrong_host" | apple_builds_use_release_runner; then
+  bad "rejects an Intel host for the macOS cross-build" "accepted the wrong host"
+else
+  ok "rejects an Intel host for the macOS cross-build"
+fi
 non_apple=$(printf '%s' "$plan" | jq '
   (.ci.github.artifacts_matrix.include[] | select(.targets | index("x86_64-unknown-linux-musl")) | .runner) = "macmini-release"') || exit 2
 if printf '%s' "$non_apple" | apple_builds_use_release_runner; then
@@ -245,16 +252,16 @@ if printf '%s' "$non_apple" | apple_builds_use_release_runner; then
 else
   ok "rejects the macOS release label for Linux"
 fi
-# The release build isolates its caches across jobs (.github/build-setup.yml).
+# Check the Cargo home, compiler wrapper and zig tool cache (.github/build-setup.yml).
 setup="$repo_root/.github/build-setup.yml"
 if grep -Fxq '      echo "RUSTC_WRAPPER="' "$setup" \
    && grep -Fxq '      echo "CARGO_HOME=$cargo_home"' "$setup" \
    && [ "$(grep -c '^    use-tool-cache: false$' "$setup")" = 1 ] \
    && grep -q '^- name: Isolate the build' "$setup" \
    && grep -Fq 'Isolate the build from the machine' "$repo_root/.github/workflows/release.yml"; then
-  ok "the release build on the self-hosted Mac uses no sccache and none of the machine's caches"
+  ok "the Mac build clears the wrapper, sets CARGO_HOME and disables the zig tool cache"
 else
-  bad "the release build on the self-hosted Mac uses no sccache and none of the machine's caches" \
+  bad "the Mac build clears the wrapper, sets CARGO_HOME and disables the zig tool cache" \
       ".github/build-setup.yml must isolate the build, and release.yml must be regenerated from it"
 fi
 

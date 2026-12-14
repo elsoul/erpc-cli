@@ -10,8 +10,8 @@
 #   - a GitHub-hosted label from HOSTED_LABELS below;
 #   - ${{ matrix.<key> }} whose listed values are such labels;
 #   - in release.yml only, ${{ matrix.runner }} over the `dist plan` matrix,
-#     whose runner set scripts/tests/rebuild-runners.test.sh ties to ci.yml's
-#     worker-agents matrix;
+#     whose platform coverage scripts/tests/rebuild-runners.test.sh compares
+#     with ci.yml's worker-agents matrix;
 #   - a self-hosted routing expression: one or more routes joined by ||,
 #     each with exactly the conditions below, then a GitHub-hosted fallback.
 #     A route ends in vars.CI_SELF_HOSTED_LINUX (the Linux runners), in

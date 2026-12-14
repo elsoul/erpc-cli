@@ -507,9 +507,7 @@ jobs:
           # ERPC_REQUIRE_WORKER_AGENTS=1 for the steps after it; a build of
           # erpc here embeds them, as the release build does.
           cargo check -p erpc --locked --features security-check-pilot
-      # Exercise the Intel cross-build on the CI runner. A pull request
-      # checks the release label in the plan. The tagged build is the first
-      # job to exercise that runner's environment.
+      # Exercise the Intel cross-build on the CI runner.
       - name: the Intel macOS binary cross-builds on Apple Silicon
         if: matrix.runner == 'macos-15'
         shell: bash

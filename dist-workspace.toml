@@ -13,8 +13,7 @@ ci = "github"
 # Both macOS release builds request the macmini-release label. The Intel
 # binary is cross-compiled on Apple Silicon. Only assign that label to a
 # release runner registered with --no-default-labels so CI cannot select it
-# through the default macOS labels. Verify the registration before merging:
-# pull requests run dist plan, and only a release tag exercises this route.
+# through the default macOS labels.
 # To use GitHub-hosted runners, set both values to the plain string
 # "macos-15", run dist generate and update the runner test for that route.
 github-custom-runners = { "aarch64-apple-darwin" = { runner = "macmini-release", host = "aarch64-apple-darwin" }, "x86_64-apple-darwin" = { runner = "macmini-release", host = "aarch64-apple-darwin" } }

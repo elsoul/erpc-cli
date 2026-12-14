@@ -14,8 +14,10 @@
 #     told not to edit shell profiles or write install receipts;
 #   - zig is not taken from or put into the runner's tool cache, and
 #     cargo-zigbuild is installed with HOME in $RUNNER_TEMP.
-# The checkout is clean, so target/ starts empty too. The runner account's
-# rustup installs the pinned toolchain (rust-toolchain.toml).
+# The checkout is clean, so target/ starts empty too. The pinned toolchain
+# uses the runner account's persistent rustup, shared with CI if it uses
+# the same account. The build also uses machine-wide tools on PATH.
+# Runner labels do not isolate either of these.
 - name: Isolate the build from the machine's shared state (self-hosted Mac)
   if: runner.environment == 'self-hosted'
   shell: bash
@@ -41,7 +43,7 @@
   uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
   with:
     version: 0.14.1
-    # No cache: a release build reads nothing another workflow could write.
+    # Install zig without using the Actions cache or the runner tool cache.
     use-cache: false
     use-tool-cache: false
 # windows-2022 from image 20261207 on has no unzip, which the pinned
