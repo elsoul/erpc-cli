@@ -72,9 +72,8 @@ NO_BOTS = [
 REQUIRED = sorted(["vars.CI_SELF_HOSTED_LINUX != ''", FORK] + NO_BOTS)
 # The Windows route: no fork, with the Windows variable.
 REQUIRED_WINDOWS = sorted([FORK, "vars.CI_SELF_HOSTED_WINDOWS != ''"])
-# The macOS route: no fork, no Dependabot or Renovate run (the Mac has no
-# job-started hook to refuse them), plus a switch that sends the jobs back to
-# GitHub-hosted runners.
+# The macOS route: no fork, no Dependabot or Renovate run (as on Linux),
+# plus a switch that sends the jobs back to GitHub-hosted runners.
 MACOS_LABELS = "fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')"
 REQUIRED_MACOS = sorted([FORK, "vars.CI_MACOS_GITHUB_HOSTED != 'true'"] + NO_BOTS)
 NOT_ON_MACOS = ("dtolnay/rust-toolchain", "taiki-e/install-action")

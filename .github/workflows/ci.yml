@@ -64,12 +64,12 @@ env:
 # The macOS legs of the test and worker-agents jobs run on the elsoul
 # self-hosted macOS runner (Mac mini, labels self-hosted, macOS, ARM64) when
 # the code is this repository's: the merge queue and the maintenance
-# agent's App included. Dependabot's and Renovate's pull request runs, with
-# the same conditions as on Linux, stay on the GitHub-hosted image, because
-# the Mac has no job-started hook to refuse them (decided 2026-12-14). Their
-# merge queue runs go to the Mac, as on Linux. The bash 3.2 gates run on
-# macos-latest, whose /bin/bash is also 3.2. A fork's pull request stays on the GitHub-hosted image the job
-# names until it is enqueued. Setting the
+# agent's App included. Dependabot's and Renovate's pull request runs stay
+# on the GitHub-hosted image, with the same conditions as on Linux (decided
+# 2026-12-14); their merge queue runs go to the Mac, as on Linux. The bash
+# 3.2 gates run on macos-latest, whose /bin/bash is also 3.2. A fork's pull
+# request stays on the GitHub-hosted image the job names until it is
+# enqueued. Setting the
 # repository variable CI_MACOS_GITHUB_HOSTED to `true` sends them all back
 # (the machine is on site only; use it when the runner is down). The release
 # build itself (release.yml, generated) cannot read a variable: see
