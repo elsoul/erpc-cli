@@ -225,9 +225,9 @@ apple_builds_use_release_runner() {
       ]' >/dev/null
 }
 if printf '%s' "$plan" | apple_builds_use_release_runner; then
-  ok "both macOS release builds use the dedicated Apple Silicon runner"
+  ok "both macOS release builds request the release label and Apple Silicon host"
 else
-  bad "both macOS release builds use the dedicated Apple Silicon runner" "check github-custom-runners in dist-workspace.toml"
+  bad "both macOS release builds request the release label and Apple Silicon host" "check github-custom-runners in dist-workspace.toml"
 fi
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
   wrong_plan=$(printf '%s' "$plan" | jq --arg target "$target" '
@@ -238,6 +238,13 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     ok "rejects the old release label for $target"
   fi
 done
+non_apple=$(printf '%s' "$plan" | jq '
+  (.ci.github.artifacts_matrix.include[] | select(.targets | index("x86_64-unknown-linux-musl")) | .runner) = "macmini-release"') || exit 2
+if printf '%s' "$non_apple" | apple_builds_use_release_runner; then
+  bad "rejects the macOS release label for Linux" "accepted the wrong platform"
+else
+  ok "rejects the macOS release label for Linux"
+fi
 # The release build isolates its caches across jobs (.github/build-setup.yml).
 setup="$repo_root/.github/build-setup.yml"
 if grep -Fxq '      echo "RUSTC_WRAPPER="' "$setup" \
