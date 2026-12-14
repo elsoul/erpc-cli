@@ -22,7 +22,8 @@
 #     macOS route, a windows-* label for the Windows route and neither for
 #     the Linux one; the macOS route may instead start with
 #     `startsWith(matrix.<key>, 'macos-')`. The Windows route must have a
-#     matrix guard.
+#     matrix guard. The Linux and macOS routes both refuse Dependabot and
+#     Renovate runs.
 # In a routed job, it expects a step that uses an action named like a cache,
 # or passes an input named cache*, to carry exactly
 # `if: runner.environment == 'github-hosted'`. In a job routed to the macOS
@@ -51,34 +52,31 @@ HOSTED_LABELS = {
 
 BOTS = "fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]')"
 FORK = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
+# No Dependabot or Renovate run: as the actor, the triggering actor, the
+# sender or the pull request's author, or on a dependabot/ or renovate/ branch.
+NO_BOTS = [
+    f"!contains({BOTS}, {who})"
+    for who in (
+        "github.actor",
+        "github.triggering_actor",
+        "github.event.sender.login",
+        "github.event.pull_request.user.login",
+    )
+] + [
+    f"!contains({ref}, '{prefix}')"
+    for ref in ("github.head_ref", "github.ref")
+    for prefix in ("dependabot/", "renovate/")
+]
 # The Linux route: no fork, and no Dependabot or Renovate run, which the Linux
 # runners' job-started hook refuses.
-REQUIRED = sorted(
-    [
-        "vars.CI_SELF_HOSTED_LINUX != ''",
-        FORK,
-    ]
-    + [
-        f"!contains({BOTS}, {who})"
-        for who in (
-            "github.actor",
-            "github.triggering_actor",
-            "github.event.sender.login",
-            "github.event.pull_request.user.login",
-        )
-    ]
-    + [
-        f"!contains({ref}, '{prefix}')"
-        for ref in ("github.head_ref", "github.ref")
-        for prefix in ("dependabot/", "renovate/")
-    ]
-)
+REQUIRED = sorted(["vars.CI_SELF_HOSTED_LINUX != ''", FORK] + NO_BOTS)
 # The Windows route: no fork, with the Windows variable.
 REQUIRED_WINDOWS = sorted([FORK, "vars.CI_SELF_HOSTED_WINDOWS != ''"])
-# The macOS route: no fork, plus a switch that sends the jobs back to
+# The macOS route: no fork, no Dependabot or Renovate run (the Mac has no
+# job-started hook to refuse them), plus a switch that sends the jobs back to
 # GitHub-hosted runners.
 MACOS_LABELS = "fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')"
-REQUIRED_MACOS = sorted([FORK, "vars.CI_MACOS_GITHUB_HOSTED != 'true'"])
+REQUIRED_MACOS = sorted([FORK, "vars.CI_MACOS_GITHUB_HOSTED != 'true'"] + NO_BOTS)
 NOT_ON_MACOS = ("dtolnay/rust-toolchain", "taiki-e/install-action")
 TEMP_HOME = re.compile(r"^\s+HOME:[ \t]*\$\{\{ runner\.temp \}\}/[A-Za-z0-9._-]+[ \t]*$", re.M)
 OFF_MACOS_SELF_HOSTED = (
@@ -445,6 +443,15 @@ for who in ("github.actor", "github.triggering_actor", "github.event.sender.logi
 for ref in ("github.head_ref", "github.ref"):
     for prefix in ("dependabot/", "renovate/"):
         bad[f"{prefix} check on {ref} dropped"] = mutated(CI, f"!contains({ref}, '{prefix}')", "true")
+# The same checks on a macOS route alone: release-preflight.yml routes only
+# to the Mac, so these leave every Linux route intact.
+for who in ("github.actor", "github.triggering_actor", "github.event.sender.login", "github.event.pull_request.user.login"):
+    bad[f"bot check on {who} dropped from the macOS route"] = mutated(
+        PREFLIGHT, f"        && !contains({BOTS}, {who})\n", "", 1)
+for ref in ("github.head_ref", "github.ref"):
+    for prefix in ("dependabot/", "renovate/"):
+        bad[f"{prefix} check on {ref} dropped from the macOS route"] = mutated(
+            PREFLIGHT, f"!contains({ref}, '{prefix}')", "true", 1)
 
 accepted = [name for name, files in bad.items() if not problems(files)]
 assert not accepted, "the check accepted weakened workflows: " + ", ".join(accepted)
