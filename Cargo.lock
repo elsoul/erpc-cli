@@ -834,7 +834,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "erpc"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "aws-lc-rs",
  "base16ct",
@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-ai"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "erpc-api",
  "erpc-auth",
@@ -917,7 +917,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-api"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "erpc-auth",
  "erpc-core",
@@ -927,11 +927,12 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
 name = "erpc-auth"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "aws-lc-rs",
  "dbus-secret-service",
@@ -954,7 +955,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base16ct",
  "erpc-auth",
@@ -975,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-arc"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base16ct",
  "base64 0.23.1",
@@ -998,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-avax"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "erpc-core",
  "include_dir",
@@ -1012,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-bitcoin"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "erpc-core",
  "include_dir",
@@ -1025,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-bsc"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "blst",
  "erpc-core",
@@ -1037,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-eth"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base16ct",
  "blst",
@@ -1053,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-hyperliquid"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base16ct",
  "include_dir",
@@ -1068,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-kaia"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "blst",
  "erpc-core",
@@ -1084,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-monad"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "erpc-core",
  "erpc-secret",
@@ -1097,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-near"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "ed25519-dalek",
  "erpc-core",
@@ -1110,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-nitro"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base16ct",
  "erpc-core",
@@ -1122,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-op"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base16ct",
  "erpc-chain-rollup",
@@ -1137,7 +1138,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-polygon"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base16ct",
  "erpc-core",
@@ -1150,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-rollup"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "include_dir",
  "reqwest",
@@ -1162,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-solana"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "ed25519-dalek",
  "erpc-auth",
@@ -1184,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-solana-native"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base16ct",
  "include_dir",
@@ -1195,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-sui"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base64 0.23.1",
  "erpc-auth",
@@ -1209,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-chain-tron"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "erpc-core",
  "erpc-secret",
@@ -1222,7 +1223,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-core"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "serde",
  "serde_json",
@@ -1231,11 +1232,11 @@ dependencies = [
 
 [[package]]
 name = "erpc-mcp-server"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 
 [[package]]
 name = "erpc-ops"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base16ct",
  "erpc-ssh",
@@ -1249,15 +1250,15 @@ dependencies = [
 
 [[package]]
 name = "erpc-release"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 
 [[package]]
 name = "erpc-secret"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 
 [[package]]
 name = "erpc-skills"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "serde_json",
  "sha2 0.11.1",
@@ -1266,7 +1267,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-ssh"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base16ct",
  "base64 0.23.1",
@@ -1279,7 +1280,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-wallet"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "getrandom 0.4.3",
  "k256",
@@ -1291,7 +1292,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-worker"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "erpc-core",
  "erpc-secret",
@@ -1306,7 +1307,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-worker-agent"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "clap",
  "erpc-worker",
@@ -1326,7 +1327,7 @@ dependencies = [
 
 [[package]]
 name = "erpc-x402"
-version = "0.1.0-rc.14"
+version = "0.1.0-rc.15"
 dependencies = [
  "base64 0.23.1",
  "erpc-wallet",

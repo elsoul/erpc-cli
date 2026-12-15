@@ -12,6 +12,16 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+## [0.1.0-rc.15] - 2026-12-15
+
+### Fixed
+
+- `erpc-api` enables `zeroize`'s `serde` feature directly in its own manifest so
+  `cargo publish --workspace --locked` verifies the standalone crate tarball
+  without relying on workspace feature unification (`0.1.0-rc.14` stopped at
+  `erpc-api` tarball verification before uploading any crate or publishing a
+  release).
+
 ## [0.1.0-rc.14] - 2026-12-15
 
 ### Added
@@ -1948,8 +1958,9 @@ version.
 - `docs/verify-release.md`: verify signatures against a key saved once from
   `main`, not against `pubkey.txt` at the tag being checked.
 
-[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.14...HEAD
-[0.1.0-rc.14]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.14
+[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.15...HEAD
+[0.1.0-rc.15]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.15
+[0.1.0-rc.14]: https://github.com/elsoul/erpc-cli/tree/v0.1.0-rc.14
 [0.1.0-rc.13]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.13
 [0.1.0-rc.12]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.12
 [0.1.0-rc.11]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.11
