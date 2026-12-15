@@ -12,6 +12,8 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+## [0.1.0-rc.14] - 2026-12-15
+
 ### Added
 
 - `erpc worker` `[access]` credential rotation and federated CI deploys:
@@ -1946,7 +1948,8 @@ version.
 - `docs/verify-release.md`: verify signatures against a key saved once from
   `main`, not against `pubkey.txt` at the tag being checked.
 
-[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.13...HEAD
+[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.14...HEAD
+[0.1.0-rc.14]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.14
 [0.1.0-rc.13]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.13
 [0.1.0-rc.12]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.12
 [0.1.0-rc.11]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.11
