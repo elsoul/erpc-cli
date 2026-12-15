@@ -170,8 +170,8 @@ jobs:
             runner: macos-15
           - target: x86_64-pc-windows-msvc
             runner: windows-2022
-    # Both macOS archives are smoked on the elsoul self-hosted Mac, where they
-    # were built; the Intel one under Rosetta 2. CI_MACOS_GITHUB_HOSTED=true
+    # The macOS archive smoke tests use the CI runner labels. The Intel
+    # archive runs under Rosetta 2. CI_MACOS_GITHUB_HOSTED=true
     # keeps the runner named for each target.
     runs-on: >-
       ${{

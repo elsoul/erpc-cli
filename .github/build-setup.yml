@@ -6,20 +6,18 @@
 # way on every runner (scripts/build-worker-agents.sh). The script sets
 # ERPC_REQUIRE_WORKER_AGENTS=1, so a release cannot ship without them.
 #
-# A release build reads nothing another workflow could write. The macOS
-# targets build on the elsoul self-hosted Mac, which keeps state between
-# jobs and serves CI as well, so there the first step points everything the
-# build writes or installs at this job's own $RUNNER_TEMP:
-#   - no compiler wrapper: the runner's RUSTC_WRAPPER=sccache shares one
-#     compile cache with every CI job, so it is set empty for the build;
+# A self-hosted macOS runner can keep state between jobs. The first step
+# uses this job's $RUNNER_TEMP for the Cargo home and installed build tools:
+#   - the build clears the compiler wrapper to disable sccache;
 #   - CARGO_HOME (the crate registry, and where the dist and cargo-auditable
 #     installers put their binaries) starts empty, and those installers are
 #     told not to edit shell profiles or write install receipts;
 #   - zig is not taken from or put into the runner's tool cache, and
 #     cargo-zigbuild is installed with HOME in $RUNNER_TEMP.
-# The checkout is clean, so target/ starts empty too. The toolchain is
-# rustup's 1.98.0 (rust-toolchain.toml), in the machine's rustup, which CI
-# shares; rustup verifies what it downloads.
+# The checkout is clean, so target/ starts empty too. The pinned toolchain
+# uses the runner account's persistent rustup, shared with CI if it uses
+# the same account. The build also uses machine-wide tools on PATH.
+# Runner labels do not isolate either of these.
 - name: Isolate the build from the machine's shared state (self-hosted Mac)
   if: runner.environment == 'self-hosted'
   shell: bash
@@ -45,7 +43,7 @@
   uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
   with:
     version: 0.14.1
-    # No cache: a release build reads nothing another workflow could write.
+    # Install zig without using the Actions cache or the runner tool cache.
     use-cache: false
     use-tool-cache: false
 # windows-2022 from image 20261207 on has no unzip, which the pinned
