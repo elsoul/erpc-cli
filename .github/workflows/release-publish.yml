@@ -63,7 +63,7 @@ jobs:
         with:
           command: check
           rust-version: 1.98.0
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-audit
       - run: cargo audit --deny warnings
@@ -108,7 +108,7 @@ jobs:
       # target, as it does in the release build. musl-tools is installed with
       # the line .github/build-setup.yml runs there.
       - run: apt-get update -q && apt-get install -y -q musl-tools
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-dist@0.32.0,cargo-zigbuild@0.24.0
       # cargo-auditable embeds the binary's audit data, whose format its
