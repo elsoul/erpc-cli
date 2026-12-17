@@ -447,6 +447,36 @@ fn start_question(
     }
 }
 
+/// What the person is asked before an hourly product is ended.
+fn end_question(
+    family: &str,
+    product: &str,
+    product_type: &str,
+    user_product_id: i64,
+    cents: f64,
+) -> Confirmation {
+    let mut lines = vec![
+        (
+            t!("confirm.label.product"),
+            format!("{product} ({product_type} {user_product_id})"),
+        ),
+        (
+            t!("confirm.label.price_now"),
+            t!("confirm.end.price", hourly = euros(cents)),
+        ),
+    ];
+    if family == "gpu" {
+        // What is on a GPU's disk goes with it.
+        lines.push((t!("confirm.label.note"), t!("confirm.gpu.disk")));
+        // The hour that has begun was taken at its start.
+        lines.push((t!("confirm.label.note"), t!("confirm.gpu.end_hour")));
+    }
+    Confirmation {
+        title: t!("confirm.end.title", product),
+        lines,
+    }
+}
+
 /// `end_hourly_product`: ends one of the account's hourly products, after
 /// the person says yes.
 ///
@@ -497,31 +527,21 @@ pub async fn end_hourly_product(
         .get("hourlyCents")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    let mut lines = vec![
-        (
-            t!("confirm.label.product"),
-            format!("{product} ({product_type} {user_product_id})"),
-        ),
-        (
-            t!("confirm.label.price_now"),
-            t!("confirm.end.price", hourly = euros(cents)),
-        ),
-    ];
-    if family.name == "gpu" {
-        // What is on a GPU's disk goes with it.
-        lines.push((t!("confirm.label.note"), t!("confirm.gpu.disk")));
-    }
-    let ask = Confirmation {
-        title: t!("confirm.end.title", product),
-        lines,
-    };
+    let ask = end_question(family.name, &product, product_type, user_product_id, cents);
     if !confirm.confirm(&ask).await {
         return Err("the user said no; nothing was ended".to_owned());
     }
     let reply = hourly::end(client, token, family, &json!(user_product_id))
         .await
         .map_err(|e| format!("the end was not sent: {e}"))?;
-    Ok(outcome(&reply, &format!("end {product}")))
+    let mut out = outcome(&reply, &format!("end {product}"));
+    if family.name == "gpu" && out["done"] == json!(true) {
+        out["next"] = json!(
+            "Tell the user the end has begun and that the GPU's disk is deleted with it. Do not \
+             suggest buying more Credit unless the user asks."
+        );
+    }
+    Ok(out)
 }
 
 /// Where a UDP Forwarding line is to send: the server's public IPv4
@@ -1236,7 +1256,8 @@ fn is_settled(state: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        cancels_after_unclear_submit, classify_submit, euros, is_settled, outcome, refusal, report,
+        cancels_after_unclear_submit, classify_submit, end_question, euros, is_settled, outcome,
+        refusal, report,
     };
     use erpc_api::hourly::Reply;
     use serde_json::json;
@@ -1826,6 +1847,25 @@ mod tests {
         assert!(out.get("instance").is_none());
         assert!(out["gpu"].get("priceId").is_none());
         assert!(out["gpu"].get("machineName").is_none());
+    }
+
+    #[test]
+    fn ending_a_gpu_says_the_hour_begun_is_paid_and_no_other_product_does() {
+        use crate::i18n::t;
+        let hour = t!("confirm.gpu.end_hour");
+        assert!(!hour.contains("confirm."), "the line has its words: {hour}");
+        let lines = |family: &str| -> Vec<String> {
+            end_question(family, "ERPC GPU", family, 101, 78.0)
+                .lines
+                .into_iter()
+                .map(|(_, value)| value)
+                .collect()
+        };
+        let gpu = lines("gpu");
+        assert!(gpu.contains(&hour), "{gpu:?}");
+        // Its disk goes too, and that is still said.
+        assert!(gpu.contains(&t!("confirm.gpu.disk")), "{gpu:?}");
+        assert!(!lines("vps").contains(&hour));
     }
 
     #[test]
