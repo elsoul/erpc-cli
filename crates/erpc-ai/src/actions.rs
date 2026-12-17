@@ -468,7 +468,9 @@ fn end_question(
     if family == "gpu" {
         // What is on a GPU's disk goes with it.
         lines.push((t!("confirm.label.note"), t!("confirm.gpu.disk")));
-        // The hour that has begun was taken at its start.
+        // An hour is taken at its start, and the first one when the GPU is
+        // ready. The row can be a minute old, so the line is true of a GPU
+        // that runs and of one still being set up.
         lines.push((t!("confirm.label.note"), t!("confirm.gpu.end_hour")));
     }
     Confirmation {
@@ -1863,6 +1865,13 @@ mod tests {
         };
         let gpu = lines("gpu");
         assert!(gpu.contains(&hour), "{gpu:?}");
+        // One still being set up is asked about with the same line, and it
+        // has not been charged.
+        let en = crate::i18n::speaking(erpc_core::i18n::Lang::En, || t!("confirm.gpu.end_hour"));
+        assert!(
+            en.contains("still being set up has not been charged"),
+            "{en}"
+        );
         // Its disk goes too, and that is still said.
         assert!(gpu.contains(&t!("confirm.gpu.disk")), "{gpu:?}");
         assert!(!lines("vps").contains(&hour));

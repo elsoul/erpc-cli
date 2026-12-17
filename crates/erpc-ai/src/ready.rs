@@ -199,18 +199,23 @@ const NO_ROOM: &str = "It did not start: there is no room for that GPU in that r
 const NOT_STARTED: &str = "It did not start. Nothing was charged, and the user can try again. \
     If it keeps happening, ERPC support can look into it. Do not start another one on your own.";
 
+/// What the model is told of a GPU that was ready and then failed: the hours
+/// that had begun are charged.
+const FAILED_AFTER_READY: &str = "It was ready and then failed. An hour that had begun is charged. \
+    Tell the user, and that ERPC support can look into it. Do not start another one on your own.";
+
 /// What the model is told of what stopped on the way. A GPU that failed is
 /// told by why, when user-api says why: without a reason it is told as a
-/// failure that can be tried again.
+/// failure that can be tried again, unless it had been ready before.
 fn stopped_result(watch: &Watch, reply: &Value, id: i64, status: &str, waited: u64) -> Value {
-    let reason = (watch.family == "gpu")
+    let row = (watch.family == "gpu")
         .then(|| erpc_api::gpu::instance(reply, id))
-        .flatten()
-        .and_then(|row| row.get("terminalReason"))
-        .and_then(Value::as_str)
-        .filter(|reason| *reason == "capacity_unavailable");
+        .flatten();
+    let said = |field: &str| row.and_then(|r| r.get(field)).and_then(Value::as_str);
+    let reason = said("terminalReason").filter(|reason| *reason == "capacity_unavailable");
     let note = match (watch.family, status, reason) {
         ("gpu", "failed", Some(_)) => NO_ROOM,
+        ("gpu", "failed", None) if said("activatedAt").is_some() => FAILED_AFTER_READY,
         ("gpu", "failed", None) => NOT_STARTED,
         _ => watch.stopped,
     };
@@ -430,6 +435,18 @@ mod tests {
             );
             assert!(!said.contains("another region"), "{said}");
         }
+        // One that was ready before it failed has been charged.
+        let ran = stopped(
+            "gpu",
+            &json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": null,
+                     "activatedAt": "2026-12-11T12:00:00.000Z" }),
+        );
+        let said = note(&ran);
+        assert!(!said.contains("Nothing was charged"), "{said}");
+        assert!(
+            said.contains("is charged") && said.contains("support"),
+            "{said}"
+        );
         // A Spot GPU taken back keeps its own words; a VPS is not changed.
         let taken = stopped(
             "gpu",

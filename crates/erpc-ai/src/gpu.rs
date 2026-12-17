@@ -32,9 +32,9 @@ const PLAN_FIELDS: [&str; 3] = ["tier", "region", "provisioningModel"];
 
 /// What is passed on of a GPU: its id (which waiting for it, adding to its
 /// time and ending it take), what it is, its state, what it has cost and may
-/// cost, when it ends, where it is logged in to, and, of one that did not
-/// start, why and until when room is looked for. Nothing of the machine
-/// under it.
+/// cost, when it ends, where it is logged in to, until when room for it is
+/// looked for while it is being set up, and why one that did not start did
+/// not. Nothing of the machine under it.
 pub(crate) const INSTANCE_FIELDS: &[&str] = &[
     "userGpuInstanceId",
     "status",

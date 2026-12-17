@@ -363,9 +363,9 @@ ERPC's documentation (`read_skill`), asks the person to choose
   account's VPSs, its IP and login user, so the person can ask where it is;
   for each of its GPUs that is being set up, running or stopping, its id,
   what it is, what it has cost and may cost, when it ends, where it is
-  logged in to (`sshHost`, as `user@ip`), and, of one that did not start,
-  why it did not and until when room for it is looked for, and nothing of
-  the machine under it;
+  logged in to (`sshHost`, as `user@ip`), until when room for it is looked
+  for while it is being set up, and why one that did not start did not, and
+  nothing of the machine under it;
   for each of its UDP Forwarding lines, its id, where it sends to (the
   `destination`, the user's server and port), the addresses ERPC sends it
   from (`sourceIp`, `sourceIps`) and user-api's last error text for it

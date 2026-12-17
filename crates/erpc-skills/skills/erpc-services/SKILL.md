@@ -126,9 +126,11 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
 - A GPU that did not start is never charged, and its result says why. When `reason` is
   `capacity_unavailable`, that GPU has no room in that region right now: ask the user which they
   want, to try again later, another region, or On-Demand if it was Spot (On-Demand costs more),
-  and never start another yourself. A `failed` GPU with no reason did not start either: say
-  nothing was charged and that they can try again; if it keeps happening, ERPC support can look
-  into it. `preempted` is a Spot GPU taken back.
+  and never start another yourself. A `failed` GPU with no reason and no `activatedAt` did not
+  start either: say nothing was charged and that they can try again; if it keeps happening, ERPC
+  support can look into it. With an `activatedAt` it was ready first, so an hour that had begun
+  is charged: say so, and that ERPC support can look into it. `preempted` is a Spot GPU taken
+  back.
 - The user runs the training themselves on the GPU, or with an agent of their own that has
   their SSH key. `run_command` can run `ssh` and `scp` from the user's computer when they ask
   (each asks first); erpc has no tool that trains a model or fetches results by itself.
@@ -143,8 +145,8 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
   is logged in to. One that is no longer listed has ended.
 - End it sooner with `end_hourly_product` (productType `gpu` and its `userProductId` from
   `credit_balance`): suggest it when the user says the job is done, since the next hour is
-  otherwise still charged. The hour that has begun is already paid and is not given back, which
-  the confirmation says. Once the end has begun, say so and that the disk is deleted; do not
+  otherwise still charged. An hour that has begun is already paid and is not given back, and one
+  still being set up has not been charged; the confirmation says both. Once the end has begun, say so and that the disk is deleted; do not
   suggest buying more Credit unless the user asks.
 - Refusals carry user-api's code: `GPU_SKU_LAUNCH_UNAVAILABLE` (that GPU cannot be started in
   that region now: offer another region or the other of `spot` and `on_demand`),

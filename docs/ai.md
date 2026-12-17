@@ -19,7 +19,7 @@ ERPC's documentation and your account, and with your approval it can act:
   1440 minutes, or a budget below one hour's price, is refused before it
   asks), before more time the price, when it ends as it is now and the most
   it may cost, and before an end the price per hour, that its disk is deleted
-  and that the hour that has begun is not given back;
+  and that an hour that has begun is not given back;
 - wait for a new VPS or GPU to come up;
 - log in to the VPS once with the password ERPC set, put your key in place
   and turn password logins off for good;
