@@ -84,14 +84,15 @@ const WATCHED: &[Watch] = &[
         state: gpu_state,
         ready: "active",
         next: "It is ready and charged from now. Tell the user how to log in: `ssh \
-               <username>@<ip>` with a key registered on their account; it has CUDA, PyTorch \
-               and uv. Say when it ends by itself (expiresAt in my_services), that its disk \
-               is deleted then so results must be copied off first, and that extend_gpu adds \
-               time and end_hourly_product ends it sooner.",
+               <username>@<ip>` with a key registered on their account. It has CUDA, PyTorch \
+               and uv; PyTorch is in the ready-made Python environment at /opt/erpc-ml/.venv. \
+               In a one-line `ssh <username>@<ip> 'command'`, call \
+               /opt/erpc-ml/.venv/bin/python. Say when it ends by itself (expiresAt in \
+               my_services), that its disk is deleted then so results must be copied off \
+               first, and that extend_gpu adds time and end_hourly_product ends it sooner.",
         stopped: "It ended before erpc saw it ready; a GPU is charged only from when it is \
                   ready. Tell the user its status: preempted is a Spot GPU taken back, which \
-                  another region or on_demand avoids; failed is for ERPC support to look \
-                  into. Do not start another one on your own.",
+                  another region or on_demand avoids. Do not start another one on your own.",
         late: "Not ready after ten minutes. It is not charged until it is ready. Tell the \
                user, and ask whether to keep waiting (call wait_until_ready again) or to end \
                it with end_hourly_product; do not start another one on your own.",
@@ -186,6 +187,50 @@ fn gpu_state(reply: &Value, id: i64) -> State {
     }
 }
 
+/// What the model is told of a GPU that failed with no room for it: it is
+/// the person who chooses what is next.
+const NO_ROOM: &str = "It did not start: there is no room for that GPU in that region right now. \
+    Nothing was charged. Tell the user, and ask which they want: try again later, another \
+    region, or On-Demand if it was Spot (On-Demand costs more). Do not start another one on \
+    your own.";
+
+/// What the model is told of a GPU that failed for a reason erpc does not
+/// name: it can be tried again.
+const NOT_STARTED: &str = "It did not start. Nothing was charged, and the user can try again. \
+    If it keeps happening, ERPC support can look into it. Do not start another one on your own.";
+
+/// What the model is told of a GPU that was ready and then failed: the hours
+/// that had begun are charged.
+const FAILED_AFTER_READY: &str = "It was ready and then failed. An hour that had begun is charged. \
+    Tell the user, and that ERPC support can look into it. Do not start another one on your own.";
+
+/// What the model is told of what stopped on the way. A GPU that failed is
+/// told by why, when user-api says why: without a reason it is told as a
+/// failure that can be tried again, unless it had been ready before.
+fn stopped_result(watch: &Watch, reply: &Value, id: i64, status: &str, waited: u64) -> Value {
+    let row = (watch.family == "gpu")
+        .then(|| erpc_api::gpu::instance(reply, id))
+        .flatten();
+    let said = |field: &str| row.and_then(|r| r.get(field)).and_then(Value::as_str);
+    let reason = said("terminalReason").filter(|reason| *reason == "capacity_unavailable");
+    let note = match (watch.family, status, reason) {
+        ("gpu", "failed", Some(_)) => NO_ROOM,
+        ("gpu", "failed", None) if said("activatedAt").is_some() => FAILED_AFTER_READY,
+        ("gpu", "failed", None) => NOT_STARTED,
+        _ => watch.stopped,
+    };
+    let mut out = json!({
+        "ready": false,
+        "status": status,
+        "waitedSeconds": waited,
+        "note": note,
+    });
+    if let Some(reason) = reason {
+        out["reason"] = json!(reason);
+    }
+    out
+}
+
 /// `wait_until_ready`: reads the state of a VPS or a GPU until it is ready,
 /// it goes wrong, or its wait is over (five minutes for a VPS, ten for a
 /// GPU).
@@ -254,12 +299,7 @@ pub async fn wait_until_ready(
                 status
             }
             State::Wrong(status) => {
-                return Ok(json!({
-                    "ready": false,
-                    "status": status,
-                    "waitedSeconds": waited,
-                    "note": watch.stopped,
-                }));
+                return Ok(stopped_result(watch, &reply, id, &status, waited));
             }
             State::Missing if started.elapsed() + EVERY > UNLISTED => {
                 return Err(format!("the account has no {what} {id}; check my_services"));
@@ -283,7 +323,7 @@ pub async fn wait_until_ready(
 mod tests {
     use serde_json::json;
 
-    use super::{State, gpu_state, vps_state};
+    use super::{State, WATCHED, gpu_state, stopped_result, vps_state};
 
     fn reply(status: &str) -> serde_json::Value {
         json!({ "data": [
@@ -347,6 +387,78 @@ mod tests {
             );
         }
         assert_eq!(gpu_state(&gpus("active", None), 7), State::Missing);
+    }
+
+    fn stopped(family: &str, row: &serde_json::Value) -> serde_json::Value {
+        let watch = WATCHED
+            .iter()
+            .find(|w| w.family == family)
+            .expect("watched");
+        let status = row["status"].as_str().unwrap_or_default().to_owned();
+        let reply = json!({ "data": [row] });
+        stopped_result(watch, &reply, 101, &status, 45)
+    }
+
+    #[test]
+    fn a_gpu_that_did_not_start_says_why_and_who_chooses_next() {
+        let note = |out: &serde_json::Value| out["note"].as_str().unwrap_or_default().to_owned();
+        // No room for that GPU in that region: no charge, and the person
+        // chooses between later, another region and On-Demand.
+        let full = stopped(
+            "gpu",
+            &json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": "capacity_unavailable" }),
+        );
+        assert_eq!(full["ready"], json!(false));
+        assert_eq!(full["status"], json!("failed"));
+        assert_eq!(full["reason"], json!("capacity_unavailable"));
+        let said = note(&full);
+        assert!(said.contains("Nothing was charged"), "{said}");
+        assert!(
+            said.contains("another region") && said.contains("On-Demand"),
+            "{said}"
+        );
+        assert!(!said.contains("support"), "{said}");
+        // A failure with no reason, or one this version does not know: no
+        // charge, try again, and support if it keeps happening.
+        for row in [
+            json!({ "userGpuInstanceId": 101, "status": "failed" }),
+            json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": null }),
+            json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": "something_new" }),
+        ] {
+            let out = stopped("gpu", &row);
+            assert!(out.get("reason").is_none(), "{out}");
+            let said = note(&out);
+            assert!(said.contains("Nothing was charged"), "{said}");
+            assert!(
+                said.contains("try again") && said.contains("support"),
+                "{said}"
+            );
+            assert!(!said.contains("another region"), "{said}");
+        }
+        // One that was ready before it failed has been charged.
+        let ran = stopped(
+            "gpu",
+            &json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": null,
+                     "activatedAt": "2026-12-11T12:00:00.000Z" }),
+        );
+        let said = note(&ran);
+        assert!(!said.contains("Nothing was charged"), "{said}");
+        assert!(
+            said.contains("is charged") && said.contains("support"),
+            "{said}"
+        );
+        // A Spot GPU taken back keeps its own words; a VPS is not changed.
+        let taken = stopped(
+            "gpu",
+            &json!({ "userGpuInstanceId": 101, "status": "preempted" }),
+        );
+        assert!(note(&taken).contains("preempted"), "{taken}");
+        assert!(taken.get("reason").is_none(), "{taken}");
+        let vps = stopped("vps", &json!({ "userVpsId": 101, "status": "suspended" }));
+        assert!(
+            note(&vps).contains("ERPC support can look into it"),
+            "{vps}"
+        );
     }
 
     #[tokio::test]

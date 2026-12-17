@@ -32,8 +32,9 @@ const PLAN_FIELDS: [&str; 3] = ["tier", "region", "provisioningModel"];
 
 /// What is passed on of a GPU: its id (which waiting for it, adding to its
 /// time and ending it take), what it is, its state, what it has cost and may
-/// cost, when it ends, and where it is logged in to. Nothing of the machine
-/// under it.
+/// cost, when it ends, where it is logged in to, until when room for it is
+/// looked for while it is being set up, and why one that did not start did
+/// not. Nothing of the machine under it.
 pub(crate) const INSTANCE_FIELDS: &[&str] = &[
     "userGpuInstanceId",
     "status",
@@ -49,14 +50,23 @@ pub(crate) const INSTANCE_FIELDS: &[&str] = &[
     "sshHost",
     "createdAt",
     "activatedAt",
+    "terminalReason",
+    "capacityWaitUntil",
 ];
+
+/// The shortest and the longest a GPU may be asked to run, in minutes:
+/// user-api refuses a start outside them.
+const MIN_MINUTES: u64 = 30;
+const MAX_MINUTES: u64 = 1440;
 
 /// What the model is told of a GPU start's fields, with the catalogue.
 pub(crate) const START_NOTE: &str = "tier, region and provisioningModel as one plan lists them. \
      maxRunDurationMinutes is how long it runs before it ends by itself, in minutes, 30 to 1440. \
-     maxBudgetEurCents is the most it may cost, in euro cents: give it only when the user names \
-     a budget, otherwise it is the price of the time asked. Say gpu and regionName to the user, \
-     not tier and region. spot costs less and can be stopped at any moment; on_demand is not \
+     maxBudgetEurCents is the most it may cost, in euro cents, and at least one hour's price: \
+     give it only when the user names a budget, otherwise it is the price of the time asked. \
+     The cost is the minutes divided by 60 and rounded up to whole hours, times the price per \
+     hour: 30 minutes costs a whole hour, so never name an amount for less than one hour. Say \
+     gpu and regionName to the user, not tier and region. spot costs less and can be stopped at any moment; on_demand is not \
      stopped early. Its disk is deleted when it ends.";
 
 fn text<'a>(value: &'a Value, field: &str) -> &'a str {
@@ -144,7 +154,9 @@ impl<'a> Start<'a> {
     ///
     /// # Errors
     ///
-    /// Says what is not on sale, or which field is not a whole number.
+    /// Says what is not on sale, which field is not a whole number, or what
+    /// user-api would refuse: a time outside 30 to 1440 minutes, or a budget
+    /// below one hour of the GPU.
     pub(crate) fn read(plans: &'a [Value], fields: &Map<String, Value>) -> Result<Self, String> {
         let asked = |field: &str| {
             fields
@@ -175,12 +187,28 @@ impl<'a> Start<'a> {
             .get("maxRunDurationMinutes")
             .and_then(Value::as_u64)
             .ok_or("maxRunDurationMinutes is a whole number of minutes")?;
+        if !(MIN_MINUTES..=MAX_MINUTES).contains(&minutes) {
+            return Err(format!(
+                "maxRunDurationMinutes is {minutes}: a GPU runs for {MIN_MINUTES} to \
+                 {MAX_MINUTES} minutes"
+            ));
+        }
         let budget_cents = match fields.get("maxBudgetEurCents").filter(|v| !v.is_null()) {
             None => minutes.div_ceil(60).saturating_mul(hourly_cents),
             Some(cents) => cents
                 .as_u64()
                 .ok_or("maxBudgetEurCents is a whole number of euro cents")?,
         };
+        // user-api refuses a budget below one hour; so it is here, before
+        // the person is asked.
+        if budget_cents < hourly_cents {
+            return Err(format!(
+                "maxBudgetEurCents is {budget_cents} euro cents ({}), less than one hour of \
+                 this GPU, {hourly_cents} euro cents ({}): the most it may cost is at least that",
+                euros(budget_cents),
+                euros(hourly_cents)
+            ));
+        }
         Ok(Self {
             plan,
             hourly_cents,
@@ -384,7 +412,9 @@ mod tests {
     use erpc_core::i18n::Lang;
     use serde_json::{Value, json};
 
-    use super::{Start, catalog_plan, extend_question, extended, is_live};
+    use super::{
+        INSTANCE_FIELDS, Start, catalog_plan, extend_question, extended, instance_of, is_live,
+    };
     use crate::i18n::speaking;
 
     fn plans() -> Vec<Value> {
@@ -427,6 +457,67 @@ mod tests {
         // A start that names no plan matches none, not the first.
         let unnamed = fields(json!({ "maxRunDurationMinutes": 60 }));
         assert!(Start::read(&plans, &unnamed).is_err());
+    }
+
+    #[test]
+    fn why_a_gpu_did_not_start_and_how_long_it_looks_for_room_are_passed_on() {
+        let row = json!({
+            "userGpuInstanceId": 101, "status": "failed",
+            "terminalReason": "capacity_unavailable",
+            "capacityWaitUntil": "2026-12-11T12:00:00.000Z",
+            "machineName": "vm-1",
+        });
+        let said = instance_of(&json!({ "instance": row })).expect("an instance");
+        assert_eq!(said["terminalReason"], json!("capacity_unavailable"));
+        assert_eq!(said["capacityWaitUntil"], json!("2026-12-11T12:00:00.000Z"));
+        assert!(said.get("machineName").is_none());
+        // my_services lists a GPU by the same fields.
+        assert!(INSTANCE_FIELDS.contains(&"terminalReason"));
+        assert!(INSTANCE_FIELDS.contains(&"capacityWaitUntil"));
+        // A row without them passes on none: nothing is invented.
+        let plain =
+            instance_of(&json!({ "instance": { "userGpuInstanceId": 101 } })).expect("an instance");
+        assert!(plain.get("terminalReason").is_none());
+        assert!(plain.get("capacityWaitUntil").is_none());
+    }
+
+    #[test]
+    fn a_budget_below_one_hour_of_the_gpu_is_refused_and_the_amount_that_passes_is_said() {
+        let plans = plans();
+        let named = |cents: u64| {
+            fields(json!({
+                "tier": "l4_24gb", "region": "europe", "provisioningModel": "spot",
+                "maxRunDurationMinutes": 60, "maxBudgetEurCents": cents,
+            }))
+        };
+        // One hour is €0.78 (78 cents): a cent less is refused with the
+        // amount that is enough; exactly one hour passes.
+        let refused = Start::read(&plans, &named(77)).expect_err("below an hour");
+        assert!(refused.contains("€0.78"), "{refused}");
+        assert!(refused.contains("77"), "{refused}");
+        assert!(Start::read(&plans, &named(0)).is_err());
+        assert!(Start::read(&plans, &named(78)).is_ok());
+    }
+
+    #[test]
+    fn a_run_time_outside_30_to_1440_minutes_is_refused_and_the_ends_pass() {
+        let plans = plans();
+        let minutes = |m: u64| {
+            fields(json!({
+                "tier": "l4_24gb", "region": "europe", "provisioningModel": "spot",
+                "maxRunDurationMinutes": m,
+            }))
+        };
+        for outside in [0, 1, 29, 1441, 100_000] {
+            let refused = Start::read(&plans, &minutes(outside)).expect_err("outside the range");
+            assert!(
+                refused.contains("30") && refused.contains("1440"),
+                "{outside}: {refused}"
+            );
+        }
+        for inside in [30, 31, 1439, 1440] {
+            assert!(Start::read(&plans, &minutes(inside)).is_ok(), "{inside}");
+        }
     }
 
     #[test]

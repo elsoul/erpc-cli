@@ -12,6 +12,22 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Changed
+
+- `erpc ai` and ERPC GPU: a start whose time is outside 30 to 1440 minutes,
+  or whose budget is below one hour's price, is refused before the person is
+  asked. A GPU that did not start is told with why, when ERPC says why: no
+  room for it in that region (the person chooses between later, another
+  region and On-Demand) or a failure that can be tried again; neither is
+  charged. For this a GPU passes on user-api's `terminalReason` and, while
+  it looks for room, `capacityWaitUntil`.
+  The start's confirmation says the budget is the most it may cost: each
+  hour is paid as it begins, and it ends before an hour that would take the
+  cost over it. Ending a GPU says first that an hour that has begun is not
+  given back, and that one still being set up has not been charged. When a
+  GPU is ready, erpc says that PyTorch is in the Python environment at
+  `/opt/erpc-ml/.venv`.
+
 ## [0.1.0-rc.15] - 2026-12-15
 
 ### Fixed
