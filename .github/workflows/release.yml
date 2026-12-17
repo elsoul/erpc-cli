@@ -131,6 +131,10 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - name: "Install musl-tools in the build container (Linux)"
+        if: "runner.os == 'Linux'"
+        run: "apt-get update -q && apt-get install -y -q musl-tools"
+        shell: "bash"
       - name: "Isolate the build from the machine's shared state (self-hosted Mac)"
         if: "runner.environment == 'self-hosted'"
         run: |

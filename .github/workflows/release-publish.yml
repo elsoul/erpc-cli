@@ -73,12 +73,15 @@ jobs:
     needs: release-gate
     strategy:
       fail-fast: true
-      # Rebuild on the same runner image, with the same C toolchain, as the
-      # build-local-artifacts job in release.yml (runner and packages_install
-      # come from `dist plan`; scripts/tests/rebuild-runners.test.sh
-      # fails when they drift). The comparison is between two independent
-      # runs of one environment; a different image or a cross linker such as
-      # zig produces a different binary from the same source.
+      # Rebuild on the same runner, in the same container image, with the
+      # same packages, as the build-local-artifacts job in release.yml
+      # (runner, container and packages_install come from `dist plan`;
+      # scripts/tests/rebuild-runners.test.sh fails when they drift). The
+      # comparison is between two independent runs of one environment; a
+      # different compiler or a cross linker such as zig produces a different
+      # binary from the same source. The image, pinned by digest, carries the
+      # Rust toolchain and the C compiler, so GitHub updating the runner image
+      # between the two jobs does not change them.
       matrix:
         include:
           - target: x86_64-unknown-linux-musl
@@ -86,6 +89,12 @@ jobs:
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
+    container: rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922
+    # In a container GitHub runs a step without `shell:` under `sh -e`, and the
+    # image's sh is dash: it has no `pipefail` and no `<<<`.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,20 +104,19 @@ jobs:
           pattern: artifacts-*
           path: artifacts
           merge-multiple: true
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: 1.98.0
-          targets: ${{ matrix.target }}
-      - run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+      # The image's rustup has 1.98.0 (rust-toolchain.toml); dist adds the
+      # target, as it does in the release build. musl-tools is installed with
+      # the line .github/build-setup.yml runs there.
+      - run: apt-get update -q && apt-get install -y -q musl-tools
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-dist@0.32.0,cargo-zigbuild@0.24.0
       # cargo-auditable embeds the binary's audit data, whose format its
       # version decides, so the rebuild must use the version the release
       # build used. That build runs the install command the plan gives for
-      # its target (release.yml, "Install cargo-auditable", under bash -e);
-      # this runs the same command from the same plan, the same way. The
-      # installer's output names the version it installs.
+      # its target (release.yml, "Install cargo-auditable"); this runs the
+      # same command from the same plan, and stops when it fails, as that
+      # step does. The installer's output names the version it installs.
       - name: install cargo-auditable as the release build does
         env:
           PLAN: ${{ inputs.plan }}

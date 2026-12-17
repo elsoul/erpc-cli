@@ -65,6 +65,11 @@ jobs:
         && fromJSON('["self-hosted","macOS","ARM64"]')
         || matrix.runner
       }}
+    # The Linux legs build in the image the tagged build uses
+    # (dist-workspace.toml), so that this preflight runs the release's Linux
+    # environment (scripts/tests/rebuild-runners.test.sh). The other legs get
+    # an empty string, which is no container.
+    container: ${{ startsWith(matrix.runner, 'ubuntu-') && 'rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922' || '' }}
     timeout-minutes: 60
     steps:
       - if: runner.os == 'Windows'
@@ -113,7 +118,7 @@ jobs:
         with:
           tool: cargo-dist@0.32.0,cargo-auditable,cargo-zigbuild@0.24.0
       - if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+        run: apt-get update -q && apt-get install -y -q musl-tools
       - name: build the embedded worker agents
         shell: bash
         run: scripts/build-worker-agents.sh

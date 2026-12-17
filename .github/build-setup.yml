@@ -20,6 +20,16 @@
 # The checkout is clean, so target/ starts empty too. The toolchain is
 # rustup's 1.98.0 (rust-toolchain.toml), in the machine's rustup, which CI
 # shares; rustup verifies what it downloads.
+#
+# The Linux targets build in the rust image dist-workspace.toml pins by
+# digest, which carries the toolchain and the C compiler. dist installs
+# musl-tools there with `apt-get install` and no -y, which stops at apt's
+# question; installed here first, dist finds it in place.
+# release-publish.yml's rebuild-compare installs it with the same line.
+- name: Install musl-tools in the build container (Linux)
+  if: runner.os == 'Linux'
+  shell: bash
+  run: apt-get update -q && apt-get install -y -q musl-tools
 - name: Isolate the build from the machine's shared state (self-hosted Mac)
   if: runner.environment == 'self-hosted'
   shell: bash

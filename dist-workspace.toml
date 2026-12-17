@@ -19,7 +19,19 @@ ci = "github"
 # CI_MACOS_GITHUB_HOSTED switch: to build on GitHub-hosted runners again, set
 # both runners back to "macos-15" (a plain string) and run `dist generate`.
 # The macos-15-intel image took 15 to 43 minutes for the Intel build.
-github-custom-runners = { "aarch64-apple-darwin" = { runner = "macmini", host = "aarch64-apple-darwin" }, "x86_64-apple-darwin" = { runner = "macmini", host = "aarch64-apple-darwin" } }
+#
+# Both Linux targets build in the Docker official rust image, pinned by the
+# digest of its multi-arch index, on the runner named. The image carries the
+# C compiler and binutils that build the vendored C code (aws-lc-sys, blst,
+# libdbus-sys), so they do not change when GitHub updates the runner image:
+# ubuntu-22.04's gcc-11 package went from 11.4.0-1ubuntu1~22.04.3 to ~22.04.4
+# between two images, gcc writes that version into every object it compiles,
+# and two jobs of one release that got different images built different
+# binaries. release-publish.yml's rebuild-compare runs in the same image
+# (scripts/tests/rebuild-runners.test.sh). dist installs musl-tools with
+# `apt-get install` and no -y, which stops at apt's question in a container;
+# .github/build-setup.yml installs it first.
+github-custom-runners = { "aarch64-apple-darwin" = { runner = "macmini", host = "aarch64-apple-darwin" }, "x86_64-apple-darwin" = { runner = "macmini", host = "aarch64-apple-darwin" }, "x86_64-unknown-linux-musl" = { runner = "ubuntu-22.04", host = "x86_64-unknown-linux-gnu", container = { image = "rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922", host = "x86_64-unknown-linux-gnu", package-manager = "apt" } }, "aarch64-unknown-linux-musl" = { runner = "ubuntu-22.04-arm", host = "aarch64-unknown-linux-gnu", container = { image = "rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922", host = "aarch64-unknown-linux-gnu", package-manager = "apt" } } }
 # Five release targets: static musl on Linux (rustls, no OpenSSL).
 targets = [
   "x86_64-unknown-linux-musl",
