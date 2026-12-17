@@ -21,6 +21,7 @@ whose version has no entry below.
   asked. A GPU that did not start is told with why, when ERPC says why: no
   room for it in that region (the person chooses between later, another
   region and On-Demand) or a failure that can be tried again; neither is
+  charged. One that failed after an hour of it was charged is told as
   charged. For this a GPU passes on user-api's `terminalReason` and, while
   it looks for room, `capacityWaitUntil`.
   The start's confirmation says the budget is the most it may cost: each
