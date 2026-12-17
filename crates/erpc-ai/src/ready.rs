@@ -199,23 +199,30 @@ const NO_ROOM: &str = "It did not start: there is no room for that GPU in that r
 const NOT_STARTED: &str = "It did not start. Nothing was charged, and the user can try again. \
     If it keeps happening, ERPC support can look into it. Do not start another one on your own.";
 
-/// What the model is told of a GPU that was ready and then failed: the hours
-/// that had begun are charged.
+/// What the model is told of a GPU that failed after an hour of it was
+/// charged.
 const FAILED_AFTER_READY: &str = "It was ready and then failed. An hour that had begun is charged. \
     Tell the user, and that ERPC support can look into it. Do not start another one on your own.";
 
 /// What the model is told of what stopped on the way. A GPU that failed is
 /// told by why, when user-api says why: without a reason it is told as a
-/// failure that can be tried again, unless it had been ready before.
+/// failure that can be tried again, unless an hour of it was charged. The
+/// hours charged are in `spentEurCents`; a GPU whose first hour could not be
+/// charged has `activatedAt` and a zero there. Without that field, a GPU that
+/// had been ready is told as charged.
 fn stopped_result(watch: &Watch, reply: &Value, id: i64, status: &str, waited: u64) -> Value {
     let row = (watch.family == "gpu")
         .then(|| erpc_api::gpu::instance(reply, id))
         .flatten();
     let said = |field: &str| row.and_then(|r| r.get(field)).and_then(Value::as_str);
     let reason = said("terminalReason").filter(|reason| *reason == "capacity_unavailable");
+    let spent = row
+        .and_then(|r| r.get("spentEurCents"))
+        .and_then(Value::as_i64);
+    let charged = spent.map_or_else(|| said("activatedAt").is_some(), |cents| cents > 0);
     let note = match (watch.family, status, reason) {
         ("gpu", "failed", Some(_)) => NO_ROOM,
-        ("gpu", "failed", None) if said("activatedAt").is_some() => FAILED_AFTER_READY,
+        ("gpu", "failed", None) if charged => FAILED_AFTER_READY,
         ("gpu", "failed", None) => NOT_STARTED,
         _ => watch.stopped,
     };
@@ -424,6 +431,9 @@ mod tests {
             json!({ "userGpuInstanceId": 101, "status": "failed" }),
             json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": null }),
             json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": "something_new" }),
+            // Its first hour could not be charged.
+            json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": null,
+                    "activatedAt": "2026-12-11T12:00:00.000Z", "spentEurCents": 0 }),
         ] {
             let out = stopped("gpu", &row);
             assert!(out.get("reason").is_none(), "{out}");
@@ -435,18 +445,21 @@ mod tests {
             );
             assert!(!said.contains("another region"), "{said}");
         }
-        // One that was ready before it failed has been charged.
-        let ran = stopped(
-            "gpu",
-            &json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": null,
-                     "activatedAt": "2026-12-11T12:00:00.000Z" }),
-        );
-        let said = note(&ran);
-        assert!(!said.contains("Nothing was charged"), "{said}");
-        assert!(
-            said.contains("is charged") && said.contains("support"),
-            "{said}"
-        );
+        // One that was ready before it failed has been charged, by the hours
+        // spent or, without them, by having been ready.
+        for row in [
+            json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": null,
+                    "activatedAt": "2026-12-11T12:00:00.000Z", "spentEurCents": 78 }),
+            json!({ "userGpuInstanceId": 101, "status": "failed", "terminalReason": null,
+                    "activatedAt": "2026-12-11T12:00:00.000Z" }),
+        ] {
+            let said = note(&stopped("gpu", &row));
+            assert!(!said.contains("Nothing was charged"), "{said}");
+            assert!(
+                said.contains("is charged") && said.contains("support"),
+                "{said}"
+            );
+        }
         // A Spot GPU taken back keeps its own words; a VPS is not changed.
         let taken = stopped(
             "gpu",

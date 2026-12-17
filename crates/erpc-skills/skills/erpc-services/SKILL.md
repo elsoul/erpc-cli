@@ -126,11 +126,11 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
 - A GPU that did not start is never charged, and its result says why. When `reason` is
   `capacity_unavailable`, that GPU has no room in that region right now: ask the user which they
   want, to try again later, another region, or On-Demand if it was Spot (On-Demand costs more),
-  and never start another yourself. A `failed` GPU with no reason and no `activatedAt` did not
-  start either: say nothing was charged and that they can try again; if it keeps happening, ERPC
-  support can look into it. With an `activatedAt` it was ready first, so an hour that had begun
-  is charged: say so, and that ERPC support can look into it. `preempted` is a Spot GPU taken
-  back.
+  and never start another yourself. A `failed` GPU with no reason is told by what it cost
+  (`spentEurCents`): at 0, say nothing was charged and that they can try again; if it keeps
+  happening, ERPC support can look into it. Above 0 it was ready first and an hour that had
+  begun is charged: say so, and that ERPC support can look into it. `preempted` is a Spot GPU
+  taken back.
 - The user runs the training themselves on the GPU, or with an agent of their own that has
   their SSH key. `run_command` can run `ssh` and `scp` from the user's computer when they ask
   (each asks first); erpc has no tool that trains a model or fetches results by itself.
