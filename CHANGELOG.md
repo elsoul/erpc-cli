@@ -12,6 +12,16 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+## [0.1.0-rc.17] - 2026-12-17
+
+### Fixed
+
+- The Linux release archives are built, and rebuilt for the comparison before
+  publishing, in one container image pinned by digest. `0.1.0-rc.16` stopped
+  at that comparison and published nothing: its two builds ran on GitHub
+  runner images whose C compilers differed. The changes listed under
+  `0.1.0-rc.16` are first available in this version.
+
 ## [0.1.0-rc.16] - 2026-12-17
 
 ### Changed
@@ -1977,8 +1987,9 @@ version.
 - `docs/verify-release.md`: verify signatures against a key saved once from
   `main`, not against `pubkey.txt` at the tag being checked.
 
-[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.16...HEAD
-[0.1.0-rc.16]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.16
+[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.17...HEAD
+[0.1.0-rc.17]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.17
+[0.1.0-rc.16]: https://github.com/elsoul/erpc-cli/tree/v0.1.0-rc.16
 [0.1.0-rc.15]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.15
 [0.1.0-rc.14]: https://github.com/elsoul/erpc-cli/tree/v0.1.0-rc.14
 [0.1.0-rc.13]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.13
