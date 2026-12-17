@@ -3,16 +3,21 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Asserts that rebuild-compare in release-publish.yml rebuilds each Linux
-# target on the runner image `dist plan` builds it on, with the same system
-# packages and without a cross linker.
+# target on the runner and in the container image `dist plan` builds it on
+# and in, with the same system packages and without a cross linker.
 #
 # The rebuild compares binary hashes, so it only means something when both
 # builds ran in one environment. It first ran on ubuntu-latest with
 # cargo-zigbuild while dist built natively on ubuntu-22.04 (x86_64) and
 # ubuntu-22.04-arm (aarch64) with musl-gcc; aws-lc-sys is C, so the hashes
 # could not have matched and the first tag would have failed at the
-# comparison. The runners are chosen by cargo-dist and can change with a
-# dist upgrade, hence a test that asks dist rather than a comment.
+# comparison. Later both ran on the same runner label, but GitHub rolls a new
+# runner image out over days, and two jobs of one release got images whose
+# gcc-11 packages differed; gcc writes its package version into what it
+# compiles, so the binaries differed. Both now build in one container image
+# pinned by digest. The runners and the image are chosen in
+# dist-workspace.toml and read back through dist, hence a test that asks
+# dist rather than a comment.
 #
 # Needs `dist` (cargo-dist) and `jq`; CI runs it in the dist-plan job. It is
 # not in the gates-bash32 job because that runner has no cargo-dist, and the
@@ -68,21 +73,31 @@ else
       "dist plan: $(printf '%s' "$dist_linux" | tr '\n' ';') rebuild-compare: $(printf '%s' "$mine" | tr '\n' ';')"
 fi
 
-# 1b. dist builds them on the bare runner. A container would make the
-#     runner name meaningless for this comparison.
-in_container=$(printf '%s' "$plan" | jq -r '
+# 1b. dist builds every Linux target in one container image pinned by
+#     digest, and the rebuild runs in that image. The untagged preflight
+#     builds its Linux legs there too, so the image is exercised before a
+#     tag. On the bare runner the compiler is whatever the runner image
+#     carries, and two jobs of one release can get different images.
+plan_images=$(printf '%s' "$plan" | jq -r '
   [.ci.github.artifacts_matrix.include[]
    | select(.targets[0] | test("linux"))
-   | select(.container != null)
-   | .targets[0]] | join(" ")')
-if [ -z "$in_container" ]; then
-  ok "dist builds the Linux targets on the bare runner, not in a container"
+   | (.container.image // "none")] | unique | join(" ")')
+job_image=$(printf '%s\n' "$job" | sed -n 's/^    container:[[:space:]]*//p')
+preflight_job=$(awk '
+  /^  archive:/ { inside = 1; next }
+  inside && /^  [a-z]/ { exit }
+  inside && !/^[[:space:]]*#/ { print }
+' "$repo_root/.github/workflows/release-preflight.yml")
+if printf '%s\n' "$plan_images" | grep -Eqx '[^[:space:]@]+@sha256:[0-9a-f]{64}' \
+   && [ "$job_image" = "$plan_images" ] \
+   && printf '%s\n' "$preflight_job" | grep -Fqx "    container: \${{ startsWith(matrix.runner, 'ubuntu-') && '$plan_images' || null }}"; then
+  ok "dist, the rebuild and the preflight build the Linux targets in one image pinned by digest"
 else
-  bad "dist builds the Linux targets on the bare runner, not in a container" \
-      "built in a container: $in_container; rebuild-compare does not use one"
+  bad "dist, the rebuild and the preflight build the Linux targets in one image pinned by digest" \
+      "dist plan: ${plan_images:-none}; rebuild-compare: ${job_image:-none}; the preflight's Linux legs must use the plan's image"
 fi
 
-# 2. The job uses the matrix runner rather than a fixed image.
+# 2. The job uses the matrix runner rather than a fixed runner.
 if printf '%s\n' "$job" | grep -qE '^    runs-on:[[:space:]]*\$\{\{[[:space:]]*matrix\.runner[[:space:]]*\}\}'; then
   ok "rebuild-compare runs on matrix.runner"
 else
