@@ -115,18 +115,22 @@ Each release builds the two Linux musl targets in the Docker official `rust`
 image, pinned by digest in `dist-workspace.toml`, which carries the Rust
 toolchain and the C compiler. It rebuilds them on a second runner in the same
 image and compares the hash of the `erpc` binary with the one in the first
-runner's archive before publishing. The rebuild makes the embedded worker agents again first, in the
-same way (`scripts/build-worker-agents.sh`), so for those two builds the
-comparison covers the agents too. A match shows that the build is deterministic and that the
-`erpc` binary in that archive was not altered; it does not show that a
-different machine would produce the same binary, and it does not cover the
-other files in the archive. The agents inside the macOS and Windows builds,
-where most operators run `erpc worker deploy`, are built the same way but are
-not compared: `erpc version` prints their SHA-256, to set beside a Linux
-build's. cargo-auditable and musl-tools (from Debian's archive) are
-installed separately on each side, so a new release of either between the
-two installs makes the hashes differ and stops the release. The macOS and Windows builds are
-**not** compared. Treat this page, not the release notes, as the statement
+runner's archive before publishing. The rebuild makes the embedded worker
+agents again first, in the same way (`scripts/build-worker-agents.sh`), so for
+those two builds the comparison covers the agents too. A match shows that the
+build is deterministic and that the `erpc` binary in that archive was not
+altered; it does not show that a different machine would produce the same
+binary, and it does not cover the other files in the archive.
+
+The agents inside the macOS and Windows builds, where most operators run
+`erpc worker deploy`, are built by the same script but are not compared. The
+SHA-256 that `erpc version` prints for an agent depends on the system it was
+built on, so it differs between the builds for different systems.
+
+cargo-auditable and musl-tools (from Debian's archive) are installed
+separately on each side, so a new release of either between the two installs
+makes the hashes differ and stops the release. The macOS and Windows builds
+are **not** compared. Treat this page, not the release notes, as the statement
 of what is checked.
 
 ## Key rotation

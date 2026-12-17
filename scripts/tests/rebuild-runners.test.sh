@@ -90,11 +90,29 @@ preflight_job=$(awk '
 ' "$repo_root/.github/workflows/release-preflight.yml")
 if printf '%s\n' "$plan_images" | grep -Eqx '[^[:space:]@]+@sha256:[0-9a-f]{64}' \
    && [ "$job_image" = "$plan_images" ] \
-   && printf '%s\n' "$preflight_job" | grep -Fqx "    container: \${{ startsWith(matrix.runner, 'ubuntu-') && '$plan_images' || null }}"; then
+   && printf '%s\n' "$preflight_job" | grep -Fqx "    container: \${{ startsWith(matrix.runner, 'ubuntu-') && '$plan_images' || '' }}"; then
   ok "dist, the rebuild and the preflight build the Linux targets in one image pinned by digest"
 else
   bad "dist, the rebuild and the preflight build the Linux targets in one image pinned by digest" \
       "dist plan: ${plan_images:-none}; rebuild-compare: ${job_image:-none}; the preflight's Linux legs must use the plan's image"
+fi
+
+# 1c. The rebuild's steps are bash, and the checks below run them in bash. In
+#     a container GitHub gives a step without `shell:` to `sh -e`, which is
+#     dash in that image and stops at `set -o pipefail`. No pull request runs
+#     this job, so the first to see it would be a tag.
+job_shell=$(printf '%s\n' "$job" | awk '
+  /^    defaults:$/ { d = 1; next }
+  d && /^      run:$/ { r = 1; next }
+  d && r && /^        shell:/ { print $2; exit }
+  /^    [a-z]/ { d = 0; r = 0 }
+')
+step_shells=$(printf '%s\n' "$job" | sed -n 's/^        shell:[[:space:]]*//p' | sort -u | tr '\n' ' ')
+if [ "$job_shell" = bash ] && [ "$step_shells" = "bash " ]; then
+  ok "the rebuild runs its steps in bash, in the container too"
+else
+  bad "the rebuild runs its steps in bash, in the container too" \
+      "the job's defaults.run.shell: ${job_shell:-none}; every shell named: ${step_shells:-none}"
 fi
 
 # 2. The job uses the matrix runner rather than a fixed runner.
@@ -181,8 +199,8 @@ other=$(printf '%s\n' "$job" | grep -E 'cargo-auditable|cargo install[^|]*audita
   | grep -vxF -e '      - name: install cargo-auditable as the release build does' \
       -e '          [ -n "$cmd" ] || { echo "the plan gives no cargo-auditable install for $TARGET"; exit 1; }' \
   || true)
-# The step contains the line that runs the plan's command under bash -e,
-# as release.yml runs it.
+# The step contains the line that runs the plan's command under bash -e, so
+# that it stops at a failing line, as release.yml's step does.
 same_shell=no
 # shellcheck disable=SC2016   # a literal line of the step's script
 printf '%s\n' "$step" | grep -qxF 'bash -e -c "$cmd"' && same_shell=yes

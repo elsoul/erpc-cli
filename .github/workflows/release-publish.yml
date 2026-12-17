@@ -90,6 +90,11 @@ jobs:
             runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
     container: rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922
+    # In a container GitHub runs a step without `shell:` under `sh -e`, and the
+    # image's sh is dash: it has no `pipefail` and no `<<<`.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,9 +114,9 @@ jobs:
       # cargo-auditable embeds the binary's audit data, whose format its
       # version decides, so the rebuild must use the version the release
       # build used. That build runs the install command the plan gives for
-      # its target (release.yml, "Install cargo-auditable", under bash -e);
-      # this runs the same command from the same plan, the same way. The
-      # installer's output names the version it installs.
+      # its target (release.yml, "Install cargo-auditable"); this runs the
+      # same command from the same plan, and stops when it fails, as that
+      # step does. The installer's output names the version it installs.
       - name: install cargo-auditable as the release build does
         env:
           PLAN: ${{ inputs.plan }}
