@@ -25,6 +25,7 @@ mod account;
 mod ai;
 mod chains;
 mod federation;
+mod gpu;
 mod node;
 mod rpc;
 mod storage;
@@ -223,6 +224,11 @@ enum Command {
     Backup {
         #[command(subcommand)]
         action: storage::backup::Action,
+    },
+    /// NVIDIA GPUs rented by the hour from ERPC Credit.
+    Gpu {
+        #[command(subcommand)]
+        action: gpu::Action,
     },
     /// Rules that let a GitHub Actions workflow exchange its identity token
     /// for a short-lived ERPC credential.
@@ -661,6 +667,7 @@ async fn dispatch(cli: Cli) -> ExitCode {
         Command::Config { action } => account::commands::config(cli.json, action.into()),
         Command::Storage { action } => storage::run(cli.json, action).await,
         Command::Backup { action } => storage::backup::run(cli.json, action).await,
+        Command::Gpu { action } => gpu::run(cli.json, action).await,
         Command::Federation { action } => federation::run(cli.json, action).await,
         Command::Memory { action } => match action {
             MemoryAction::List => ai::memory::list(cli.json),

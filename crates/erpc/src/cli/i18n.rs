@@ -495,7 +495,7 @@ mod tests {
 
     /// The top commands whose help is translated. One joins the list when
     /// its `cli_<name>.toml` is written in every language.
-    const TRANSLATED: &[&str] = &["worker", "ai", "resume", "memory"];
+    const TRANSLATED: &[&str] = &["worker", "ai", "resume", "memory", "gpu"];
 
     #[test]
     fn the_catalogs_read_and_every_language_says_everything() {

@@ -152,6 +152,21 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
   that region now: offer another region or the other of `spot` and `on_demand`),
   `INSUFFICIENT_HEADROOM` (the credit does not cover it: buy credit), `PAYMENT_AUTH_REQUIRED`.
   Say which and what fixes it; never retry on your own.
+- At a terminal (or from an agent without `erpc ai`'s tools), `erpc gpu` manages ERPC GPU
+  directly with the stored `erpc login` session (`--json` on every subcommand):
+  - `erpc gpu catalog` — available tiers, regions, Spot and On-Demand hourly EUR prices, preset
+    image and TTL bounds.
+  - `erpc gpu list [--all]` and `erpc gpu show <id>` — live instances (or ended ones with `--all`)
+    and one instance's SSH command, remaining time, budget cap and status reason.
+  - `erpc gpu start --tier <tier> --region <region> [--spot | --on-demand] --duration <duration>
+    [--budget <eur>] [--idempotency-key <key>] [--wait] [--yes]` — checks the catalogue and
+    registered SSH public keys first, shows the cost, auto-end time, budget cap and ephemeral-disk
+    warning, asks for confirmation (unless `--yes`), and optionally waits until SSH is ready.
+  - `erpc gpu wait <id> [--timeout <seconds>]` — waits until a provisioning GPU is active and
+    prints `ssh erpc@<ip>`.
+  - `erpc gpu extend <id> --duration <duration> [--budget <eur>] [--yes]` — extends auto-end time
+    (never silently raising the budget cap under `--yes` without `--budget`).
+  - `erpc gpu end <id> [--yes]` — ends the instance and deletes its boot disk.
 
 ## Logging in to a VPS
 

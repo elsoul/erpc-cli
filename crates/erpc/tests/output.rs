@@ -1257,3 +1257,110 @@ fn federation_setup_is_refused_before_the_session_is_read() {
         assert!(!said.contains("--yes"), "{said}");
     }
 }
+
+/// `erpc gpu` checks every argument and requires a terminal (or `--yes`) before
+/// reading the stored session (exit 2 or 3, never 4); a valid read without a
+/// session exits 4 (`not_signed_in`).
+#[test]
+fn gpu_validates_arguments_and_terminal_before_the_session_is_read() {
+    let home = tempfile::tempdir().expect("isolated configuration");
+    for (arguments, exit, code) in [
+        (&["gpu", "show", "0"][..], 2, "usage"),
+        (&["gpu", "show", "-5"], 2, "usage"),
+        (
+            &[
+                "gpu",
+                "start",
+                "--tier",
+                "l4",
+                "--region",
+                "europe",
+                "--duration",
+                "20m",
+                "--yes",
+            ],
+            2,
+            "usage",
+        ),
+        (
+            &[
+                "gpu",
+                "start",
+                "--tier",
+                "l4",
+                "--region",
+                "europe",
+                "--duration",
+                "25h",
+                "--yes",
+            ],
+            2,
+            "usage",
+        ),
+        (
+            &[
+                "gpu",
+                "start",
+                "--tier",
+                "l4",
+                "--region",
+                "europe",
+                "--duration",
+                "1h",
+                "--budget",
+                "0",
+                "--yes",
+            ],
+            2,
+            "usage",
+        ),
+        (
+            &[
+                "gpu",
+                "start",
+                "--tier",
+                "l4",
+                "--region",
+                "europe",
+                "--duration",
+                "1h",
+                "--spot",
+                "--on-demand",
+                "--yes",
+            ],
+            2,
+            "usage",
+        ),
+        (
+            &[
+                "gpu",
+                "start",
+                "--tier",
+                "l4",
+                "--region",
+                "europe",
+                "--duration",
+                "1h",
+            ],
+            3,
+            "needs_terminal",
+        ),
+        (
+            &["gpu", "extend", "101", "--duration", "1h"],
+            3,
+            "needs_terminal",
+        ),
+        (&["gpu", "end", "101"], 3, "needs_terminal"),
+        (&["gpu", "catalog"], 4, "not_signed_in"),
+    ] {
+        let mut line = vec!["--json"];
+        line.extend(arguments);
+        let output = isolated(home.path(), &line).expect("isolated command route");
+        assert_eq!(output.status.code(), Some(exit), "{arguments:?}");
+        assert!(output.stderr.is_empty(), "{arguments:?}");
+        let text = String::from_utf8(output.stdout).expect("UTF-8 JSON");
+        assert_eq!(text.lines().count(), 1, "{arguments:?}: {text}");
+        let record: serde_json::Value = serde_json::from_str(&text).expect("one JSON record");
+        assert_eq!(record["error"]["code"], code, "{arguments:?}: {text}");
+    }
+}
