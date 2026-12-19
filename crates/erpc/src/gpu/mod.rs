@@ -360,6 +360,7 @@ fn normalize_tier(raw: &str) -> Result<String, CliError> {
         "l4" | "l4_24gb" => "l4_24gb",
         "a100" | "a100_40gb" => "a100_40gb",
         "h100" | "h100_80gb" => "h100_80gb",
+        "h200" | "h200_141gb" => "h200_141gb",
         other
             if !other.is_empty()
                 && other.len() <= 40
@@ -825,7 +826,7 @@ fn dashboard_url(path: &str) -> String {
 
 fn classify_read_error(error: ApiError) -> CliError {
     match error {
-        ApiError::Unauthorized => CliError::new(Code::NotSignedIn, "the session was refused"),
+        ApiError::Unauthorized => CliError::new(Code::NotSignedIn, t!("gpu.error.session_refused")),
         ApiError::Http(http) => crate::cli::error::classify(&http),
         other => CliError::new(Code::Failed, clean(&other.to_string())),
     }
@@ -844,7 +845,7 @@ fn refusal_from_reply(reply: &Reply, id: Option<i64>) -> CliError {
     let code = text(&reply.body, "code");
     let raw_msg = text(&reply.body, "message");
     let base_msg = if raw_msg.is_empty() {
-        format!("user-api refused the request with HTTP {}", reply.status)
+        t!("gpu.error.http_refused", status = reply.status)
     } else if code.is_empty() {
         clean(raw_msg)
     } else {
@@ -875,9 +876,7 @@ fn refusal_from_reply(reply: &Reply, id: Option<i64>) -> CliError {
                 err
             }
         }
-        "GPU_BUDGET_CAP_EXCEEDED" => {
-            err.hint("pass --budget <EUR> to raise the budget cap with this extension")
-        }
+        "GPU_BUDGET_CAP_EXCEEDED" => err.hint(t!("gpu.error.budget_cap_exceeded_hint")),
         _ if reply.status == 400 && raw_msg.to_ascii_lowercase().contains("payment") => {
             err.hint(t!(
                 "gpu.error.payment_auth_hint",
@@ -1177,6 +1176,28 @@ async fn run_list<B: GpuBackend>(backend: &B, json: bool, all: bool) -> Result<O
     Ok(Outcome::Done(table(&rows)))
 }
 
+fn show_status_note(status: &str, row: &Value) -> Option<String> {
+    if status == "provisioning"
+        && let Some(wait_until) = row
+            .get("capacityWaitUntil")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    {
+        return Some(t!("gpu.show.capacity_wait", until = clean(wait_until)));
+    }
+    if status == "failed" {
+        let note = if text(row, "terminalReason") == "capacity_unavailable" {
+            t!("gpu.show.no_capacity")
+        } else if was_charged(row) {
+            t!("gpu.show.failed_charged")
+        } else {
+            t!("gpu.show.failed_uncharged")
+        };
+        return Some(note);
+    }
+    None
+}
+
 async fn run_show<B: GpuBackend>(backend: &B, json: bool, id: i64) -> Result<Outcome, CliError> {
     let reply = backend.status().await.map_err(classify_read_error)?;
     let Some(row) = api::instance(&reply, id) else {
@@ -1253,23 +1274,7 @@ fn show_text(row: &Value) -> String {
             "/opt/erpc-ml/.venv/bin/python".to_owned(),
         ));
     }
-    if let Some(wait_until) = row
-        .get("capacityWaitUntil")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        rows.push((
-            t!("gpu.label.note"),
-            t!("gpu.show.capacity_wait", until = clean(wait_until)),
-        ));
-    } else if status == "failed" {
-        let note = if text(row, "terminalReason") == "capacity_unavailable" {
-            t!("gpu.show.no_capacity")
-        } else if was_charged(row) {
-            t!("gpu.show.failed_charged")
-        } else {
-            t!("gpu.show.failed_uncharged")
-        };
+    if let Some(note) = show_status_note(status, row) {
         rows.push((t!("gpu.label.note"), note));
     }
     let created = text(row, "createdAt");
@@ -1364,7 +1369,7 @@ fn resolve_catalog_start_plan(
         .get("hourlyCents")
         .and_then(Value::as_u64)
         .filter(|&c| c > 0)
-        .ok_or_else(|| CliError::new(Code::Failed, "the GPU catalogue did not include a price"))?;
+        .ok_or_else(|| CliError::new(Code::Failed, t!("gpu.error.missing_price")))?;
     let gpu_name = available_plan
         .get("displayName")
         .and_then(Value::as_str)
@@ -1408,7 +1413,10 @@ async fn ensure_account_ssh_key<B: GpuBackend>(backend: &B) -> Result<(), CliErr
             }
         }
         Err(ApiError::Unauthorized) => {
-            return Err(CliError::new(Code::NotSignedIn, "the session was refused"));
+            return Err(CliError::new(
+                Code::NotSignedIn,
+                t!("gpu.error.session_refused"),
+            ));
         }
         _ => {}
     }
@@ -1543,14 +1551,11 @@ where
     }
 
     if json {
-        let mut out = json!({
+        let out = json!({
             "replayed": reply.body.get("replayed").and_then(Value::as_bool).unwrap_or(false),
             "idempotencyKey": key,
             "instance": sanitize_instance_json(instance),
         });
-        if let Some(wf) = reply.body.get("workflowId").filter(|v| !v.is_null()) {
-            out["workflowId"] = wf.clone();
-        }
         crate::print_json(&out);
         return Ok(Outcome::Done(String::new()));
     }
@@ -1581,9 +1586,40 @@ async fn run_wait<B: GpuBackend>(
     poll_until_ready(backend, json, id, timeout_secs, None).await
 }
 
+fn has_ssh_target(row: &Value) -> bool {
+    !text(row, "sshHost").is_empty() || !text(row, "publicIp").is_empty()
+}
+
+fn wait_timeout_error(id: i64, status: &str, timeout_secs: u64, row: Option<&Value>) -> CliError {
+    let err = if status == "active" {
+        CliError::new(
+            Code::Failed,
+            t!("gpu.wait.timeout_ssh", id, seconds = timeout_secs),
+        )
+        .hint(t!("gpu.wait.timeout_ssh_hint", id))
+    } else {
+        CliError::new(
+            Code::Failed,
+            t!(
+                "gpu.wait.timeout",
+                id,
+                status = status_display_name(status),
+                seconds = timeout_secs
+            ),
+        )
+        .hint(t!("gpu.wait.timeout_hint", id))
+    };
+    if let Some(row) = row {
+        err.details(sanitize_instance_json(row))
+    } else {
+        err
+    }
+}
+
 fn announce_poll_progress(
     json: bool,
     id: i64,
+    status: &str,
     row: &Value,
     announced: &mut bool,
     announced_capacity: &mut bool,
@@ -1591,10 +1627,11 @@ fn announce_poll_progress(
     if json {
         return;
     }
-    if let Some(until) = row
-        .get("capacityWaitUntil")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+    if status == "provisioning"
+        && let Some(until) = row
+            .get("capacityWaitUntil")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
     {
         if !*announced_capacity {
             *announced_capacity = true;
@@ -1628,9 +1665,11 @@ async fn poll_until_ready<B: GpuBackend>(
     let mut transient_failures = 0u32;
     let mut announced = false;
     let mut announced_capacity = false;
+    let mut last_status = "provisioning".to_owned();
 
     if let Some(row) = initial_instance
         && text(row, "status") == "active"
+        && has_ssh_target(row)
     {
         return Ok(ready_outcome(json, row));
     }
@@ -1641,11 +1680,16 @@ async fn poll_until_ready<B: GpuBackend>(
                 transient_failures = 0;
                 if let Some(row) = api::instance(&reply, id) {
                     let status = text(row, "status");
+                    if !status.is_empty() {
+                        last_status.clear();
+                        last_status.push_str(status);
+                    }
                     match status {
-                        "active" => return Ok(ready_outcome(json, row)),
-                        "provisioning" => announce_poll_progress(
+                        "active" if has_ssh_target(row) => return Ok(ready_outcome(json, row)),
+                        "active" | "provisioning" => announce_poll_progress(
                             json,
                             id,
+                            status,
                             row,
                             &mut announced,
                             &mut announced_capacity,
@@ -1662,17 +1706,7 @@ async fn poll_until_ready<B: GpuBackend>(
                         _ => {}
                     }
                     if waited >= max_wait {
-                        return Err(CliError::new(
-                            Code::Failed,
-                            t!(
-                                "gpu.wait.timeout",
-                                id,
-                                status = status_display_name(status),
-                                seconds = timeout_secs
-                            ),
-                        )
-                        .hint(t!("gpu.wait.timeout_hint", id))
-                        .details(sanitize_instance_json(row)));
+                        return Err(wait_timeout_error(id, status, timeout_secs, Some(row)));
                     }
                 } else if initial_instance.is_none() || waited >= Duration::from_secs(60) {
                     return Err(CliError::new(Code::Failed, t!("gpu.show.not_found", id))
@@ -1695,16 +1729,7 @@ async fn poll_until_ready<B: GpuBackend>(
         };
         let pause = step.min(max_wait.saturating_sub(waited));
         if pause.is_zero() {
-            return Err(CliError::new(
-                Code::Failed,
-                t!(
-                    "gpu.wait.timeout",
-                    id,
-                    status = status_display_name("provisioning"),
-                    seconds = timeout_secs
-                ),
-            )
-            .hint(t!("gpu.wait.timeout_hint", id)));
+            return Err(wait_timeout_error(id, &last_status, timeout_secs, None));
         }
         backend.sleep(pause).await;
         waited += pause;
@@ -2039,6 +2064,25 @@ where
     Ok(Outcome::Done(out))
 }
 
+fn format_end_summary(id: i64, row: &Value) -> String {
+    let status = text(row, "status");
+    let gpu_name = tier_display_name(text(row, "tier"));
+    let region_name = region_display_name(text(row, "region"));
+    let charge_note = if status != "active" && !was_charged(row) {
+        t!("gpu.end.charged_provisioning")
+    } else {
+        t!("gpu.end.charged_active")
+    };
+    let rows = vec![
+        (t!("gpu.label.gpu"), gpu_name),
+        (t!("gpu.label.region"), region_name),
+        (t!("gpu.label.status"), status_display_name(status)),
+        (t!("gpu.label.note"), charge_note),
+        (t!("gpu.label.note"), t!("gpu.end.disk_note")),
+    ];
+    format!("{}\n{}", t!("gpu.end.heading", id), fields(&rows))
+}
+
 async fn run_end<B, ConfirmFn>(
     backend: &B,
     json: bool,
@@ -2084,20 +2128,7 @@ where
     let gpu_name = tier_display_name(text(row, "tier"));
     let region_name = region_display_name(text(row, "region"));
     if !json || !yes {
-        let charge_note = if status == "provisioning" && !was_charged(row) {
-            t!("gpu.end.charged_provisioning")
-        } else {
-            t!("gpu.end.charged_active")
-        };
-        let rows = vec![
-            (t!("gpu.label.gpu"), gpu_name.clone()),
-            (t!("gpu.label.region"), region_name.clone()),
-            (t!("gpu.label.status"), status_display_name(status)),
-            (t!("gpu.label.note"), charge_note),
-            (t!("gpu.label.note"), t!("gpu.end.disk_note")),
-        ];
-        let summary = format!("{}\n{}", t!("gpu.end.heading", id), fields(&rows));
-        crate::cli::interrupt::say(&summary);
+        crate::cli::interrupt::say(&format_end_summary(id, row));
     }
 
     confirm(yes, &t!("gpu.end.not_ended", id))?;
@@ -2745,5 +2776,130 @@ mod tests {
             "{ja_out}"
         );
         assert_eq!(backend.ends.lock().unwrap().as_slice(), &[101]);
+    }
+
+    #[test]
+    fn show_reports_failure_reasons_when_capacity_wait_until_remains_and_sanitizes_escapes() {
+        let mut prov = sample_instance("provisioning");
+        prov["capacityWaitUntil"] = json!("2026-12-18T11:30:00.000Z");
+        let prov_text = show_text(&prov);
+        assert!(
+            prov_text.contains("looking for free GPU capacity"),
+            "{prov_text}"
+        );
+
+        let mut no_cap = sample_instance("failed");
+        no_cap["spentEurCents"] = json!(0);
+        no_cap["terminalReason"] = json!("capacity_unavailable");
+        no_cap["capacityWaitUntil"] = json!("2026-12-18T11:30:00.000Z");
+        let no_cap_text = show_text(&no_cap);
+        assert!(
+            no_cap_text.contains("no GPU capacity was available in this region"),
+            "{no_cap_text}"
+        );
+        assert!(
+            !no_cap_text.contains("looking for free GPU capacity"),
+            "{no_cap_text}"
+        );
+
+        let mut uncharged = sample_instance("failed");
+        uncharged["spentEurCents"] = json!(0);
+        uncharged["activatedAt"] = Value::Null;
+        let uncharged_text = show_text(&uncharged);
+        assert!(
+            uncharged_text.contains("ended before becoming ready; nothing was charged"),
+            "{uncharged_text}"
+        );
+
+        let mut charged = sample_instance("failed");
+        charged["spentEurCents"] = json!(78);
+        let charged_text = show_text(&charged);
+        assert!(
+            charged_text
+                .contains("failed after becoming ready; the hour that had begun was charged"),
+            "{charged_text}"
+        );
+
+        let mut hostile = sample_instance("active");
+        hostile["sshHost"] = json!("erpc@\x1b[31m203.0.113.10\u{202e}");
+        let hostile_text = show_text(&hostile);
+        assert!(!hostile_text.contains('\x1b'), "{hostile_text:?}");
+        assert!(!hostile_text.contains('\u{202e}'), "{hostile_text:?}");
+    }
+
+    #[tokio::test]
+    async fn wait_keeps_polling_when_active_lacks_ssh_target_until_login_arrives() {
+        let backend = MockBackend::default();
+        let mut active_no_ip = sample_instance("active");
+        active_no_ip["sshHost"] = Value::Null;
+        active_no_ip["publicIp"] = Value::Null;
+        backend.status.lock().unwrap().push_back(Ok(json!({
+            "success": true,
+            "totalCount": 1,
+            "data": [active_no_ip.clone()],
+        })));
+        backend.status.lock().unwrap().push_back(Ok(json!({
+            "success": true,
+            "totalCount": 1,
+            "data": [sample_instance("active")],
+        })));
+        let plan = prepare(parse_gpu(&["wait", "101", "--timeout", "30"]), false).unwrap();
+        let out = match execute(&backend, false, plan, |_, _| Ok(())).await.unwrap() {
+            Outcome::Done(text) => text,
+            other => panic!("expected Done, got {other:?}"),
+        };
+        assert!(out.contains("ssh erpc@203.0.113.42"), "{out}");
+        assert!(!out.contains("ssh        -"), "{out}");
+        assert!(!backend.slept.lock().unwrap().is_empty());
+
+        for _ in 0..15 {
+            backend.status.lock().unwrap().push_back(Ok(json!({
+                "success": true,
+                "totalCount": 1,
+                "data": [active_no_ip.clone()],
+            })));
+        }
+        let timeout_plan = prepare(parse_gpu(&["wait", "101", "--timeout", "30"]), false).unwrap();
+        let err = execute(&backend, false, timeout_plan, |_, _| Ok(()))
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.contains("SSH address is still being assigned"),
+            "{}",
+            err.message
+        );
+        assert!(
+            !err.message.contains("not charged until active"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn end_summary_distinguishes_uncharged_from_charged_and_h200_normalizes() {
+        assert_eq!(normalize_tier("h200").unwrap(), "h200_141gb");
+        assert_eq!(normalize_tier("H200-141GB").unwrap(), "h200_141gb");
+
+        let mut prov = sample_instance("provisioning");
+        prov["spentEurCents"] = json!(0);
+        prov["activatedAt"] = Value::Null;
+        let prov_summary = format_end_summary(101, &prov);
+        assert!(prov_summary.contains("not active yet"), "{prov_summary}");
+
+        let mut stopping = sample_instance("stopping");
+        stopping["spentEurCents"] = json!(0);
+        stopping["activatedAt"] = Value::Null;
+        let stopping_summary = format_end_summary(101, &stopping);
+        assert!(
+            stopping_summary.contains("not active yet"),
+            "{stopping_summary}"
+        );
+
+        let active = sample_instance("active");
+        let active_summary = format_end_summary(101, &active);
+        assert!(
+            active_summary.contains("the current hour is already paid and is not refunded"),
+            "{active_summary}"
+        );
     }
 }
