@@ -1,0 +1,162 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+# Сообщения `erpc gpu`.
+
+[region]
+europe = "Europe (Нидерланды)"
+us = "US (Айова)"
+tokyo = "Asia (Токио)"
+
+[model]
+spot = "Spot"
+on_demand = "On-Demand"
+
+[status]
+provisioning = "подготовка"
+active = "активен"
+stopping = "остановка"
+terminated = "завершён"
+preempted = "отозван (Spot)"
+failed = "ошибка"
+
+[duration]
+hours = "{h} ч"
+minutes = "{m} мин"
+hours_minutes = "{h} ч {m} мин"
+
+[label]
+id = "id"
+gpu = "gpu"
+tier = "код"
+region = "регион"
+model = "режим"
+status = "статус"
+price = "цена"
+auto_end = "автозавершение"
+remaining = "осталось"
+extendable_until = "продление до"
+budget_cap = "лимит бюджета"
+spent_cap = "израсходовано / лимит"
+credit_balance = "баланс кредитов"
+ssh = "ssh"
+python = "python"
+created_at = "создан"
+activated_at = "готов с"
+terminated_at = "завершён в"
+note = "примечание"
+
+[table]
+tier = "TIER"
+gpu = "GPU"
+region = "РЕГИОН"
+model = "РЕЖИМ"
+price = "ЦЕНА"
+availability = "ДОСТУПНОСТЬ"
+available = "доступно"
+coming_soon = "скоро"
+id = "ID"
+status = "СТАТУС"
+remaining = "ОСТАЛОСЬ"
+spent_cap = "РАСХОД / ЛИМИТ"
+ssh = "SSH"
+
+[catalog]
+empty = "Сейчас нет доступных тарифов GPU."
+footer = "Диапазон автозавершения: от {min} до {max} · Образ по умолчанию: {preset}"
+per_hour = "{rate}/ч"
+
+[list]
+empty_live = "Нет активных или подготавливаемых инстансов GPU.\n  Запустите инстанс командой `erpc gpu start` или посмотрите цены командой `erpc gpu catalog`."
+empty_live_with_ended = "Нет активных или подготавливаемых инстансов GPU (завершённых: {ended}; `erpc gpu list --all` покажет все).\n  Запустите инстанс командой `erpc gpu start` или посмотрите цены командой `erpc gpu catalog`."
+empty_all = "В этом аккаунте нет инстансов GPU.\n  Запустите инстанс командой `erpc gpu start` или посмотрите цены командой `erpc gpu catalog`."
+
+[show]
+not_found = "в этом аккаунте нет инстанса GPU {id}"
+hint_list = "команда `erpc gpu list --all` покажет все инстансы GPU этого аккаунта"
+capacity_wait = "поиск свободного GPU в этом регионе до {until} (ожидание не оплачивается)"
+no_capacity = "в этом регионе не нашлось свободного GPU; средства не списывались"
+failed_uncharged = "завершился до готовности; средства не списывались"
+failed_charged = "завершился с ошибкой после готовности; начавшийся час был оплачен"
+
+[start]
+heading = "Запустить инстанс ERPC GPU:"
+price_line = "{hourly} в час из кредитов ERPC (списание авансом за каждый полный час с момента готовности SSH)"
+auto_end_line = "{time} (отсчёт с момента приёма запроса)"
+budget_line = "{budget} (остановится перед часом, оплата которого превысит этот лимит)"
+spot_note = "Spot: ниже цена, но инстанс может быть досрочно отозван без возобновления"
+disk_note = "загрузочный диск безвозвратно удаляется при завершении; скопируйте результаты заранее"
+not_started = "инстанс GPU не был запущен"
+unavailable = "{gpu} ({model}) сейчас недоступен для запуска в регионе {region}"
+unavailable_try = "доступно для {tier}: {options}"
+unavailable_hint = "выполните `erpc gpu catalog`, чтобы посмотреть доступные конфигурации и регионы"
+budget_below_hour = "--budget {budget} меньше стоимости одного часа {gpu} ({hourly})"
+ssh_none = "в аккаунте не зарегистрирован публичный SSH-ключ; инстанс GPU не был запущен"
+ssh_incompatible = "среди зарегистрированных публичных SSH-ключей нет поддерживаемого типа OpenSSH (ssh-ed25519, ecdsa-sha2-nistp256/384/521 или ssh-rsa); инстанс GPU не был запущен"
+ssh_hint = "зарегистрируйте публичный ключ OpenSSH на {url} и повторите `erpc gpu start`"
+started = "Запущен инстанс GPU {id} ({gpu}, {model}, {region}).\n  статус          {status}\n  автозавершение  {expires_at}\n  лимит бюджета   {budget}\n\nЧтобы дождаться готовности SSH, выполните `erpc gpu wait {id}` или проверьте `erpc gpu show {id}`."
+maybe_started = "явный отказ не получен ({reason}); инстанс GPU мог быть запущен"
+maybe_started_hint = "сначала проверьте `erpc gpu list` или безопасно повторите с `--idempotency-key {key}`"
+
+[wait]
+waiting = "Ожидание готовности SSH для GPU {id} ({gpu}, {region})…"
+waiting_capacity = "Поиск свободного GPU для инстанса {id} в регионе {region} (до {until})…"
+ready = "Инстанс GPU {id} активен и готов к подключению по SSH (начинается почасовая оплата).\n  ssh             {ssh}\n  python          /opt/erpc-ml/.venv/bin/python\n  автозавершение  {expires_at}\n  лимит бюджета   {budget}\n\nПримечание: загрузочный диск удаляется при завершении; заранее скопируйте результаты (например, через `scp` или `erpc storage put`)."
+no_capacity = "Инстанс GPU {id} не запустился: в регионе {region} нет свободных ресурсов {gpu} ({model}). Средства не списывались."
+no_capacity_spot_hint = "повторите попытку чуть позже, выберите другой регион или укажите --on-demand"
+no_capacity_od_hint = "повторите попытку чуть позже или выберите другой регион (`erpc gpu catalog`)"
+preempted = "Инстанс GPU {id} был отозван (статус: preempted)."
+terminated = "Инстанс GPU {id} уже завершён (статус: terminated)."
+failed_uncharged = "Инстанс GPU {id} завершился с ошибкой до готовности. Средства не списывались."
+failed_charged = "Инстанс GPU {id} завершился с ошибкой после готовности; начавшийся час был оплачен."
+timeout = "Инстанс GPU {id} всё ещё в статусе {status} спустя {seconds} с (до готовности оплата не взимается)."
+timeout_hint = "продолжите ожидание командой `erpc gpu wait {id}` или отмените запуск до начала оплаты командой `erpc gpu end {id}`"
+timeout_ssh = "Инстанс GPU {id} активен спустя {seconds} с, адрес SSH ещё назначается."
+timeout_ssh_hint = "продолжите ожидание командой `erpc gpu wait {id}` или проверьте `erpc gpu show {id}`"
+
+[extend]
+heading = "Продлить работу инстанса GPU {id}:"
+add_line = "+{time}"
+clamped_add_line = "+{clamped} (ограничено потолком продления вместо +{asked})"
+ends_now_line = "{expires_at}"
+budget_keep = "{budget}"
+budget_raise = "{from} -> {to} (увеличено для покрытия продлённого времени)"
+not_extended = "инстанс GPU {id} не был продлён"
+not_extendable = "инстанс GPU {id} имеет статус {status}: продлить можно только подготавливаемый или активный GPU"
+ceiling_reached = "инстанс GPU {id} уже достиг предела продления (+2 ч сверх исходного времени, максимум 24 ч)"
+budget_lowered = "--budget {to} не может быть ниже текущего лимита бюджета ({from})"
+budget_needed_with_yes = "для продления инстанса GPU {id} на {time} необходимо увеличить лимит бюджета с {from} минимум до {needed}"
+budget_needed_hint = "запустите без --yes для проверки и подтверждения или укажите `--budget {needed_plain}`"
+done = "Инстанс GPU {id} продлён на {added}.\n  автозавершение  {expires_at}\n  лимит бюджета   {budget}"
+signal_deferred = "примечание: новое время автозавершения сохранено и синхронизируется с таймером остановки в фоновом режиме."
+maybe_extended = "явный отказ не получен ({reason}); продление могло примениться"
+maybe_extended_hint = "проверьте `erpc gpu show {id}` перед повторным продлением"
+
+[end]
+heading = "Завершить инстанс GPU {id}:"
+charged_active = "текущий начавшийся час уже оплачен и не возвращается; следующие часы оплачиваться не будут"
+charged_provisioning = "ещё не активен (если он не станет активным до удаления, средства списаны не будут)"
+disk_note = "загрузочный диск будет безвозвратно удалён без возможности возобновления"
+not_ended = "инстанс GPU {id} не был завершён"
+already_ended = "инстанс GPU {id} уже завершён (статус: {status}); ничего не изменилось"
+not_endable = "инстанс GPU {id} нельзя завершить в статусе {status}"
+done = "Завершается инстанс GPU {id} ({gpu}, {region}). Начисление остановлено, загрузочный диск удаляется."
+maybe_ended = "явный отказ не получен ({reason}); завершение уже могло начаться"
+maybe_ended_hint = "проверьте `erpc gpu show {id}` или выполните `erpc gpu end {id}` ещё раз"
+
+[error]
+bad_id = "идентификатор инстанса GPU должен быть положительным целым числом (получено {id})"
+bad_tier = "неизвестная или некорректная конфигурация GPU '{tier}' (ожидается l4_24gb / l4, a100_40gb / a100, h100_80gb / h100 или h200_141gb / h200)"
+bad_region = "неизвестный или некорректный регион GPU '{region}' (ожидается europe, us или tokyo)"
+bad_duration = "не удалось разобрать длительность '{input}' (укажите минуты, например 60, или единицы вроде 30m, 2h, 1h30m)"
+duration_range = "длительность автозавершения равна {minutes} мин: ERPC GPU принимает от {min} до {max} мин (от 30m до 24h)"
+extend_range = "дополнительное время равно {minutes} мин: укажите от 1 до {max} мин (например, 30m, 1h или 2h)"
+bad_budget = "не удалось разобрать бюджет в EUR '{input}' (укажите положительную сумму в EUR не более чем с 2 знаками после точки, например 5 или 2.50)"
+bad_idempotency_key = "--idempotency-key должен содержать от 1 до 128 ASCII-букв, цифр или символов '.', '_', '-'"
+payment_auth_hint = "пройдите платёжную авторизацию на {url} и повторите попытку"
+credit_hint = "пополните кредиты ERPC через `erpc ai` / `erpc wallet` или на {url}"
+support_hint = "если ошибка повторяется, обратитесь в поддержку ERPC на {url}"
+session_refused = "сессия была отклонена"
+http_refused = "user-api отклонил запрос с кодом HTTP {status}"
+budget_cap_exceeded_hint = "укажите `--budget <EUR>`, чтобы поднять лимит бюджета вместе с продлением"
+missing_price = "в каталоге GPU не указана цена"

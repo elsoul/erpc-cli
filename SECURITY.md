@@ -445,7 +445,10 @@ ERPC's documentation (`read_skill`), asks the person to choose
 - **A new VPS's or GPU's address reaches the model.** `wait_until_ready`
   returns the VPS's or GPU's state and, once it is ready, its IP and login
   user (never a password; a GPU has none and takes the SSH keys registered
-  on the account, which erpc neither reads nor sets). `secure_vps` returns the server as `user@ip`, its host key
+  on the account, which `erpc ai` neither reads nor sets; `erpc gpu start`
+  reads `GET /v3/billing/user-ssh` locally to check that at least one
+  compatible OpenSSH public key is registered before asking confirmation, and
+  never sets or prints the keys). `secure_vps` returns the server as `user@ip`, its host key
   fingerprint and the user's own public address; `restrict_ssh` returns
   the addresses SSH is allowed from, the user's included.
 - **`run_command`** runs a command on the user's own computer, and **what it

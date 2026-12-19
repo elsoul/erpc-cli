@@ -12,6 +12,19 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Added
+
+- `erpc gpu catalog`, `list`, `show`, `start`, `wait`, `extend` and `end`:
+  manage hourly NVIDIA GPU instances directly from the command line and scripts
+  (`--json`, and localized help and messages in `en`, `ja`, `zh` and `ru`).
+  `start` validates duration (`30m` to `24h`) and EUR budget arguments before
+  reading the session, checks catalogue availability and compatible registered
+  OpenSSH public keys before asking confirmation, supports `--idempotency-key`
+  for safe retries after an interrupted request, and with `--wait` polls until
+  SSH is ready. `extend` clamps runtime against the 24-hour / +2-hour ceiling
+  and refuses to raise the budget cap under `--yes` unless `--budget` is given
+  explicitly.
+
 ## [0.1.0-rc.17] - 2026-12-17
 
 ### Fixed

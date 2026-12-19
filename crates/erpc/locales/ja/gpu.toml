@@ -1,0 +1,162 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+# `erpc gpu` のメッセージ。
+
+[region]
+europe = "Europe（オランダ）"
+us = "US（アイオワ）"
+tokyo = "Asia（東京）"
+
+[model]
+spot = "Spot"
+on_demand = "On-Demand"
+
+[status]
+provisioning = "準備中"
+active = "稼働中"
+stopping = "停止処理中"
+terminated = "終了済み"
+preempted = "回収で終了（Spot）"
+failed = "失敗"
+
+[duration]
+hours = "{h} 時間"
+minutes = "{m} 分"
+hours_minutes = "{h} 時間 {m} 分"
+
+[label]
+id = "ID"
+gpu = "GPU"
+tier = "構成コード"
+region = "リージョン"
+model = "提供形態"
+status = "状態"
+price = "料金"
+auto_end = "自動終了"
+remaining = "残り時間"
+extendable_until = "延長上限"
+budget_cap = "予算上限"
+spent_cap = "利用額 / 上限"
+credit_balance = "クレジット残高"
+ssh = "SSH"
+python = "Python"
+created_at = "受付時刻"
+activated_at = "稼働開始"
+terminated_at = "終了時刻"
+note = "注意"
+
+[table]
+tier = "TIER"
+gpu = "GPU"
+region = "リージョン"
+model = "形態"
+price = "時間単価"
+availability = "提供状況"
+available = "利用可能"
+coming_soon = "順次公開"
+id = "ID"
+status = "状態"
+remaining = "残り時間"
+spent_cap = "利用額 / 上限"
+ssh = "SSH"
+
+[catalog]
+empty = "現在表示できる GPU プランがありません。"
+footer = "自動終了タイマー範囲: {min}〜{max} ・ 標準イメージ: {preset}"
+per_hour = "{rate}/h"
+
+[list]
+empty_live = "準備中または稼働中の GPU インスタンスはありません。\n  `erpc gpu start` で開始するか、`erpc gpu catalog` で料金を確認してください。"
+empty_live_with_ended = "準備中または稼働中の GPU インスタンスはありません（終了済み {ended} 件。`erpc gpu list --all` ですべて表示します）。\n  `erpc gpu start` で開始するか、`erpc gpu catalog` で料金を確認してください。"
+empty_all = "このアカウントに GPU インスタンスはありません。\n  `erpc gpu start` で開始するか、`erpc gpu catalog` で料金を確認してください。"
+
+[show]
+not_found = "このアカウントに GPU インスタンス {id} はありません"
+hint_list = "`erpc gpu list --all` でアカウントの全 GPU インスタンスを確認できます"
+capacity_wait = "{until} までこのリージョンで空いている GPU を探しています（待機中は課金されません）"
+no_capacity = "このリージョンに空いている GPU がなく、起動しませんでした（課金は発生していません）"
+failed_uncharged = "稼働開始前に終了しました（課金は発生していません）"
+failed_charged = "稼働開始後に失敗で終了しました（開始済みの 1 時間分は課金されています）"
+
+[start]
+heading = "ERPC GPU インスタンスを開始します:"
+price_line = "1 時間あたり {hourly}（ERPC クレジットから支払い。SSH 接続可能になった時点から 1 時間単位の前払い）"
+auto_end_line = "{time}（受付時点からカウント開始）"
+budget_line = "{budget}（次の 1 時間分でこの上限を超える前に自動終了）"
+spot_note = "Spot: 単価が安い代わりに、途中で回収されて終了することがあります（再開不可）"
+disk_note = "終了すると起動ディスクは完全に削除されます。必要なデータは終了前に退避してください"
+not_started = "GPU インスタンスは開始されませんでした"
+unavailable = "{region} では {gpu}（{model}）は現在起動できません"
+unavailable_try = "{tier} で利用可能な組み合わせ: {options}"
+unavailable_hint = "`erpc gpu catalog` で利用可能な GPU 構成とリージョンを確認してください"
+budget_below_hour = "--budget {budget} が {gpu} の 1 時間分（{hourly}）を下回っています"
+ssh_none = "アカウントに SSH 公開鍵が登録されていないため、GPU インスタンスは開始されませんでした"
+ssh_incompatible = "登録済みの SSH 公開鍵に ERPC GPU 対応形式（ssh-ed25519、ecdsa-sha2-nistp256/384/521、ssh-rsa）がないため、開始されませんでした"
+ssh_hint = "{url} で OpenSSH 公開鍵を登録してから、もう一度 `erpc gpu start` を実行してください"
+started = "GPU インスタンス {id}（{gpu}、{model}、{region}）を開始しました。\n  状態       {status}\n  自動終了   {expires_at}\n  予算上限   {budget}\n\nSSH 接続可能になるまで待つには `erpc gpu wait {id}`、状態確認は `erpc gpu show {id}` を実行してください。"
+maybe_started = "明確な拒否応答が返りませんでした（{reason}）。GPU インスタンスが開始された可能性があります"
+maybe_started_hint = "先に `erpc gpu list` を確認するか、`--idempotency-key {key}` を付けて安全に再試行してください"
+
+[wait]
+waiting = "GPU {id}（{gpu}、{region}）の SSH 接続準備が整うのを待っています…"
+waiting_capacity = "{region} で GPU {id} の空きを探しています（{until} まで）…"
+ready = "GPU インスタンス {id} が稼働中になり、SSH 接続可能になりました（ここから課金が始まります）。\n  SSH        {ssh}\n  Python     /opt/erpc-ml/.venv/bin/python\n  自動終了   {expires_at}\n  予算上限   {budget}\n\n注意: 終了すると起動ディスクは削除されます。成果物は終了前に `scp` や `erpc storage put` などで退避してください。"
+no_capacity = "GPU インスタンス {id} は起動できませんでした: {region} に {gpu}（{model}）の空きがありませんでした。課金は発生していません。"
+no_capacity_spot_hint = "少し時間をおいて再試行するか、別のリージョンまたは --on-demand を検討してください"
+no_capacity_od_hint = "少し時間をおいて再試行するか、別のリージョン（`erpc gpu catalog`）を選んでください"
+preempted = "GPU インスタンス {id} は Spot 回収により終了しました（状態: preempted）。"
+terminated = "GPU インスタンス {id} はすでに終了しています（状態: terminated）。"
+failed_uncharged = "GPU インスタンス {id} は稼働開始前に失敗しました。課金は発生していません。"
+failed_charged = "GPU インスタンス {id} は稼働開始後に失敗しました（開始済みの 1 時間分は課金されています）。"
+timeout = "GPU インスタンス {id} は {seconds} 秒経過後も {status} のままです（稼働中になるまで課金されません）。"
+timeout_hint = "`erpc gpu wait {id}` で待機を続けるか、課金開始前にキャンセルする場合は `erpc gpu end {id}` を実行してください"
+timeout_ssh = "GPU インスタンス {id} は {seconds} 秒経過時点で稼働中になり、SSH 接続先を割り当て中です。"
+timeout_ssh_hint = "`erpc gpu wait {id}` で待機を続けるか、`erpc gpu show {id}` で確認してください"
+
+[extend]
+heading = "GPU インスタンス {id} の稼働時間を延長します:"
+add_line = "+{time}"
+clamped_add_line = "+{clamped}（延長上限により +{asked} から調整）"
+ends_now_line = "{expires_at}"
+budget_keep = "{budget}"
+budget_raise = "{from} -> {to}（延長後の時間分に合わせて引き上げ）"
+not_extended = "GPU インスタンス {id} は延長されませんでした"
+not_extendable = "GPU インスタンス {id} は {status} のため延長できません（準備中または稼働中のみ延長可能）"
+ceiling_reached = "GPU インスタンス {id} はすでに延長上限（初期設定から最大 +2 時間・通算 24 時間）に達しています"
+budget_lowered = "--budget {to} は現在の予算上限（{from}）より低くできません"
+budget_needed_with_yes = "GPU インスタンス {id} を {time} 延長するには、予算上限を {from} から少なくとも {needed} へ引き上げる必要があります"
+budget_needed_hint = "--yes を外して内容を確認のうえ承認するか、`--budget {needed_plain}` を指定してください"
+done = "GPU インスタンス {id} の稼働時間を {added} 延長しました。\n  自動終了   {expires_at}\n  予算上限   {budget}"
+signal_deferred = "注意: 新しい自動終了時刻は保存され、バックグラウンドで終了タイマーへ同期されています。"
+maybe_extended = "明確な拒否応答が返りませんでした（{reason}）。延長が反映された可能性があります"
+maybe_extended_hint = "再度延長する前に `erpc gpu show {id}` で状態を確認してください"
+
+[end]
+heading = "GPU インスタンス {id} を終了します:"
+charged_active = "開始済みの現在の 1 時間分は支払い済みで返金されません（以降の時間は課金されません）"
+charged_provisioning = "まだ稼働開始前です（停止完了までに稼働開始しなければ課金は発生しません）"
+disk_note = "起動ディスクは完全に削除され、再開することはできません"
+not_ended = "GPU インスタンス {id} は終了されませんでした"
+already_ended = "GPU インスタンス {id} はすでに終了しています（状態: {status}）。変更はありません"
+not_endable = "GPU インスタンス {id} は状態 {status} のため終了操作を行えません"
+done = "GPU インスタンス {id}（{gpu}、{region}）を終了しています。課金は停止し、起動ディスクを削除しています。"
+maybe_ended = "明確な拒否応答が返りませんでした（{reason}）。終了処理がすでに始まっている可能性があります"
+maybe_ended_hint = "`erpc gpu show {id}` を確認するか、もう一度 `erpc gpu end {id}` を実行してください"
+
+[error]
+bad_id = "GPU インスタンス ID は正の整数を指定してください（指定値: {id}）"
+bad_tier = "不明または無効な GPU 構成 '{tier}' です（l4_24gb / l4、a100_40gb / a100、h100_80gb / h100、h200_141gb / h200 のいずれかを指定してください）"
+bad_region = "不明または無効な GPU リージョン '{region}' です（europe、us、tokyo のいずれかを指定してください）"
+bad_duration = "時間 '{input}' を解釈できませんでした（60 のような分数、または 30m、2h、1h30m の形式で指定してください）"
+duration_range = "自動終了時間は {minutes} 分です: ERPC GPU は {min}〜{max} 分（30m〜24h）の範囲で指定してください"
+extend_range = "延長時間は {minutes} 分です: 1〜{max} 分（例: 30m、1h、2h）の範囲で指定してください"
+bad_budget = "EUR 予算上限 '{input}' を解釈できませんでした（5 や 2.50 のように小数第 2 位までの正の EUR 金額を指定してください）"
+bad_idempotency_key = "--idempotency-key は 1〜128 文字の ASCII 英数字または '.'、'_'、'-' で指定してください"
+payment_auth_hint = "{url} で支払い認証を完了してから再試行してください"
+credit_hint = "`erpc ai` / `erpc wallet`、または {url} から ERPC クレジットを追加してください"
+support_hint = "解消しない場合は {url} から ERPC サポートへお問い合わせください"
+session_refused = "セッションが拒否されました"
+http_refused = "user-api が HTTP {status} でリクエストを拒否しました"
+budget_cap_exceeded_hint = "この延長とあわせて予算上限を引き上げるには `--budget <EUR>` を指定してください"
+missing_price = "GPU カタログに料金が含まれていませんでした"

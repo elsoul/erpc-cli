@@ -1,0 +1,162 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+# Messages for `erpc gpu`.
+
+[region]
+europe = "Europe (Netherlands)"
+us = "US (Iowa)"
+tokyo = "Asia (Tokyo)"
+
+[model]
+spot = "Spot"
+on_demand = "On-Demand"
+
+[status]
+provisioning = "provisioning"
+active = "active"
+stopping = "stopping"
+terminated = "terminated"
+preempted = "reclaimed (Spot)"
+failed = "failed"
+
+[duration]
+hours = "{h} h"
+minutes = "{m} min"
+hours_minutes = "{h} h {m} min"
+
+[label]
+id = "id"
+gpu = "gpu"
+tier = "tier"
+region = "region"
+model = "model"
+status = "status"
+price = "price"
+auto_end = "auto-end"
+remaining = "remaining"
+extendable_until = "extendable until"
+budget_cap = "budget cap"
+spent_cap = "spent / cap"
+credit_balance = "credit balance"
+ssh = "ssh"
+python = "python"
+created_at = "created"
+activated_at = "ready at"
+terminated_at = "ended at"
+note = "note"
+
+[table]
+tier = "TIER"
+gpu = "GPU"
+region = "REGION"
+model = "MODEL"
+price = "PRICE"
+availability = "AVAILABILITY"
+available = "available"
+coming_soon = "coming soon"
+id = "ID"
+status = "STATUS"
+remaining = "REMAINING"
+spent_cap = "SPENT / CAP"
+ssh = "SSH"
+
+[catalog]
+empty = "No GPU plans are listed right now."
+footer = "Auto-end range: {min} to {max} · Default image: {preset}"
+per_hour = "{rate}/h"
+
+[list]
+empty_live = "No active or provisioning GPU instances.\n  Start one with `erpc gpu start`, or see prices with `erpc gpu catalog`."
+empty_live_with_ended = "No active or provisioning GPU instances ({ended} ended; `erpc gpu list --all` shows all).\n  Start one with `erpc gpu start`, or see prices with `erpc gpu catalog`."
+empty_all = "No GPU instances in this account.\n  Start one with `erpc gpu start`, or see prices with `erpc gpu catalog`."
+
+[show]
+not_found = "this account has no GPU instance {id}"
+hint_list = "`erpc gpu list --all` shows every GPU instance on this account"
+capacity_wait = "looking for free GPU capacity in this region until {until} (not charged while waiting)"
+no_capacity = "no GPU capacity was available in this region; nothing was charged"
+failed_uncharged = "ended before becoming ready; nothing was charged"
+failed_charged = "failed after becoming ready; the hour that had begun was charged"
+
+[start]
+heading = "Start an ERPC GPU instance:"
+price_line = "{hourly} per hour from ERPC Credit (charged whole hours in advance once SSH is ready)"
+auto_end_line = "{time} (timer starts when accepted)"
+budget_line = "{budget} (stops before an hour that would exceed this cap)"
+spot_note = "Spot: lower price, can be reclaimed early without resume"
+disk_note = "boot disk is permanently deleted when the instance ends; copy results off first"
+not_started = "no GPU instance was started"
+unavailable = "{gpu} ({model}) is not available for launch in {region}"
+unavailable_try = "available for {tier}: {options}"
+unavailable_hint = "run `erpc gpu catalog` to see available GPU configurations and regions"
+budget_below_hour = "--budget {budget} is less than one hour of {gpu} ({hourly})"
+ssh_none = "no SSH public key is registered on your account; no GPU instance was started"
+ssh_incompatible = "none of your registered SSH public keys use a supported OpenSSH type (ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa); no GPU instance was started"
+ssh_hint = "register an OpenSSH public key at {url}, then run `erpc gpu start` again"
+started = "Started GPU instance {id} ({gpu}, {model}, {region}).\n  status     {status}\n  auto-end   {expires_at}\n  budget     {budget}\n\nWait until SSH is ready with `erpc gpu wait {id}`, or check `erpc gpu show {id}`."
+maybe_started = "no GPU refusal came back ({reason}); a GPU instance may have been started"
+maybe_started_hint = "check `erpc gpu list` first, or retry safely with `--idempotency-key {key}`"
+
+[wait]
+waiting = "Waiting for GPU {id} ({gpu}, {region}) to become ready for SSH…"
+waiting_capacity = "Looking for free GPU capacity for GPU {id} in {region} (until {until})…"
+ready = "GPU instance {id} is active and ready for SSH (billing starts now).\n  ssh        {ssh}\n  python     /opt/erpc-ml/.venv/bin/python\n  auto-end   {expires_at}\n  budget     {budget}\n\nNote: its boot disk is deleted when it ends; copy outputs off first (for example with `scp` or `erpc storage put`)."
+no_capacity = "GPU instance {id} did not start: no {gpu} ({model}) capacity was available in {region}. Nothing was charged."
+no_capacity_spot_hint = "try again shortly, pick another region, or pass --on-demand"
+no_capacity_od_hint = "try again shortly or pick another region (`erpc gpu catalog`)"
+preempted = "GPU instance {id} was reclaimed before or while running (status: preempted)."
+terminated = "GPU instance {id} has already ended (status: terminated)."
+failed_uncharged = "GPU instance {id} failed before becoming ready. Nothing was charged."
+failed_charged = "GPU instance {id} failed after becoming ready; an hour that had begun was charged."
+timeout = "GPU instance {id} is still {status} after {seconds} seconds (not charged until active)."
+timeout_hint = "keep waiting with `erpc gpu wait {id}`, or cancel it before billing starts with `erpc gpu end {id}`"
+timeout_ssh = "GPU instance {id} is active after {seconds} seconds, and its SSH address is still being assigned."
+timeout_ssh_hint = "keep waiting with `erpc gpu wait {id}`, or check `erpc gpu show {id}`"
+
+[extend]
+heading = "Extend GPU instance {id}:"
+add_line = "+{time}"
+clamped_add_line = "+{clamped} (clamped from +{asked} by the extension ceiling)"
+ends_now_line = "{expires_at}"
+budget_keep = "{budget}"
+budget_raise = "{from} -> {to} (raised to cover extended hours)"
+not_extended = "GPU instance {id} was not extended"
+not_extendable = "GPU instance {id} is {status}: only a provisioning or active GPU can be extended"
+ceiling_reached = "GPU instance {id} has already reached its extension ceiling (+2 h past initial duration, max 24 h)"
+budget_lowered = "--budget {to} cannot be lower than the current budget cap ({from})"
+budget_needed_with_yes = "extending GPU instance {id} by {time} requires raising the budget cap from {from} to at least {needed}"
+budget_needed_hint = "run without --yes to review and confirm, or pass `--budget {needed_plain}`"
+done = "Extended GPU instance {id} by {added}.\n  auto-end   {expires_at}\n  budget     {budget}"
+signal_deferred = "note: the new auto-end time is saved and syncing to the shutdown timer in the background."
+maybe_extended = "the request did not return a clear refusal ({reason}); the extension may have been applied"
+maybe_extended_hint = "check `erpc gpu show {id}` before extending again"
+
+[end]
+heading = "End GPU instance {id}:"
+charged_active = "the current hour is already paid and is not refunded; future hours will not be charged"
+charged_provisioning = "not active yet (if it has not become active before teardown, nothing is charged)"
+disk_note = "its boot disk will be permanently deleted and cannot be resumed"
+not_ended = "GPU instance {id} was not ended"
+already_ended = "GPU instance {id} has already ended (status: {status}); nothing was changed"
+not_endable = "GPU instance {id} cannot be ended in status {status}"
+done = "Ending GPU instance {id} ({gpu}, {region}). Billing has stopped and its boot disk is being deleted."
+maybe_ended = "the request did not return a clear refusal ({reason}); termination may already be under way"
+maybe_ended_hint = "check `erpc gpu show {id}`, or run `erpc gpu end {id}` again"
+
+[error]
+bad_id = "GPU instance id must be a positive whole number (got {id})"
+bad_tier = "unknown or invalid GPU tier '{tier}' (expected l4_24gb / l4, a100_40gb / a100, h100_80gb / h100, or h200_141gb / h200)"
+bad_region = "unknown or invalid GPU region '{region}' (expected europe, us or tokyo)"
+bad_duration = "could not parse duration '{input}' (use minutes such as 60, or units such as 30m, 2h, 1h30m)"
+duration_range = "auto-end duration is {minutes} minutes: ERPC GPU accepts {min} to {max} minutes (30m to 24h)"
+extend_range = "additional duration is {minutes} minutes: pass 1 to {max} minutes (for example 30m, 1h or 2h)"
+bad_budget = "could not parse EUR budget '{input}' (use a positive EUR amount with up to 2 decimal places, such as 5 or 2.50)"
+bad_idempotency_key = "--idempotency-key must be 1 to 128 ASCII letters, digits, '.', '_' or '-'"
+payment_auth_hint = "complete payment authentication once at {url}, then try again"
+credit_hint = "add ERPC Credit with `erpc ai` / `erpc wallet`, or at {url}"
+support_hint = "if this persists, contact ERPC support at {url}"
+session_refused = "the session was refused"
+http_refused = "user-api refused the request with HTTP {status}"
+budget_cap_exceeded_hint = "pass --budget <EUR> to raise the budget cap with this extension"
+missing_price = "the GPU catalogue did not include a price"

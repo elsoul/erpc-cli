@@ -1,0 +1,162 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+# `erpc gpu` 的消息。
+
+[region]
+europe = "Europe（荷兰）"
+us = "US（爱荷华）"
+tokyo = "Asia（东京）"
+
+[model]
+spot = "Spot"
+on_demand = "On-Demand"
+
+[status]
+provisioning = "准备中"
+active = "运行中"
+stopping = "正在停止"
+terminated = "已结束"
+preempted = "已回收（Spot）"
+failed = "失败"
+
+[duration]
+hours = "{h} 小时"
+minutes = "{m} 分钟"
+hours_minutes = "{h} 小时 {m} 分钟"
+
+[label]
+id = "ID"
+gpu = "GPU"
+tier = "规格代码"
+region = "区域"
+model = "计费模式"
+status = "状态"
+price = "价格"
+auto_end = "自动结束"
+remaining = "剩余时间"
+extendable_until = "可延长上限"
+budget_cap = "预算上限"
+spent_cap = "已用 / 上限"
+credit_balance = "积分余额"
+ssh = "SSH"
+python = "Python"
+created_at = "创建时间"
+activated_at = "就绪时间"
+terminated_at = "结束时间"
+note = "注意"
+
+[table]
+tier = "TIER"
+gpu = "GPU"
+region = "区域"
+model = "模式"
+price = "小时单价"
+availability = "可用性"
+available = "可用"
+coming_soon = "即将推出"
+id = "ID"
+status = "状态"
+remaining = "剩余时间"
+spent_cap = "已用 / 上限"
+ssh = "SSH"
+
+[catalog]
+empty = "当前没有可用的 GPU 套餐。"
+footer = "自动结束范围: {min} 至 {max} · 默认镜像: {preset}"
+per_hour = "{rate}/h"
+
+[list]
+empty_live = "当前没有运行中或准备中的 GPU 实例。\n  使用 `erpc gpu start` 开通实例，或使用 `erpc gpu catalog` 查看价格。"
+empty_live_with_ended = "当前没有运行中或准备中的 GPU 实例（另有 {ended} 个已结束实例，运行 `erpc gpu list --all` 查看全部）。\n  使用 `erpc gpu start` 开通实例，或使用 `erpc gpu catalog` 查看价格。"
+empty_all = "此账户下没有 GPU 实例。\n  使用 `erpc gpu start` 开通实例，或使用 `erpc gpu catalog` 查看价格。"
+
+[show]
+not_found = "此账户下没有 GPU 实例 {id}"
+hint_list = "运行 `erpc gpu list --all` 查看此账户的全部 GPU 实例"
+capacity_wait = "正在此区域寻找空闲 GPU 容量，直至 {until}（等待期间不计费）"
+no_capacity = "此区域暂无空闲 GPU 容量，未产生任何费用"
+failed_uncharged = "在就绪前已结束，未产生任何费用"
+failed_charged = "就绪后发生故障结束，已开始的 1 小时已计费"
+
+[start]
+heading = "开通 ERPC GPU 实例:"
+price_line = "每小时 {hourly}，从 ERPC 积分扣除（SSH 就绪后按整小时预付计费）"
+auto_end_line = "{time}（自受理起开始计时）"
+budget_line = "{budget}（在进入会超出此上限的下一小时前自动结束）"
+spot_note = "Spot：单价更低，但可能被提前回收且无法恢复"
+disk_note = "实例结束时启动磁盘将被永久删除，请先导出所需数据"
+not_started = "未开通 GPU 实例"
+unavailable = "{region} 当前无法启动 {gpu}（{model}）"
+unavailable_try = "{tier} 当前可用的组合: {options}"
+unavailable_hint = "运行 `erpc gpu catalog` 查看可用的 GPU 规格与区域"
+budget_below_hour = "--budget {budget} 低于 {gpu} 1 小时的价格（{hourly}）"
+ssh_none = "账户尚未注册 SSH 公钥，未开通 GPU 实例"
+ssh_incompatible = "已注册的 SSH 公钥均不属于受支持的 OpenSSH 类型（ssh-ed25519、ecdsa-sha2-nistp256/384/521 或 ssh-rsa），未开通 GPU 实例"
+ssh_hint = "请先在 {url} 注册 OpenSSH 公钥，然后重新运行 `erpc gpu start`"
+started = "已开通 GPU 实例 {id}（{gpu}，{model}，{region}）。\n  状态       {status}\n  自动结束   {expires_at}\n  预算上限   {budget}\n\n运行 `erpc gpu wait {id}` 等待 SSH 就绪，或运行 `erpc gpu show {id}` 查看详情。"
+maybe_started = "未收到明确的拒绝响应（{reason}），GPU 实例可能已被创建"
+maybe_started_hint = "请先运行 `erpc gpu list` 检查，或携带 `--idempotency-key {key}` 安全重试"
+
+[wait]
+waiting = "正在等待 GPU {id}（{gpu}，{region}）的 SSH 就绪…"
+waiting_capacity = "正在 {region} 为 GPU {id} 寻找空闲容量（直至 {until}）…"
+ready = "GPU 实例 {id} 已就绪，可通过 SSH 登录（现在开始计费）。\n  SSH        {ssh}\n  Python     /opt/erpc-ml/.venv/bin/python\n  自动结束   {expires_at}\n  预算上限   {budget}\n\n注意：实例结束时启动磁盘将被删除，请先通过 `scp` 或 `erpc storage put` 导出结果。"
+no_capacity = "GPU 实例 {id} 未能启动：{region} 暂无空闲的 {gpu}（{model}）容量。未产生任何费用。"
+no_capacity_spot_hint = "请稍后重试、改选其他区域，或使用 --on-demand"
+no_capacity_od_hint = "请稍后重试或改选其他区域（`erpc gpu catalog`）"
+preempted = "GPU 实例 {id} 已被 Spot 回收并结束（状态: preempted）。"
+terminated = "GPU 实例 {id} 已结束（状态: terminated）。"
+failed_uncharged = "GPU 实例 {id} 在就绪前启动失败。未产生任何费用。"
+failed_charged = "GPU 实例 {id} 在就绪后发生故障（已开始的 1 小时已计费）。"
+timeout = "等待 {seconds} 秒后，GPU 实例 {id} 仍处于 {status}（就绪前不计费）。"
+timeout_hint = "运行 `erpc gpu wait {id}` 继续等待，或运行 `erpc gpu end {id}` 在计费开始前取消"
+timeout_ssh = "等待 {seconds} 秒后，GPU 实例 {id} 已进入运行状态，正在分配 SSH 地址。"
+timeout_ssh_hint = "运行 `erpc gpu wait {id}` 继续等待，或运行 `erpc gpu show {id}` 查看"
+
+[extend]
+heading = "延长 GPU 实例 {id} 的运行时间:"
+add_line = "+{time}"
+clamped_add_line = "+{clamped}（受延长上限限制，由 +{asked} 调整）"
+ends_now_line = "{expires_at}"
+budget_keep = "{budget}"
+budget_raise = "{from} -> {to}（为覆盖延长后的时长而上调）"
+not_extended = "未延长 GPU 实例 {id}"
+not_extendable = "GPU 实例 {id} 当前状态为 {status}：仅准备中或运行中的实例可延长"
+ceiling_reached = "GPU 实例 {id} 已达到延长上限（最多比初始时长增加 2 小时，总计不超过 24 小时）"
+budget_lowered = "--budget {to} 不能低于当前预算上限（{from}）"
+budget_needed_with_yes = "将 GPU 实例 {id} 延长 {time} 需要把预算上限从 {from} 提高到至少 {needed}"
+budget_needed_hint = "去掉 --yes 以查看并确认，或传入 `--budget {needed_plain}`"
+done = "已将 GPU 实例 {id} 延长 {added}。\n  自动结束   {expires_at}\n  预算上限   {budget}"
+signal_deferred = "注意：新的自动结束时间已保存，正在后台同步到关闭计时器。"
+maybe_extended = "请求未返回明确的拒绝响应（{reason}），延长可能已生效"
+maybe_extended_hint = "再次延长前请先运行 `erpc gpu show {id}` 检查"
+
+[end]
+heading = "终止 GPU 实例 {id}:"
+charged_active = "当前已开始的 1 小时已付费且不予退还；后续小时不再计费"
+charged_provisioning = "尚未就绪（若在销毁前未进入运行状态，则不会产生费用）"
+disk_note = "启动磁盘将被永久删除且无法恢复"
+not_ended = "未终止 GPU 实例 {id}"
+already_ended = "GPU 实例 {id} 已经结束（状态: {status}），未做任何更改"
+not_endable = "GPU 实例 {id} 在状态 {status} 下无法终止"
+done = "正在终止 GPU 实例 {id}（{gpu}，{region}）。计费已停止，正在删除启动磁盘。"
+maybe_ended = "请求未返回明确的拒绝响应（{reason}），终止流程可能已在执行"
+maybe_ended_hint = "请运行 `erpc gpu show {id}` 检查，或重新运行 `erpc gpu end {id}`"
+
+[error]
+bad_id = "GPU 实例 ID 必须是正整数（当前输入: {id}）"
+bad_tier = "未知或无效的 GPU 规格 '{tier}'（可选值: l4_24gb / l4、a100_40gb / a100、h100_80gb / h100、h200_141gb / h200）"
+bad_region = "未知或无效的 GPU 区域 '{region}'（可选值: europe、us、tokyo）"
+bad_duration = "无法解析时长 '{input}'（请使用分钟数如 60，或带单位如 30m、2h、1h30m）"
+duration_range = "自动结束时长为 {minutes} 分钟：ERPC GPU 仅接受 {min} 至 {max} 分钟（30m 至 24h）"
+extend_range = "延长时长为 {minutes} 分钟：请输入 1 至 {max} 分钟（例如 30m、1h 或 2h）"
+bad_budget = "无法解析 EUR 预算 '{input}'（请输入最多两位小数的正数金额，例如 5 或 2.50）"
+bad_idempotency_key = "--idempotency-key 必须为 1 至 128 位 ASCII 字母、数字或 '.'、'_'、'-'"
+payment_auth_hint = "请先在 {url} 完成一次支付认证后再试"
+credit_hint = "请通过 `erpc ai` / `erpc wallet` 或前往 {url} 充值 ERPC 积分"
+support_hint = "若问题持续存在，请前往 {url} 联系 ERPC 支持"
+session_refused = "会话已被拒绝"
+http_refused = "user-api 以 HTTP {status} 拒绝了该请求"
+budget_cap_exceeded_hint = "传入 `--budget <EUR>` 以在延长时同步上调预算上限"
+missing_price = "GPU 目录中未包含该规格的价格"
