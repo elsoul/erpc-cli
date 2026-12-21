@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"runner" = "使用 ERPC 积分按分钟计费的临时 GitHub Actions 运行器"
+"runner overview" = "显示账户 ERPC 积分可用额度、24 小时运行器用量、限额及已关联的 GitHub App 安装"
+"runner catalog" = "显示可用的运行器规格、配置、每分钟 EUR 费率及工作流标签"
+"runner installations" = "列出已关联到您的 ERPC 账户的 GitHub App 安装"
+"runner link" = "通过无密钥 GitHub Device Flow 验证所有权并关联一个 GitHub App 安装"
+"runner link --installation" = "授权通过后要关联的 GitHub App 安装 ID"
+"runner link --no-browser" = "仅打印 GitHub 验证链接与一次性验证码，不自动打开浏览器"
+"runner link --yes" = "GitHub Device Flow 授权成功后无需询问直接关联"
+"runner unlink" = "解除 GitHub App 安装与 ERPC 账户的关联"
+"runner unlink <installation_id>" = "GitHub App 安装 ID（见 `erpc runner installations`）"
+"runner unlink --yes" = "无需询问直接解除关联"
+"runner runs" = "列出最近的 ERPC Runner 执行记录及按分钟计费的 ERPC 积分费用"
+"runner runs --limit" = "要获取的执行记录数量（1 至 100）"
+"runner runs --cursor" = "获取早于该运行 ID 的记录（上一页返回的 nextCursor）"
+"runner runs --status" = "按运行状态筛选显示的记录"
+"runner show" = "显示单次 ERPC Runner 执行的完整详情"
+"runner show <id>" = "运行 ID（见 `erpc runner runs`）"
+"runner wait" = "等待 ERPC Runner 执行进入终态"
+"runner wait <id>" = "运行 ID（见 `erpc runner runs`）"
+"runner wait --timeout" = "停止等待前的最长秒数（30 至 3600）"

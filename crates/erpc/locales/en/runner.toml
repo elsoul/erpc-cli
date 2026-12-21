@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+# What `erpc runner` says.
+
+[tier]
+new = "New"
+established = "Established"
+
+[status]
+queued = "Queued"
+provisioning = "Provisioning"
+registering = "Registering"
+running = "Running"
+cleaning = "Cleaning"
+done = "Done"
+failed = "Failed"
+reaped = "Reaped"
+
+[label]
+open = "Open:"
+code = "Code:"
+available_credit = "Available credit"
+trust_tier = "Trust tier"
+active_runners = "Active runners"
+minutes_24h = "Minutes (24h)"
+max_run = "Max per run"
+installations = "Linked GitHub App"
+github_account = "GitHub account"
+installation_id = "Installation ID"
+repositories = "Repositories"
+note = "Note"
+id = "ID"
+repository = "Repository"
+size = "Size"
+status = "Status"
+github_job = "GitHub job ID"
+attempt = "Attempt"
+executed_job = "Executed job ID"
+wait_reason = "Wait reason"
+failure_reason = "Failure reason"
+billable_minutes = "Billable minutes"
+charge = "Charge"
+created_at = "Created at"
+started_at = "Started at"
+completed_at = "Completed at"
+
+[table]
+label = "LABEL"
+vcpu = "VCPU"
+ram = "RAM"
+ssd = "SSD"
+rate = "RATE"
+workflow = "WORKFLOW"
+installation_id = "INSTALLATION ID"
+linked_at = "LINKED AT"
+updated_at = "UPDATED AT"
+id = "ID"
+repository = "REPOSITORY"
+status = "STATUS"
+minutes = "MINUTES"
+charge = "CHARGE"
+created_at = "CREATED AT"
+
+[overview]
+no_installations = "none linked"
+credit_line = "{available} ({total} balance, {reserved} reserved)"
+minutes_line = "{used} / {limit} min"
+max_run_line = "{minutes} min"
+setup_hint = "Next: install the ERPC Runner GitHub App at {url}, then run `erpc runner link`."
+
+[catalog]
+empty = "No ERPC Runner sizes are available right now."
+per_minute = "{rate}/min"
+footer = "Ephemeral isolated VM per job (max {max_minutes} min per job), billed in whole minutes from ERPC Credit."
+
+[installations]
+empty = "No GitHub App installations are linked to this ERPC account.\n  Install the ERPC Runner GitHub App at {url}, then run `erpc runner link`."
+hint_list = "Run `erpc runner installations` to see installations linked to your account"
+
+[link]
+browser_opening = "A browser is opening the GitHub verification page."
+browser_failed = "Could not open a browser automatically ({reason}). Open the URL below directly."
+waiting = "Waiting for GitHub Device Flow authorization..."
+not_linked = "No GitHub App installation was linked"
+expired = "The GitHub Device Flow session expired before authorization completed"
+retry_hint = "Run `erpc runner link` again to start a fresh GitHub verification code"
+denied = "GitHub Device Flow authorization was denied"
+no_installations = "No ERPC Runner GitHub App installations were found on the verified GitHub account"
+install_app_hint = "Install the ERPC Runner GitHub App on your GitHub account or organization at {url}, then run `erpc runner link` again"
+not_in_verified = "GitHub App installation {id} was not authorized by the verified GitHub account"
+verified_options_hint = "Verified installations: {options}"
+ambiguous = "Multiple GitHub App installations were verified; pass `--installation <ID>` when running non-interactively or with `--yes`"
+tag_linked = "already linked"
+tag_suspended = "suspended"
+pick_prompt = "Select the GitHub App installation to link to your ERPC account"
+confirm_heading = "Link this GitHub App installation to your ERPC account:"
+suspended_note = "This installation is currently suspended on GitHub; unsuspend it on GitHub before queueing jobs"
+already_linked_same = "GitHub App installation {id} ({account}) is already linked to your ERPC account.\n  Use `runs-on: [self-hosted, erpc-2cpu]` (or `erpc-4cpu` / `erpc-8cpu`) in your GitHub Actions workflow."
+done = "Linked GitHub App installation {id} ({account}) to your ERPC account.\n  Use `runs-on: [self-hosted, erpc-2cpu]` (or `erpc-4cpu` / `erpc-8cpu`) in your GitHub Actions workflow."
+
+[unlink]
+confirm_heading = "Unlink GitHub App installation {id} from your ERPC account?"
+not_unlinked = "GitHub App installation {id} was not unlinked"
+done = "Unlinked GitHub App installation {id} from your ERPC account."
+
+[runs]
+empty = "No ERPC Runner executions match this query yet."
+estimated_charge = "Est. {amount}"
+next_page_hint = "Next page: `erpc runner runs --cursor {cursor}`"
+
+[show]
+not_found = "This account has no ERPC Runner execution {id}"
+hint_runs = "Run `erpc runner runs` to list recent executions on your account"
+minutes_value = "{minutes} min"
+
+[wait]
+progress = "Runner {id} ({repo}): {status}..."
+done = "Runner {id} ({repo}, {size}) finished ({minutes} min, {charge})."
+ended_unsuccessfully = "Runner {id} ended with status {status}: {reason}"
+timeout = "Runner {id} is still {status} after {seconds}s"
+timeout_hint = "Run `erpc runner wait {id}` to keep waiting or `erpc runner show {id}` to inspect it"
+
+[error]
+bad_run_id = "run ID must be a positive integer up to 2147483647 (got {id})"
+bad_cursor = "--cursor must be a positive integer up to 2147483647 (got {cursor})"
+bad_installation_id = "GitHub App installation ID must be a positive integer (got {id})"
+session_refused = "the session was refused"
+login_hint = "Run `erpc login` to sign in with an ERPC CLI session (account access tokens cannot call `/v3/runner/*`)"
+no_account = "this sign-in has no ERPC account yet; run `erpc signup`"
+http_refused = "user-api refused the request with HTTP {status}"
+device_flow_disabled_hint = "Link your installation from the dashboard at {url} or try again shortly"
+github_unavailable_hint = "GitHub authorization is temporarily unavailable; wait a moment and retry `erpc runner link`"
+already_linked_other_hint = "Unlink the installation from the other ERPC account first, or contact ERPC support at {url}"
+support_hint = "If this persists, contact ERPC support at {url}"
+malformed_device_reply = "user-api returned an invalid GitHub Device Flow payload"

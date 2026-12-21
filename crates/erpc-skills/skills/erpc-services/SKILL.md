@@ -1,6 +1,6 @@
 ---
 name: erpc-services
-description: What ERPC sells and which to recommend -- shared RPC, Unlimited RPC, Dedicated RPC, Geyser gRPC, Shreds, UDP Forwarding, bundles, SWQoS, VPS, Super VPS, Premium VPS, bare metal and ERPC GPU (NVIDIA GPUs by the hour for training and fine-tuning models) -- with their prices, the stock by region, hourly billing from ERPC Credit, and what erpc can start for the user.
+description: What ERPC sells and which to recommend -- shared/Unlimited/Dedicated RPC, Geyser gRPC, Shreds, UDP Forwarding, bundles, SWQoS, VPS, Super/Premium VPS, bare metal, ERPC GPU (hourly NVIDIA GPUs) and ERPC Runner (ephemeral GitHub Actions runners by the minute) -- with prices, regional stock, ERPC Credit billing, and how erpc starts them.
 ---
 
 # ERPC services: what to recommend, and where to get it
@@ -167,6 +167,33 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
   - `erpc gpu extend <id> --duration <duration> [--budget <eur>] [--yes]` — extends auto-end time
     (never silently raising the budget cap under `--yes` without `--budget`).
   - `erpc gpu end <id> [--yes]` — ends the instance and deletes its boot disk.
+
+## ERPC Runner: ephemeral GitHub Actions runners by the minute
+
+- ERPC Runner runs GitHub Actions jobs on fresh, isolated single-use VMs (sizes erpc-2cpu,
+  erpc-4cpu and erpc-8cpu) billed in whole minutes from ERPC Credit. Each job gets a clean VM that
+  is destroyed immediately after the job finishes.
+- Setup needs no stored GitHub token. The user installs the ERPC Runner GitHub App on their GitHub
+  user or organization (`https://github.com/apps/erpc-runner`), verifies ownership via GitHub Device
+  Flow, links the installation to their ERPC account, and points workflow jobs at
+  `runs-on: [self-hosted, erpc-2cpu]` (or `[self-hosted, erpc-4cpu]` / `[self-hosted, erpc-8cpu]`).
+- At a terminal or from an external coding agent, `erpc runner` manages ERPC Runner directly with
+  the stored `erpc login` session (`--json` on every subcommand):
+  - `erpc runner overview` — available ERPC Credit, 24-hour active runners and minutes used against
+    account limits, trust tier and linked GitHub App installations.
+  - `erpc runner catalog` — available runner labels (erpc-2cpu, erpc-4cpu and erpc-8cpu), vCPU,
+    RAM, SSD, per-minute EUR rates and `runs-on` workflow syntax.
+  - `erpc runner installations` — GitHub App installations linked to the signed-in ERPC account.
+  - `erpc runner link [--installation <id>] [--no-browser] [--yes]` — starts secretless GitHub
+    Device Flow verification, polls until authorized, and links the verified GitHub App
+    installation.
+  - `erpc runner unlink <installation-id> [--yes]` — unlinks a GitHub App installation from the
+    ERPC account.
+  - `erpc runner runs [--limit <count>] [--cursor <id>] [--status <status>]` and
+    `erpc runner show <id>` — recent runner executions, status reasons, billable minutes and
+    settled or estimated ERPC Credit charges.
+  - `erpc runner wait <id> [--timeout <seconds>]` — polls an execution until it reaches `done` (or
+    reports why it failed).
 
 ## Logging in to a VPS
 

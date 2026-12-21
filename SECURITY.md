@@ -83,8 +83,9 @@ the 1Password app, is passed to `op` the same way, as its
 
 A process `erpc` starts inherits its environment as the operator's shell has
 it, `OP_` variables included, unless the code clears or filters it. It filters
-the browser `erpc login` opens, which is started without any variable whose name
-begins with `OP_`, in any case. It clears the environment of the OpenSSH tools,
+the browser `erpc` opens (for `erpc login`, `erpc runner link`, the ERPC
+dashboard, or X account linking), which is started without any variable whose
+name begins with `OP_`, in any case. It clears the environment of the OpenSSH tools,
 `restic`, the `gpg` and `gpgv` that check a Bitcoin node download, and the app
 `erpc worker run` starts, and builds a new one with no `OP_` variable taken from
 its own. The processes that inherit it include the commands `erpc ai` runs for
@@ -177,12 +178,16 @@ they are in.
   checked to be a UUID before the URL is built; a federation rule id,
   checked to be `erpcfr_` and 26 of `a-z` and `2-7`; a worker app name
   (1 to 32 lowercase letters, digits and single hyphens, starting with a
-  letter) and environment name (1 to 16 of the same); or a linked X account
+  letter) and environment name (1 to 16 of the same); a GitHub App
+  installation id on ERPC Runner unlink, checked to be an integer from 1 to
+  9,007,199,254,740,991; or a linked X account
   selector, checked to be `acct_` and 24 of `0-9` and `a-f` or an X
   username of 1 to 15 ASCII letters, digits and `_`. Query values are
   percent-encoded. On the account routes they are a region, a bare metal
   category, a page cursor or a product id, and are letters, digits, `-`
-  and `_` only, checked before the request is sent;
+  and `_` only, checked before the request is sent (on ERPC Runner runs
+  they are `limit` from 1 to 100 and `cursor` from 1 to 2,147,483,647,
+  integers checked before the request is sent);
   `erpc storage` sends the file path or prefix the operator named, encoded.
 - Federated CI `erpc worker deploy`: when `ERPC_WORKER_DEPLOY_TOKEN` is set in
   the environment (checked to be `erpcwif_` and 43 of `A-Z`, `a-z`, `0-9`, `_`

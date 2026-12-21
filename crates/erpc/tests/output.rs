@@ -1321,3 +1321,48 @@ fn gpu_validates_arguments_and_terminal_before_the_session_is_read() {
     let record: serde_json::Value = serde_json::from_str(&text).expect("one JSON record");
     assert_eq!(record["error"]["code"], "not_signed_in", "{text}");
 }
+
+/// `erpc runner` checks every argument and requires a terminal (or `--yes`)
+/// before reading the stored session (exit 2 or 3, never 4); a valid read
+/// without a session exits 4 (`not_signed_in`).
+#[test]
+fn runner_validates_arguments_and_terminal_before_the_session_is_read() {
+    let home = tempfile::tempdir().expect("isolated configuration");
+    let config = home.path().join("config.toml");
+    std::fs::write(&config, "credential_store = \"1password-desktop\"\n").expect("config.toml");
+    for (arguments, exit, code) in [
+        ("runner show 0", 2, "usage"),
+        ("runner show -5", 2, "usage"),
+        ("runner wait 0", 2, "usage"),
+        ("runner wait 1 --timeout 10", 2, "usage"),
+        ("runner runs --limit 0", 2, "usage"),
+        ("runner runs --limit 101", 2, "usage"),
+        ("runner runs --cursor 0", 2, "usage"),
+        ("runner unlink 0 --yes", 2, "usage"),
+        ("runner link --installation -1 --yes", 2, "usage"),
+        ("runner link --no-browser", 3, "needs_terminal"),
+        ("runner unlink 123996215", 3, "needs_terminal"),
+    ] {
+        let mut line = vec!["--json"];
+        line.extend(arguments.split_whitespace());
+        let output = isolated(home.path(), &line).expect("isolated command route");
+        assert_eq!(output.status.code(), Some(exit), "{arguments}");
+        assert!(output.stderr.is_empty(), "{arguments}");
+        let text = String::from_utf8(output.stdout).expect("UTF-8 JSON");
+        assert_eq!(text.lines().count(), 1, "{arguments}: {text}");
+        let record: serde_json::Value = serde_json::from_str(&text).expect("one JSON record");
+        assert_eq!(record["error"]["code"], code, "{arguments}: {text}");
+    }
+
+    std::fs::write(&config, "credential_store = \"file\"\n").expect("config.toml");
+    for sub in ["overview", "catalog", "installations", "runs"] {
+        let output =
+            isolated(home.path(), &["--json", "runner", sub]).expect("isolated command route");
+        assert_eq!(output.status.code(), Some(4), "runner {sub}");
+        assert!(output.stderr.is_empty(), "runner {sub}");
+        let text = String::from_utf8(output.stdout).expect("UTF-8 JSON");
+        assert_eq!(text.lines().count(), 1, "{sub}: {text}");
+        let record: serde_json::Value = serde_json::from_str(&text).expect("one JSON record");
+        assert_eq!(record["error"]["code"], "not_signed_in", "{sub}: {text}");
+    }
+}

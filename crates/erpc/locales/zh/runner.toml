@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+# `erpc runner` 的消息。
+
+[tier]
+new = "新账户（New）"
+established = "已认证（Established）"
+
+[status]
+queued = "排队中"
+provisioning = "正在创建虚拟机"
+registering = "正在注册"
+running = "运行中"
+cleaning = "清理中"
+done = "已完成"
+failed = "失败"
+reaped = "已回收"
+
+[label]
+open = "打开:"
+code = "验证码:"
+available_credit = "可用积分"
+trust_tier = "信任等级"
+active_runners = "活动运行器"
+minutes_24h = "分钟数（24h）"
+max_run = "单次运行上限"
+installations = "已关联 GitHub App"
+github_account = "GitHub 账户"
+installation_id = "安装 ID"
+repositories = "仓库范围"
+note = "提示"
+id = "ID"
+repository = "仓库"
+size = "规格"
+status = "状态"
+github_job = "GitHub 作业 ID"
+attempt = "尝试次数"
+executed_job = "执行作业 ID"
+wait_reason = "等待原因"
+failure_reason = "失败原因"
+billable_minutes = "计费分钟"
+charge = "费用"
+created_at = "创建时间"
+started_at = "开始时间"
+completed_at = "完成时间"
+
+[table]
+label = "标签"
+vcpu = "VCPU"
+ram = "内存"
+ssd = "SSD"
+rate = "每分钟费率"
+workflow = "工作流配置"
+installation_id = "安装 ID"
+linked_at = "关联时间"
+updated_at = "更新时间"
+id = "ID"
+repository = "仓库"
+status = "状态"
+minutes = "分钟"
+charge = "费用"
+created_at = "创建时间"
+
+[overview]
+no_installations = "未关联"
+credit_line = "{available}（总余额 {total}，运行中预留 {reserved}）"
+minutes_line = "{used} / {limit} 分钟"
+max_run_line = "{minutes} 分钟"
+setup_hint = "下一步：前往 {url} 安装 ERPC Runner GitHub App，然后运行 `erpc runner link`。"
+
+[catalog]
+empty = "当前没有可用的 ERPC Runner 规格。"
+per_minute = "{rate}/min"
+footer = "每个作业使用独立临时虚拟机（单作业最长 {max_minutes} 分钟），按整分钟从 ERPC 积分扣费。"
+
+[installations]
+empty = "此 ERPC 账户尚未关联任何 GitHub App 安装。\n  请先在 {url} 安装 ERPC Runner GitHub App，然后运行 `erpc runner link`。"
+hint_list = "运行 `erpc runner installations` 查看已关联到您账户的安装 ID"
+
+[link]
+browser_opening = "正在浏览器中打开 GitHub 验证页面。"
+browser_failed = "无法自动打开浏览器（{reason}）。请直接访问下方链接。"
+waiting = "正在等待 GitHub Device Flow 授权…"
+not_linked = "未关联任何 GitHub App 安装"
+expired = "GitHub Device Flow 会话在完成授权前已过期"
+retry_hint = "请重新运行 `erpc runner link` 获取新的 GitHub 验证码"
+denied = "GitHub Device Flow 授权已被拒绝"
+no_installations = "在已验证的 GitHub 账户下未找到 ERPC Runner GitHub App 安装"
+install_app_hint = "请在 {url} 将 ERPC Runner GitHub App 安装到您的 GitHub 账户或组织，然后重新运行 `erpc runner link`"
+not_in_verified = "GitHub App 安装 {id} 未获得当前已验证 GitHub 账户的授权"
+verified_options_hint = "已验证的安装: {options}"
+ambiguous = "验证通过了多个 GitHub App 安装；在非交互模式或指定 `--yes` 时请传入 `--installation <ID>`"
+tag_linked = "已关联"
+tag_suspended = "已暂停"
+pick_prompt = "选择要关联到您的 ERPC 账户的 GitHub App 安装"
+confirm_heading = "将以下 GitHub App 安装关联到您的 ERPC 账户:"
+suspended_note = "此安装在 GitHub 上当前处于暂停状态；排队作业前请先在 GitHub 上解除暂停"
+already_linked_same = "GitHub App 安装 {id}（{account}）已关联到您的 ERPC 账户。\n  请在 GitHub Actions 工作流中使用 `runs-on: [self-hosted, erpc-2cpu]`（或 `erpc-4cpu` / `erpc-8cpu`）。"
+done = "已将 GitHub App 安装 {id}（{account}）关联到您的 ERPC 账户。\n  请在 GitHub Actions 工作流中使用 `runs-on: [self-hosted, erpc-2cpu]`（或 `erpc-4cpu` / `erpc-8cpu`）。"
+
+[unlink]
+confirm_heading = "要解除 GitHub App 安装 {id} 与您的 ERPC 账户的关联吗？"
+not_unlinked = "未解除 GitHub App 安装 {id} 的关联"
+done = "已解除 GitHub App 安装 {id} 与您的 ERPC 账户的关联。"
+
+[runs]
+empty = "暂无符合查询条件的 ERPC Runner 执行记录。"
+estimated_charge = "预估 {amount}"
+next_page_hint = "下一页: `erpc runner runs --cursor {cursor}`"
+
+[show]
+not_found = "此账户下没有 ERPC Runner 执行记录 {id}"
+hint_runs = "运行 `erpc runner runs` 查看账户的近期执行记录"
+minutes_value = "{minutes} 分钟"
+
+[wait]
+progress = "Runner {id}（{repo}）: {status}…"
+done = "Runner {id}（{repo}，{size}）已完成（{minutes} 分钟，{charge}）。"
+ended_unsuccessfully = "Runner {id} 以状态 {status} 结束: {reason}"
+timeout = "等待 {seconds} 秒后 Runner {id} 仍处于 {status} 状态"
+timeout_hint = "运行 `erpc runner wait {id}` 继续等待，或运行 `erpc runner show {id}` 查看详情"
+
+[error]
+bad_run_id = "运行 ID 必须是不超过 2147483647 的正整数（传入值: {id}）"
+bad_cursor = "--cursor 必须是不超过 2147483647 的正整数（传入值: {cursor}）"
+bad_installation_id = "GitHub App 安装 ID 必须是正整数（传入值: {id}）"
+session_refused = "会话被拒绝"
+login_hint = "请运行 `erpc login` 使用 ERPC CLI 会话登录（账户访问令牌无法调用 `/v3/runner/*`）"
+no_account = "当前登录尚未创建 ERPC 账户；请运行 `erpc signup`"
+http_refused = "user-api 以 HTTP {status} 拒绝了请求"
+device_flow_disabled_hint = "请前往控制台 {url} 进行关联，或稍后重试"
+github_unavailable_hint = "GitHub 授权暂时不可用；请稍候再试 `erpc runner link`"
+already_linked_other_hint = "请先从另一个 ERPC 账户解除该安装的关联，或前往 {url} 联系 ERPC 支持"
+support_hint = "如问题持续，请前往 {url} 联系 ERPC 支持"
+malformed_device_reply = "user-api 返回了无效的 GitHub Device Flow 响应"

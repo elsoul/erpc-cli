@@ -28,6 +28,7 @@ mod federation;
 mod gpu;
 mod node;
 mod rpc;
+mod runner;
 mod storage;
 mod worker;
 
@@ -229,6 +230,11 @@ enum Command {
     Gpu {
         #[command(subcommand)]
         action: gpu::Action,
+    },
+    /// Ephemeral GitHub Actions runners billed by the minute from ERPC Credit.
+    Runner {
+        #[command(subcommand)]
+        action: runner::Action,
     },
     /// Rules that let a GitHub Actions workflow exchange its identity token
     /// for a short-lived ERPC credential.
@@ -668,6 +674,7 @@ async fn dispatch(cli: Cli) -> ExitCode {
         Command::Storage { action } => storage::run(cli.json, action).await,
         Command::Backup { action } => storage::backup::run(cli.json, action).await,
         Command::Gpu { action } => gpu::run(cli.json, action).await,
+        Command::Runner { action } => runner::run(cli.json, action).await,
         Command::Federation { action } => federation::run(cli.json, action).await,
         Command::Memory { action } => match action {
             MemoryAction::List => ai::memory::list(cli.json),

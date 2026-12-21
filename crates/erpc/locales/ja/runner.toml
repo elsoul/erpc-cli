@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+# `erpc runner` のメッセージ。
+
+[tier]
+new = "新規（New）"
+established = "実績確認済み（Established）"
+
+[status]
+queued = "待機中"
+provisioning = "VM 起動中"
+registering = "登録中"
+running = "実行中"
+cleaning = "クリーンアップ中"
+done = "完了"
+failed = "失敗"
+reaped = "回収終了"
+
+[label]
+open = "URL:"
+code = "コード:"
+available_credit = "利用可能クレジット"
+trust_tier = "トラストティア"
+active_runners = "稼働中ランナー"
+minutes_24h = "稼働時間（24時間）"
+max_run = "1 ジョブ上限"
+installations = "連携済み GitHub App"
+github_account = "GitHub アカウント"
+installation_id = "インストール ID"
+repositories = "対象リポジトリ"
+note = "注意"
+id = "ID"
+repository = "リポジトリ"
+size = "サイズ"
+status = "状態"
+github_job = "GitHub ジョブ ID"
+attempt = "試行回数"
+executed_job = "実行ジョブ ID"
+wait_reason = "待機理由"
+failure_reason = "失敗理由"
+billable_minutes = "課金分数"
+charge = "課金額"
+created_at = "受付時刻"
+started_at = "開始時刻"
+completed_at = "完了時刻"
+
+[table]
+label = "ラベル"
+vcpu = "VCPU"
+ram = "RAM"
+ssd = "SSD"
+rate = "分単価"
+workflow = "ワークフロー指定"
+installation_id = "インストール ID"
+linked_at = "連携日時"
+updated_at = "更新日時"
+id = "ID"
+repository = "リポジトリ"
+status = "状態"
+minutes = "分数"
+charge = "課金額"
+created_at = "受付時刻"
+
+[overview]
+no_installations = "未連携"
+credit_line = "{available}（残高 {total}、実行中予約 {reserved}）"
+minutes_line = "{used} / {limit} 分"
+max_run_line = "{minutes} 分"
+setup_hint = "次のステップ: {url} から ERPC Runner GitHub App をインストールし、`erpc runner link` を実行してください。"
+
+[catalog]
+empty = "現在表示できる ERPC Runner サイズがありません。"
+per_minute = "{rate}/min"
+footer = "1 ジョブごとに独立した使い捨て VM を起動（最大 {max_minutes} 分/ジョブ）。ERPC クレジットから 1 分単位で課金されます。"
+
+[installations]
+empty = "この ERPC アカウントに連携されている GitHub App インストールはありません。\n  {url} から ERPC Runner GitHub App をインストールし、`erpc runner link` を実行してください。"
+hint_list = "`erpc runner installations` で連携済みのインストール ID を確認できます"
+
+[link]
+browser_opening = "ブラウザで GitHub 認証ページを開いています。"
+browser_failed = "ブラウザを自動で開けませんでした（{reason}）。下記の URL を直接開いてください。"
+waiting = "GitHub Device Flow の承認を待っています…"
+not_linked = "GitHub App インストールは連携されませんでした"
+expired = "承認が完了する前に GitHub Device Flow の有効期限が切れました"
+retry_hint = "もう一度 `erpc runner link` を実行して新しい認証コードを発行してください"
+denied = "GitHub Device Flow の承認が拒否されました"
+no_installations = "認証された GitHub アカウントに ERPC Runner GitHub App のインストールが見つかりませんでした"
+install_app_hint = "{url} から GitHub アカウントまたは Organization に ERPC Runner GitHub App をインストールし、もう一度 `erpc runner link` を実行してください"
+not_in_verified = "GitHub App インストール {id} は認証された GitHub アカウントで認可されていません"
+verified_options_hint = "確認済みインストール: {options}"
+ambiguous = "複数の GitHub App インストールが確認されました。非対話実行または `--yes` 指定時は `--installation <ID>` を指定してください"
+tag_linked = "連携済み"
+tag_suspended = "一時停止中"
+pick_prompt = "ERPC アカウントに連携する GitHub App インストールを選択してください"
+confirm_heading = "次の GitHub App インストールを ERPC アカウントに連携します:"
+suspended_note = "このインストールは現在 GitHub 側で一時停止（suspended）されています。ジョブを実行する前に GitHub 側で解除してください"
+already_linked_same = "GitHub App インストール {id}（{account}）はすでにこの ERPC アカウントに連携されています。\n  GitHub Actions ワークフローで `runs-on: [self-hosted, erpc-2cpu]`（または `erpc-4cpu` / `erpc-8cpu`）を指定してください。"
+done = "GitHub App インストール {id}（{account}）を ERPC アカウントに連携しました。\n  GitHub Actions ワークフローで `runs-on: [self-hosted, erpc-2cpu]`（または `erpc-4cpu` / `erpc-8cpu`）を指定してください。"
+
+[unlink]
+confirm_heading = "GitHub App インストール {id} と ERPC アカウントの連携を解除しますか？"
+not_unlinked = "GitHub App インストール {id} の連携は解除されませんでした"
+done = "GitHub App インストール {id} と ERPC アカウントの連携を解除しました。"
+
+[runs]
+empty = "条件に一致する ERPC Runner の実行履歴はまだありません。"
+estimated_charge = "見込 {amount}"
+next_page_hint = "次のページ: `erpc runner runs --cursor {cursor}`"
+
+[show]
+not_found = "このアカウントに ERPC Runner 実行 {id} はありません"
+hint_runs = "`erpc runner runs` で最近の実行履歴を確認できます"
+minutes_value = "{minutes} 分"
+
+[wait]
+progress = "Runner {id}（{repo}）: {status}…"
+done = "Runner {id}（{repo}、{size}）が完了しました（{minutes} 分、{charge}）。"
+ended_unsuccessfully = "Runner {id} は状態 {status} で終了しました: {reason}"
+timeout = "Runner {id} は {seconds} 秒経過後も {status} のままです"
+timeout_hint = "`erpc runner wait {id}` で待機を続けるか、`erpc runner show {id}` で詳細を確認してください"
+
+[error]
+bad_run_id = "実行 ID は 2147483647 以下の正の整数を指定してください（指定値: {id}）"
+bad_cursor = "--cursor は 2147483647 以下の正の整数を指定してください（指定値: {cursor}）"
+bad_installation_id = "GitHub App インストール ID は正の整数を指定してください（指定値: {id}）"
+session_refused = "セッションが拒否されました"
+login_hint = "`erpc login` でサインインしてください（アカウントアクセストークンからは `/v3/runner/*` を呼び出せません）"
+no_account = "このサインインにはまだ ERPC アカウントがありません。`erpc signup` を実行してください"
+http_refused = "user-api が HTTP {status} でリクエストを拒否しました"
+device_flow_disabled_hint = "{url} のダッシュボードから連携するか、少し時間をおいて再試行してください"
+github_unavailable_hint = "GitHub 認証が一時的に利用できません。少し時間をおいて `erpc runner link` を再試行してください"
+already_linked_other_hint = "先に別の ERPC アカウントから連携を解除するか、{url} から ERPC サポートへお問い合わせください"
+support_hint = "解消しない場合は {url} から ERPC サポートへお問い合わせください"
+malformed_device_reply = "user-api から不正な GitHub Device Flow 応答が返されました"

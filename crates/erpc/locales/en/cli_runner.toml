@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"runner" = "Ephemeral GitHub Actions runners billed by the minute from ERPC Credit"
+"runner overview" = "Show account ERPC Credit headroom, 24-hour runner usage, limits and linked installations"
+"runner catalog" = "Show available runner machine sizes, specs, per-minute EUR rates and workflow labels"
+"runner installations" = "List GitHub App installations linked to your ERPC account"
+"runner link" = "Verify GitHub App ownership via secretless Device Flow and link an installation"
+"runner link --installation" = "GitHub App installation ID to link once authorized"
+"runner link --no-browser" = "Print the GitHub verification URL and one-time code without opening a browser"
+"runner link --yes" = "Link without asking once GitHub Device Flow authorization succeeds"
+"runner unlink" = "Unlink a GitHub App installation from your ERPC account"
+"runner unlink <installation_id>" = "The GitHub App installation ID, as `erpc runner installations` shows it"
+"runner unlink --yes" = "Unlink without asking"
+"runner runs" = "List recent ERPC Runner executions and per-minute ERPC Credit charges"
+"runner runs --limit" = "Number of runs to fetch (1 to 100)"
+"runner runs --cursor" = "Fetch runs older than this run ID (from a previous page's nextCursor)"
+"runner runs --status" = "Filter shown runs by status"
+"runner show" = "Show every detail of one ERPC Runner execution"
+"runner show <id>" = "The run ID, as `erpc runner runs` shows it"
+"runner wait" = "Wait until an ERPC Runner execution reaches a terminal state"
+"runner wait <id>" = "The run ID, as `erpc runner runs` shows it"
+"runner wait --timeout" = "Maximum seconds to wait before stopping the wait (30 to 3600)"

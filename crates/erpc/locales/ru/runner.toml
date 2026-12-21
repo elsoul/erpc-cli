@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+# Сообщения `erpc runner`.
+
+[tier]
+new = "Новый (New)"
+established = "Подтверждённый (Established)"
+
+[status]
+queued = "В очереди"
+provisioning = "Запуск ВМ"
+registering = "Регистрация"
+running = "Выполняется"
+cleaning = "Очистка"
+done = "Завершено"
+failed = "Ошибка"
+reaped = "Отозвано"
+
+[label]
+open = "Откройте:"
+code = "Код:"
+available_credit = "Доступные кредиты"
+trust_tier = "Уровень доверия"
+active_runners = "Активные раннеры"
+minutes_24h = "Минуты (24 ч)"
+max_run = "Макс. на задачу"
+installations = "Привязанные GitHub App"
+github_account = "Аккаунт GitHub"
+installation_id = "ID установки"
+repositories = "Репозитории"
+note = "Примечание"
+id = "ID"
+repository = "Репозиторий"
+size = "Размер"
+status = "Состояние"
+github_job = "ID задачи GitHub"
+attempt = "Попытка"
+executed_job = "ID выполненной задачи"
+wait_reason = "Причина ожидания"
+failure_reason = "Причина сбоя"
+billable_minutes = "Оплачиваемые минуты"
+charge = "Списание"
+created_at = "Создано"
+started_at = "Запущено"
+completed_at = "Завершено"
+
+[table]
+label = "МЕТКА"
+vcpu = "VCPU"
+ram = "ОЗУ"
+ssd = "SSD"
+rate = "ТАРИФ"
+workflow = "WORKFLOW"
+installation_id = "ID УСТАНОВКИ"
+linked_at = "ПРИВЯЗАНО"
+updated_at = "ОБНОВЛЕНО"
+id = "ID"
+repository = "РЕПОЗИТОРИЙ"
+status = "СОСТОЯНИЕ"
+minutes = "МИНУТЫ"
+charge = "СПИСАНИЕ"
+created_at = "СОЗДАНО"
+
+[overview]
+no_installations = "не привязано"
+credit_line = "{available} (баланс {total}, в резерве {reserved})"
+minutes_line = "{used} / {limit} мин"
+max_run_line = "{minutes} мин"
+setup_hint = "Далее: установите ERPC Runner GitHub App по адресу {url}, затем выполните `erpc runner link`."
+
+[catalog]
+empty = "Сейчас нет доступных размеров ERPC Runner."
+per_minute = "{rate}/min"
+footer = "Отдельная изолированная ВМ на каждую задачу (до {max_minutes} мин на задачу), поминутное списание из кредитов ERPC."
+
+[installations]
+empty = "К этому аккаунту ERPC не привязано ни одной установки GitHub App.\n  Установите ERPC Runner GitHub App по адресу {url}, затем выполните `erpc runner link`."
+hint_list = "Выполните `erpc runner installations`, чтобы увидеть привязанные установки"
+
+[link]
+browser_opening = "В браузере открывается страница подтверждения GitHub."
+browser_failed = "Не удалось автоматически открыть браузер ({reason}). Откройте адрес ниже вручную."
+waiting = "Ожидание подтверждения в GitHub Device Flow..."
+not_linked = "Установка GitHub App не была привязана"
+expired = "Срок действия сеанса GitHub Device Flow истёк до завершения подтверждения"
+retry_hint = "Выполните `erpc runner link` ещё раз, чтобы получить новый код подтверждения"
+denied = "Авторизация в GitHub Device Flow была отклонена"
+no_installations = "На подтверждённом аккаунте GitHub не найдено установок ERPC Runner GitHub App"
+install_app_hint = "Установите ERPC Runner GitHub App на свой аккаунт или организацию по адресу {url}, затем снова выполните `erpc runner link`"
+not_in_verified = "Установка GitHub App {id} не авторизована подтверждённым аккаунтом GitHub"
+verified_options_hint = "Подтверждённые установки: {options}"
+ambiguous = "Подтверждено несколько установок GitHub App; укажите `--installation <ID>` при запуске без терминала или с `--yes`"
+tag_linked = "уже привязана"
+tag_suspended = "приостановлена"
+pick_prompt = "Выберите установку GitHub App для привязки к вашему аккаунту ERPC"
+confirm_heading = "Привязать эту установку GitHub App к вашему аккаунту ERPC:"
+suspended_note = "Эта установка сейчас приостановлена в GitHub; возобновите её в GitHub перед запуском задач"
+already_linked_same = "Установка GitHub App {id} ({account}) уже привязана к вашему аккаунту ERPC.\n  Укажите `runs-on: [self-hosted, erpc-2cpu]` (или `erpc-4cpu` / `erpc-8cpu`) в workflow GitHub Actions."
+done = "Установка GitHub App {id} ({account}) привязана к вашему аккаунту ERPC.\n  Укажите `runs-on: [self-hosted, erpc-2cpu]` (или `erpc-4cpu` / `erpc-8cpu`) в workflow GitHub Actions."
+
+[unlink]
+confirm_heading = "Отвязать установку GitHub App {id} от вашего аккаунта ERPC?"
+not_unlinked = "Установка GitHub App {id} не была отвязана"
+done = "Установка GitHub App {id} отвязана от вашего аккаунта ERPC."
+
+[runs]
+empty = "Запусков ERPC Runner по этому запросу пока нет."
+estimated_charge = "Оценка {amount}"
+next_page_hint = "Следующая страница: `erpc runner runs --cursor {cursor}`"
+
+[show]
+not_found = "В этом аккаунте нет запуска ERPC Runner {id}"
+hint_runs = "Выполните `erpc runner runs`, чтобы посмотреть недавние запуски"
+minutes_value = "{minutes} мин"
+
+[wait]
+progress = "Runner {id} ({repo}): {status}..."
+done = "Runner {id} ({repo}, {size}) завершён ({minutes} мин, {charge})."
+ended_unsuccessfully = "Runner {id} завершился со статусом {status}: {reason}"
+timeout = "Runner {id} всё ещё в состоянии {status} спустя {seconds} с"
+timeout_hint = "Выполните `erpc runner wait {id}`, чтобы продолжить ожидание, или `erpc runner show {id}` для просмотра деталей"
+
+[error]
+bad_run_id = "идентификатор запуска должен быть положительным целым числом до 2147483647 (получено {id})"
+bad_cursor = "--cursor должен быть положительным целым числом до 2147483647 (получено {cursor})"
+bad_installation_id = "идентификатор установки GitHub App должен быть положительным целым числом (получено {id})"
+session_refused = "сеанс отклонён"
+login_hint = "Выполните `erpc login` для входа через сеанс ERPC CLI (токены доступа аккаунта не могут вызывать `/v3/runner/*`)"
+no_account = "у этого входа ещё нет аккаунта ERPC; выполните `erpc signup`"
+http_refused = "user-api отклонил запрос с кодом HTTP {status}"
+device_flow_disabled_hint = "Привяжите установку через панель управления {url} или повторите попытку чуть позже"
+github_unavailable_hint = "Авторизация GitHub временно недоступна; подождите немного и повторите `erpc runner link`"
+already_linked_other_hint = "Сначала отвяжите установку от другого аккаунта ERPC или обратитесь в поддержку ERPC: {url}"
+support_hint = "Если проблема сохраняется, обратитесь в поддержку ERPC: {url}"
+malformed_device_reply = "user-api вернул некорректный ответ GitHub Device Flow"

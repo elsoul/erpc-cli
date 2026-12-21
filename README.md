@@ -504,6 +504,7 @@ An account at [dashboard.erpc.global](https://dashboard.erpc.global) unlocks the
 | `erpc ai` | | ✅ |
 | `erpc worker` | | ✅ |
 | `erpc gpu` | | ✅ |
+| `erpc runner` | | ✅ |
 | `erpc storage`, `erpc backup` | | ✅ |
 | `erpc federation`, `erpc federation setup` | | ✅ |
 
@@ -525,6 +526,7 @@ commands the flag has to go before the command.
 | `ai`, `resume`, `memory`, `skills` | [The assistant](docs/ai.md), its saved conversations, memory and skills |
 | `worker` (`w`) | [Your own apps](docs/worker.md) on a server |
 | `gpu` | Hourly NVIDIA GPUs (`catalog`, `list`, `show`, `start`, `wait`, `extend`, `end`) paid from ERPC Credit |
+| `runner` | Ephemeral GitHub Actions runners (`overview`, `catalog`, `installations`, `link`, `unlink`, `runs`, `show`, `wait`) billed by the minute from ERPC Credit |
 | `storage` (`st`), `backup` | [ERPC Global Storage](docs/storage-encryption.md) and [machine backups](docs/backup.md) |
 | `federation` | Rules that let a GitHub Actions workflow exchange its identity token for a short-lived ERPC credential, with per-run and monthly caps; `federation setup` makes one step by step and prints the workflow lines that use the [GitHub Action](.github/actions/federation) |
 | `wallet` | The Base wallet that buys ERPC Credit with EURC ([details](docs/ai.md#wallet-erpc-wallet)) |
