@@ -23,6 +23,7 @@ pub mod gpu;
 pub mod hourly;
 #[cfg(feature = "node-check-pilot")]
 pub mod node_check;
+pub mod runner;
 pub mod storage;
 pub mod udp;
 pub mod worker;

@@ -14,6 +14,14 @@ whose version has no entry below.
 
 ### Added
 
+- `erpc runner overview`, `catalog`, `installations`, `link`, `unlink`,
+  `runs`, `show` and `wait`: manage ERPC Runner (ephemeral GitHub Actions
+  runners billed by the minute from ERPC Credit) directly from the command line
+  and scripts (`--json`, and localized help and messages in `en`, `ja`, `zh`
+  and `ru`). `link` runs secretless GitHub Device Flow ownership verification
+  against `/v3/runner/github-device/*`, checks the verification URL against the
+  outbound destination allowlist before opening or printing it, and links the
+  chosen GitHub App installation without storing any GitHub token.
 - `erpc gpu catalog`, `list`, `show`, `start`, `wait`, `extend` and `end`:
   manage hourly NVIDIA GPU instances directly from the command line and scripts
   (`--json`, and localized help and messages in `en`, `ja`, `zh` and `ru`).

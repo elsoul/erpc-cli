@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"runner" = "ERPC クレジットの分単位課金で使える使い捨て GitHub Actions ランナー"
+"runner overview" = "ERPC クレジット利用可能額・直近 24 時間のランナー稼働状況・上限・連携済みインストールを表示する"
+"runner catalog" = "利用可能なランナーサイズ・スペック・EUR 分単価・ワークフロー用ラベルを表示する"
+"runner installations" = "ERPC アカウントに連携済みの GitHub App インストール一覧を表示する"
+"runner link" = "シークレット不要の GitHub Device Flow で所有権を確認し、GitHub App インストールを連携する"
+"runner link --installation" = "認証完了後に連携する GitHub App インストール ID"
+"runner link --no-browser" = "ブラウザを自動で開かず、GitHub 認証 URL とワンタイムコードを表示する"
+"runner link --yes" = "GitHub Device Flow 認証の完了後、確認せずに連携する"
+"runner unlink" = "ERPC アカウントから GitHub App インストールの連携を解除する"
+"runner unlink <installation_id>" = "GitHub App インストール ID（`erpc runner installations` に表示される番号）"
+"runner unlink --yes" = "確認せずに連携を解除する"
+"runner runs" = "最近の ERPC Runner 実行履歴と分単位の ERPC クレジット課金額を表示する"
+"runner runs --limit" = "取得する件数（1〜100）"
+"runner runs --cursor" = "この実行 ID より古い履歴を取得する（前ページの nextCursor）"
+"runner runs --status" = "指定した状態の実行のみに絞り込む"
+"runner show" = "指定した ERPC Runner 実行の詳細を表示する"
+"runner show <id>" = "実行 ID（`erpc runner runs` に表示される番号）"
+"runner wait" = "ERPC Runner の実行が完了状態になるまで待機する"
+"runner wait <id>" = "実行 ID（`erpc runner runs` に表示される番号）"
+"runner wait --timeout" = "待機を打ち切るまでの最大秒数（30〜3600）"

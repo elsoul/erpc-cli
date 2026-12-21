@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"runner" = "Эфемерные раннеры GitHub Actions с поминутной оплатой из кредитов ERPC"
+"runner overview" = "Показать доступный остаток кредитов ERPC, использование раннеров за 24 часа, лимиты и привязанные установки"
+"runner catalog" = "Показать доступные размеры раннеров, характеристики, поминутные тарифы в EUR и метки для workflow"
+"runner installations" = "Показать установки GitHub App, привязанные к вашему аккаунту ERPC"
+"runner link" = "Подтвердить владение установкой GitHub App через Device Flow без сохранения токена и привязать её"
+"runner link --installation" = "Идентификатор установки GitHub App для привязки после авторизации"
+"runner link --no-browser" = "Вывести адрес подтверждения GitHub и одноразовый код без открытия браузера"
+"runner link --yes" = "Привязать без дополнительного подтверждения после авторизации в GitHub Device Flow"
+"runner unlink" = "Отвязать установку GitHub App от вашего аккаунта ERPC"
+"runner unlink <installation_id>" = "Идентификатор установки GitHub App из `erpc runner installations`"
+"runner unlink --yes" = "Отвязать без подтверждения"
+"runner runs" = "Показать недавние запуски ERPC Runner и поминутные списания кредитов ERPC"
+"runner runs --limit" = "Количество запрашиваемых записей (от 1 до 100)"
+"runner runs --cursor" = "Запросить записи старше указанного идентификатора запуска (nextCursor предыдущей страницы)"
+"runner runs --status" = "Отфильтровать показанные запуски по состоянию"
+"runner show" = "Показать все сведения об одном запуске ERPC Runner"
+"runner show <id>" = "Идентификатор запуска из `erpc runner runs`"
+"runner wait" = "Дождаться завершения запуска ERPC Runner"
+"runner wait <id>" = "Идентификатор запуска из `erpc runner runs`"
+"runner wait --timeout" = "Максимальное время ожидания в секундах (от 30 до 3600)"
