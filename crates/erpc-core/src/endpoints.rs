@@ -42,7 +42,12 @@ pub const SERVICE_HOSTS: &[&str] = &[
 ];
 
 /// Hosts opened in the operator's browser. No credential is ever sent by `erpc`.
-pub const BROWSER_HOSTS: &[&str] = &["dashboard.erpc.global", "erpc.global", "x.com"];
+pub const BROWSER_HOSTS: &[&str] = &[
+    "dashboard.erpc.global",
+    "erpc.global",
+    "github.com",
+    "x.com",
+];
 
 /// Release distribution and update checks. No credential is sent.
 pub const DISTRIBUTION_HOSTS: &[&str] = &[

@@ -180,15 +180,70 @@ fn check_ticket<'a>(value: &'a str, name: &str) -> Result<&'a str, ApiError> {
     Ok(trimmed)
 }
 
+fn sanitize_one_line(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control() && !crate::reorders(*c))
+        .take(240)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn parse_get_reply(status: u16, text: &str) -> Result<Value, ApiError> {
+    if status == 200 {
+        return serde_json::from_str(text).map_err(|e| ApiError::Malformed(e.to_string()));
+    }
+    if status == 401 {
+        return Err(ApiError::Unauthorized);
+    }
+    let body = serde_json::from_str(text).unwrap_or(Value::Null);
+    if status == 403 && is_auth_middleware_403(&body) {
+        return Err(ApiError::Unauthorized);
+    }
+    if status == 404 {
+        return Err(ApiError::NoAccount);
+    }
+    let msg = body
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let code = body.get("code").and_then(Value::as_str).unwrap_or_default();
+    let cleaned = match (sanitize_one_line(msg), sanitize_one_line(code)) {
+        (m, c) if !m.is_empty() && !c.is_empty() => format!("{m} ({c})"),
+        (m, _) if !m.is_empty() => m,
+        (_, c) if !c.is_empty() => c,
+        _ => String::new(),
+    };
+    if cleaned.is_empty() {
+        Err(ApiError::Status(status))
+    } else {
+        Err(ApiError::Refused {
+            status,
+            message: cleaned,
+        })
+    }
+}
+
+async fn read_json(
+    client: &AuthClient,
+    access_token: &SecretString,
+    url: &str,
+) -> Result<Value, ApiError> {
+    let (status, text) = client
+        .get_with_token(Audience::AuthApi, url, access_token)
+        .await?;
+    parse_get_reply(status, &text)
+}
+
 /// Reads [`OVERVIEW_URL`] as the signed-in account.
 ///
 /// # Errors
 ///
 /// [`ApiError::Unauthorized`] for a refused session, [`ApiError::NoAccount`] on
-/// `404`, [`ApiError::Refused`] on another non-200 status, or transport/parse
-/// errors.
+/// `404`, [`ApiError::Refused`] (or [`ApiError::Status`]) on another non-200
+/// status, or transport/parse errors.
 pub async fn overview(client: &AuthClient, access_token: &SecretString) -> Result<Value, ApiError> {
-    crate::account::read(client, access_token, OVERVIEW_URL).await
+    read_json(client, access_token, OVERVIEW_URL).await
 }
 
 /// Reads one page of [`RUNS_URL`] as the signed-in account.
@@ -204,7 +259,7 @@ pub async fn runs(
     cursor: Option<u32>,
 ) -> Result<Value, ApiError> {
     let url = runs_url(limit, cursor)?;
-    crate::account::read(client, access_token, &url).await
+    read_json(client, access_token, &url).await
 }
 
 /// Looks up one runner execution `id` (`1..=MAX_RUN_ID`) using the keyset
@@ -453,5 +508,46 @@ mod tests {
         assert!(check_ticket("short", "ticket").is_err());
         assert!(check_ticket(&"a".repeat(MAX_TICKET_BYTES + 1), "ticket").is_err());
         assert!(check_ticket("abcdefghijklmnop\n", "ticket").is_err());
+    }
+
+    #[test]
+    fn parse_get_reply_maps_404_to_no_account_and_preserves_refusal_reasons() {
+        let ok = parse_get_reply(200, r#"{"success":true,"data":{}}"#).expect("200");
+        assert_eq!(ok["success"], json!(true));
+        assert!(matches!(
+            parse_get_reply(200, "<!DOCTYPE html>"),
+            Err(ApiError::Malformed(_))
+        ));
+        assert!(matches!(
+            parse_get_reply(401, "{}"),
+            Err(ApiError::Unauthorized)
+        ));
+        assert!(matches!(
+            parse_get_reply(
+                403,
+                r#"{"success":false,"code":"access_token_not_allowed","message":"no"}"#
+            ),
+            Err(ApiError::Unauthorized)
+        ));
+        assert!(matches!(
+            parse_get_reply(
+                404,
+                r#"{"success":false,"code":"user_not_found","message":"Account not found"}"#
+            ),
+            Err(ApiError::NoAccount)
+        ));
+        match parse_get_reply(
+            503,
+            r#"{"success":false,"code":"runner_unavailable","message":"Service temporarily unavailable"}"#,
+        ) {
+            Err(ApiError::Refused { status, message }) => {
+                assert_eq!(status, 503);
+                assert_eq!(
+                    message,
+                    "Service temporarily unavailable (runner_unavailable)"
+                );
+            }
+            other => panic!("expected Refused, got {other:?}"),
+        }
     }
 }

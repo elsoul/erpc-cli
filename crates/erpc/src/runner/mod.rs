@@ -318,8 +318,8 @@ impl RunnerBackend for SignedBackend<'_> {
 
 /// Runs `erpc runner`.
 pub(crate) async fn run(json: bool, action: Action) -> Outcome {
-    let has_terminal = crate::account::session::has_terminal();
-    let plan = match prepare(action, has_terminal) {
+    let interactive_terminal = crate::account::session::has_terminal() && !json;
+    let plan = match prepare(action, interactive_terminal) {
         Ok(plan) => plan,
         Err(e) => return e.into(),
     };
@@ -493,9 +493,18 @@ fn format_ram_mib(ram_mib: u64) -> String {
     }
 }
 
+fn is_valid_github_url(url: &str) -> bool {
+    erpc_auth::device_flow::is_verification_url(url, "github.com")
+        && erpc_core::endpoints::ensure_service_url(url).is_ok()
+}
+
+fn is_valid_user_code(code: &str) -> bool {
+    (1..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 fn checked_public_url(candidate: &str, fallback: &'static str) -> String {
     let trimmed = candidate.trim();
-    if !trimmed.is_empty() && erpc_core::endpoints::ensure_service_url(trimmed).is_ok() {
+    if is_valid_github_url(trimmed) {
         trimmed.to_owned()
     } else {
         fallback.to_owned()
@@ -946,8 +955,10 @@ async fn poll_until_authorized<B: RunnerBackend>(
     initial_interval_secs: u64,
     install_url: &str,
 ) -> Result<(String, Vec<VerifiedInstallation>), CliError> {
+    const MIN_DEVICE_POLL_SECS: u64 = 5;
+    const MAX_DEVICE_POLL_SECS: u64 = 60;
     let max_wait = Duration::from_secs(expires_in_secs.clamp(10, 1800));
-    let mut interval_secs = initial_interval_secs.clamp(1, 60);
+    let mut interval_secs = initial_interval_secs.clamp(MIN_DEVICE_POLL_SECS, MAX_DEVICE_POLL_SECS);
     let mut waited = Duration::ZERO;
     let mut transient_failures: u32 = 0;
 
@@ -967,15 +978,17 @@ async fn poll_until_authorized<B: RunnerBackend>(
                 match text(data, "status") {
                     "pending" => {
                         if let Some(next) = data.get("intervalSeconds").and_then(Value::as_u64) {
-                            interval_secs = next.clamp(1, 60);
+                            interval_secs = next.clamp(MIN_DEVICE_POLL_SECS, MAX_DEVICE_POLL_SECS);
                         }
                     }
                     "slow_down" => {
+                        let bumped = interval_secs.saturating_add(5);
                         let next = data
                             .get("intervalSeconds")
                             .and_then(Value::as_u64)
-                            .unwrap_or_else(|| interval_secs.saturating_add(5));
-                        interval_secs = next.clamp(1, 60);
+                            .unwrap_or(bumped)
+                            .max(bumped);
+                        interval_secs = next.clamp(MIN_DEVICE_POLL_SECS, MAX_DEVICE_POLL_SECS);
                     }
                     "denied" => {
                         return Err(CliError::new(Code::Failed, t!("runner.link.denied")));
@@ -1120,12 +1133,7 @@ fn parse_started_device(reply: &Reply, install_url: &str) -> Result<StartedDevic
         .get("intervalSeconds")
         .and_then(Value::as_u64)
         .unwrap_or(5);
-    if token.is_empty()
-        || uri.is_empty()
-        || code.is_empty()
-        || code.chars().any(char::is_control)
-        || erpc_core::endpoints::ensure_service_url(uri).is_err()
-    {
+    if token.is_empty() || !is_valid_user_code(code) || !is_valid_github_url(uri) {
         return Err(CliError::new(
             Code::Failed,
             t!("runner.error.malformed_device_reply"),
@@ -1321,7 +1329,11 @@ async fn run_runs<B: RunnerBackend>(
         })
         .map(sanitize_run_json)
         .collect();
-    let next_cursor = data.get("nextCursor").cloned().unwrap_or(Value::Null);
+    let next_cursor: Option<u32> = data
+        .get("nextCursor")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| (1..=MAX_RUN_ID).contains(n));
 
     if json {
         crate::print_json(&json!({
@@ -1331,7 +1343,12 @@ async fn run_runs<B: RunnerBackend>(
         return Ok(Outcome::Done(String::new()));
     }
     if items.is_empty() {
-        return Ok(Outcome::Done(t!("runner.runs.empty")));
+        let mut empty = t!("runner.runs.empty");
+        if let Some(cursor) = next_cursor {
+            empty.push_str("\n\n");
+            empty.push_str(&t!("runner.runs.next_page_hint", cursor));
+        }
+        return Ok(Outcome::Done(empty));
     }
 
     let mut rows = vec![vec![
@@ -1360,7 +1377,7 @@ async fn run_runs<B: RunnerBackend>(
         ]);
     }
     let mut out = table(&rows);
-    if let Some(cursor) = next_cursor.as_u64() {
+    if let Some(cursor) = next_cursor {
         out.push_str("\n\n");
         out.push_str(&t!("runner.runs.next_page_hint", cursor));
     }
@@ -1751,7 +1768,7 @@ mod tests {
             "id": id,
             "installationId": 123_996_215,
             "repositoryId": 999_001,
-            "repositoryFullName": "elsoul/example",
+            "repositoryFullName": "octo-org/octo-repo",
             "size": 2,
             "priceId": "erpc-2cpu",
             "status": status,
@@ -1938,7 +1955,7 @@ mod tests {
                         },
                         {
                             "installationId": 987_654_321,
-                            "accountLogin": "elsoul-org",
+                            "accountLogin": "octo-org",
                             "accountType": "Organization",
                             "repositorySelection": "all",
                             "suspended": false
@@ -1989,46 +2006,57 @@ mod tests {
             vec![(987_654_321, "sealed_verify_ticket_1234567890".to_owned())]
         );
         assert!(text.contains("987654321"), "{text}");
-        assert!(text.contains("elsoul-org"), "{text}");
+        assert!(text.contains("octo-org"), "{text}");
     }
 
     #[tokio::test]
-    async fn link_refuses_unallowlisted_verification_uri_from_server() {
-        let backend = FakeBackend::default();
-        backend
-            .overview
-            .borrow_mut()
-            .push_back(Ok(sample_overview()));
-        backend.device_starts.borrow_mut().push_back(Ok(Reply {
-            status: 200,
-            body: json!({
-                "success": true,
-                "data": {
-                    "deviceSessionToken": "sealed_device_token_1234567890",
-                    "userCode": "ABCD-1234",
-                    "verificationUri": "https://evil.example/device",
-                    "expiresInSeconds": 600,
-                    "intervalSeconds": 5
-                }
-            }),
-        }));
+    async fn link_refuses_non_github_loopback_metacharacter_or_bidi_device_payloads() {
+        let untrusted_host = format!("{}evil.example/device", "https://");
+        let loopback_url = format!("{}127.0.0.1:9222/json", "http://");
+        for (bad_uri, bad_code) in [
+            (untrusted_host.as_str(), "ABCD-1234"),
+            (loopback_url.as_str(), "ABCD-1234"),
+            ("https://dashboard.erpc.global/en", "ABCD-1234"),
+            ("https://github.com/login/device?a=1&b=2", "ABCD-1234"),
+            ("https://github.com/login/device", "ABCD\u{202e}1234"),
+            ("https://github.com/login/device", "ABCD 1234"),
+        ] {
+            let backend = FakeBackend::default();
+            backend
+                .overview
+                .borrow_mut()
+                .push_back(Ok(sample_overview()));
+            backend.device_starts.borrow_mut().push_back(Ok(Reply {
+                status: 200,
+                body: json!({
+                    "success": true,
+                    "data": {
+                        "deviceSessionToken": "sealed_device_token_1234567890",
+                        "userCode": bad_code,
+                        "verificationUri": bad_uri,
+                        "expiresInSeconds": 600,
+                        "intervalSeconds": 5
+                    }
+                }),
+            }));
 
-        let err = execute(
-            &backend,
-            false,
-            Plan::Link(LinkPlan {
-                installation_id: None,
-                no_browser: true,
-                yes: true,
-                has_terminal: false,
-            }),
-            |_, _| Ok(()),
-            |_, _, _| Ok(0),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err.code, Code::Failed);
-        assert!(backend.presented.borrow().is_empty());
+            let err = execute(
+                &backend,
+                false,
+                Plan::Link(LinkPlan {
+                    installation_id: None,
+                    no_browser: true,
+                    yes: true,
+                    has_terminal: false,
+                }),
+                |_, _| Ok(()),
+                |_, _, _| Ok(0),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.code, Code::Failed, "{bad_uri} / {bad_code}");
+            assert!(backend.presented.borrow().is_empty());
+        }
     }
 
     #[tokio::test]

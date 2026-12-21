@@ -222,11 +222,12 @@ code as authoritative if the two ever disagree.
   - At runtime it is called before `erpc` opens a page in a browser: the
     issuer's verification page (which `erpc-auth` has already required to be an
     `https` URL on the issuer's own host, made of a narrow set of characters),
-    the ERPC dashboard (`dashboard.erpc.global`), or the local `127.0.0.1`
-    `/start?nonce=…` link during `erpc ai` `x_link_account`, which redirects
-    the browser to `x.com` (`/i/oauth2/authorize`) after checking the URL with
-    `ensure_service_url` and verifying that only public X OAuth 2.0 scopes are
-    requested.
+    GitHub's Device Flow verification page (`github.com`, checked the same way
+    on `github.com` during `erpc runner link`), the ERPC dashboard
+    (`dashboard.erpc.global`), or the local `127.0.0.1` `/start?nonce=…` link
+    during `erpc ai` `x_link_account`, which redirects the browser to `x.com`
+    (`/i/oauth2/authorize`) after checking the URL with `ensure_service_url` and
+    verifying that only public X OAuth 2.0 scopes are requested.
   - Where the access token and the refresh token may each be sent is
     narrower than this list, and is set out in `SECURITY.md`.
 - `scripts/check-oss-hygiene.sh` additionally blocks cloud account
@@ -263,7 +264,7 @@ services listed below.
 | `solana-snapshot-*.erpc.global` | snapshot mirrors | none |
 | `install.erpc.global` | installer script, and its `/.well-known/security.txt` contact file | none |
 | the Sentry ingest host its DSN names: `o*.ingest.sentry.io`, `o*.ingest.de.sentry.io` or `o*.ingest.us.sentry.io` (`WORKER_REPORT_HOST_PATTERNS`; the worker refuses a DSN naming any other host) | installer worker error reports, only when its `SENTRY_DSN` secret is set ([Install counts](install-counts.md#error-reports)); the `erpc` CLI sends nothing there | the DSN's public key |
-| `github.com`, `api.github.com` | releases, attestations, the pinned restic `erpc backup` installs; the repository ids `erpc federation create` reads, anonymously | none |
+| `github.com`, `api.github.com` | releases, attestations, the pinned restic `erpc backup` installs; the repository ids `erpc federation create` reads, anonymously; the GitHub Device Flow verification page (`https://github.com/login/device`) opened in the browser during `erpc runner link`, and the ERPC Runner GitHub App installation page | none |
 | `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | release artifact downloads | none |
 | `bitcoincore.org` | Bitcoin Core signed checksum manifests and official release archives | none |
 | `chain.base.org` | Base public snapshot discovery and protocol documentation | none |
