@@ -12,6 +12,8 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+## [0.1.0-rc.18] - 2026-12-21
+
 ### Added
 
 - `erpc runner overview`, `catalog`, `installations`, `link`, `unlink`,
@@ -2008,7 +2010,8 @@ version.
 - `docs/verify-release.md`: verify signatures against a key saved once from
   `main`, not against `pubkey.txt` at the tag being checked.
 
-[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.17...HEAD
+[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.18...HEAD
+[0.1.0-rc.18]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.18
 [0.1.0-rc.17]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.17
 [0.1.0-rc.16]: https://github.com/elsoul/erpc-cli/tree/v0.1.0-rc.16
 [0.1.0-rc.15]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.15
