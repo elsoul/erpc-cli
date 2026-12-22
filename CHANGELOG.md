@@ -12,6 +12,14 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
+### Changed
+
+- First stable `0.1.0` release following live production verification of
+  `0.1.0-rc.18` across `erpc gpu` and `erpc runner`; `install.erpc.global` now
+  selects `v0.1.0` as the latest stable release.
+
 ## [0.1.0-rc.18] - 2026-12-21
 
 ### Added
@@ -2010,7 +2018,8 @@ version.
 - `docs/verify-release.md`: verify signatures against a key saved once from
   `main`, not against `pubkey.txt` at the tag being checked.
 
-[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0-rc.18...HEAD
+[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0
 [0.1.0-rc.18]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.18
 [0.1.0-rc.17]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.17
 [0.1.0-rc.16]: https://github.com/elsoul/erpc-cli/tree/v0.1.0-rc.16

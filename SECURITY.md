@@ -31,8 +31,7 @@ unless you prefer otherwise.
 
 ## Supported versions
 
-Only the latest release receives security fixes. Every release so far is a
-pre-release.
+Only the latest release receives security fixes.
 
 ## Scope
 
