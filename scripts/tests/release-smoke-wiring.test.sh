@@ -43,6 +43,7 @@ x86_64-unknown-linux-musl ubuntu-22.04'
     return 0
   fi
   printf '%s\n' "$1" | grep -Fxq "        startsWith(matrix.runner, 'macos-')" \
+    && printf '%s\n' "$1" | grep -Fxq "        || matrix.runner == 'windows-2022'" \
     && printf '%s\n' "$1" | grep -Fxq '        || matrix.runner' \
     && printf '%s\n' "$1" | grep -Fxq "        if: runner.environment == 'self-hosted' && matrix.target == 'x86_64-apple-darwin'" \
     && printf '%s\n' "$1" | grep -Fxq '          arch -x86_64 /usr/bin/true 2>/dev/null || {'

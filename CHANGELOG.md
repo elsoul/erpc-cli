@@ -12,6 +12,25 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-22
+
+### Changed
+
+- `erpc version` now prints a single concise line (`erpc <version> (<commit> <target>)`
+  when built from a stamped release commit, or `erpc <version> (<target>)`
+  otherwise) instead of multi-line output with `unknown` placeholders;
+  `erpc --json version` continues to include `version`, `git_commit`,
+  `build_time`, `target` and the embedded `worker_agents` SHA-256 digests.
+- Release pipeline and CI acceleration: Linux `erpc-worker-agent` binaries are
+  built and independently rebuilt once in the digest-pinned `rust` container
+  image so every platform archive embeds identical verified agent bytes; the
+  independent Linux `erpc` rebuild runs alongside `build-local-artifacts` rather
+  than waiting for Windows and macOS; Windows release, preflight, smoke and
+  worker-agent jobs run on the isolated self-hosted Windows runners; crates.io
+  Trusted Publishing runs post-announce alongside the installer Worker deploy;
+  and release builds use deterministic ThinLTO (`codegen-units = 1`,
+  `lto = "thin"`).
+
 ## [0.1.0] - 2026-12-22
 
 ### Changed
@@ -2018,7 +2037,8 @@ version.
 - `docs/verify-release.md`: verify signatures against a key saved once from
   `main`, not against `pubkey.txt` at the tag being checked.
 
-[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.1
 [0.1.0]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0
 [0.1.0-rc.18]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.18
 [0.1.0-rc.17]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.17

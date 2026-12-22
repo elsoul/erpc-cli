@@ -619,7 +619,7 @@ is bought.
    after a yes (yours, or `--yes`), your key goes in and password logins go
    off.
 4. Installs the agent (the one this erpc carries, for the server's machine;
-   `erpc version` shows its SHA-256) and the worker's hardened systemd unit
+   `erpc --json version` shows its SHA-256) and the worker's hardened systemd unit
    (`erpc-worker-<app>-<env>`), and tells `needrestart` to leave worker
    units alone; when that cannot be written, it says so and goes on. An
    agent that does not run is started, locked. One that runs is left

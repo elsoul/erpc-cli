@@ -88,7 +88,7 @@ See [where keys are kept](#where-your-keys-are) and the
 
 ## Project status
 
-Current release: `v0.1.0`. RPC node workflows cover 18 chains; validator
+Current release: `v0.1.1`. RPC node workflows cover 18 chains; validator
 workflows cover the supported subset. Live acceptance is still in progress
 for most chains. Check the [chain source map](docs/chains/README.md) and each
 chain's guide before choosing a deployment.
@@ -150,8 +150,8 @@ irm https://install.erpc.global/ps1 | iex
 
 These URLs select the latest stable release (falling back to the most recently
 published prerelease only when no stable release exists). To pin a
-version, use `https://install.erpc.global/v0.1.0` or
-`https://install.erpc.global/v0.1.0/ps1`. The release workflow updates the selected version after publication,
+version, use `https://install.erpc.global/v0.1.1` or
+`https://install.erpc.global/v0.1.1/ps1`. The release workflow updates the selected version after publication,
 when it deploys the installer. Edge and client caches may delay what
 clients see.
 
@@ -599,7 +599,7 @@ The rules for these, and for writing a message, are in
 
 ## Status
 
-Current release: `v0.1.0`. The commands above exist and pass their offline
+Current release: `v0.1.1`. The commands above exist and pass their offline
 checks; acceptance on real hosts is still under way for most chains, and each
 chain's guide says where it stands. erpc is the Rust successor of
 [SLV](https://github.com/ValidatorsDAO/slv).

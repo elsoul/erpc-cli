@@ -91,11 +91,58 @@ if ! provide present "$base:$system_unzip:$seven"; then
 fi
 [ ! -s "$work/present/github_path" ] || bad "GITHUB_PATH changed although unzip is on PATH"
 
-# Neither unzip nor 7z: it fails and adds nothing.
+# Neither unzip, 7z nor Python 3: it fails and adds nothing.
 if provide neither "$base"; then
-  bad "provide-unzip.sh passed with neither unzip nor 7z on PATH"
+  bad "provide-unzip.sh passed with neither unzip, 7z nor Python 3 on PATH"
 fi
-[ ! -s "$work/neither/github_path" ] || bad "GITHUB_PATH changed with neither unzip nor 7z on PATH"
+[ ! -s "$work/neither/github_path" ] || bad "GITHUB_PATH changed with neither unzip, 7z nor Python 3 on PATH"
+
+# No unzip and no 7z, but Python 3 (`python`) on PATH: extracts a real .zip and
+# refuses unsupported argument forms without extracting.
+pybin="$work/pybin"
+mkdir -p "$pybin"
+ln -s "$(command -v python3)" "$pybin/python"
+if ! provide pyfallback "$base:$pybin"; then
+  bad "provide-unzip.sh failed with Python 3 on PATH: $(cat "$work/pyfallback/out")"
+fi
+pywant="$work/pyfallback/temp/windows-unzip/bin"
+if [ "$(cat "$work/pyfallback/github_path")" != "$pywant" ]; then
+  bad "GITHUB_PATH for Python 3 fallback is '$(cat "$work/pyfallback/github_path")', not '$pywant'"
+fi
+pyextract="$work/pyextract"
+mkdir -p "$pyextract/src"
+printf 'hello-zip\n' >"$pyextract/src/payload.txt"
+python3 -c '
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as zf:
+    zf.write(sys.argv[2], "payload.txt")
+' "$pyextract/sample.zip" "$pyextract/src/payload.txt"
+mkdir -p "$pyextract/out"
+if ! (cd "$pyextract/out" && PATH="$pywant:$base:$pybin" unzip -q "$pyextract/sample.zip"); then
+  bad "Python 3 fallback unzip failed on a valid .zip archive"
+fi
+if [ "$(cat "$pyextract/out/payload.txt" 2>/dev/null)" != "hello-zip" ]; then
+  bad "Python 3 fallback unzip did not extract payload.txt"
+fi
+for args in "$pyextract/sample.zip" "-q" "-o $pyextract/sample.zip"; do
+  mkdir -p "$pyextract/bad"
+  # shellcheck disable=SC2086
+  (cd "$pyextract/bad" && PATH="$pywant:$base:$pybin" unzip $args) 2>/dev/null
+  rc=$?
+  [ "$rc" -eq 2 ] || bad "Python 3 fallback 'unzip $args' exited $rc, not 2"
+  [ ! -e "$pyextract/bad/payload.txt" ] || bad "Python 3 fallback 'unzip $args' extracted unexpectedly"
+  rm -rf "$pyextract/bad"
+done
+
+# Non-Python-3 stub (e.g. Microsoft Store stub or Python 2) is rejected.
+badpy="$work/badpy"
+mkdir -p "$badpy"
+printf '#!/usr/bin/env bash\nexit 9009\n' >"$badpy/python"
+chmod +x "$badpy/python"
+if provide stubpy "$base:$badpy"; then
+  bad "provide-unzip.sh accepted a broken python stub"
+fi
+[ ! -s "$work/stubpy/github_path" ] || bad "GITHUB_PATH changed for a broken python stub"
 
 # The wiring, on the real files and on weakened copies.
 python3 - "$repo_root" <<'PY' || fail=1
@@ -119,23 +166,29 @@ def job(text, name):
 
 
 def wired(text, indent):
-    """The action runs on Windows before the first install of cargo-zigbuild."""
+    """The action runs on Windows before the first install-action call."""
     seen = False
     for step in steps(text, indent):
         if re.search(r"""uses: "?\./\.github/actions/windows-unzip"?\s*$""", step, re.M):
             seen = re.search(r"""if: "?runner\.os == 'Windows'"?\s*$""", step, re.M) is not None
-        elif "taiki-e/install-action@" in step and "cargo-zigbuild" in step:
+        elif "taiki-e/install-action@" in step:
             return seen
     return False
 
 
+def no_install_action(text):
+    return "taiki-e/install-action@" not in text
+
+
 cases = [
     ("ci.yml worker-agents", lambda: job((root / ".github/workflows/ci.yml").read_text(), "worker-agents"), 6),
-    ("release-preflight.yml", lambda: (root / ".github/workflows/release-preflight.yml").read_text(), 6),
-    ("build-setup.yml", lambda: (root / ".github/build-setup.yml").read_text(), 0),
-    ("release.yml", lambda: (root / ".github/workflows/release.yml").read_text(), 6),
+    ("release-preflight.yml archive", lambda: job((root / ".github/workflows/release-preflight.yml").read_text(), "archive"), 6),
 ]
 failed = False
+for label, path in [("build-setup.yml", ".github/build-setup.yml"), ("release.yml", ".github/workflows/release.yml")]:
+    if not no_install_action((root / path).read_text()):
+        print(f"FAIL: {label}: uses install-action without being listed in cases", file=sys.stderr)
+        failed = True
 for name, read, indent in cases:
     text = read()
     if not wired(text, indent):
@@ -158,4 +211,4 @@ PY
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "windows-unzip: provides a 7z unzip only where unzip is missing, refuses 5 other forms, and runs before every Windows cargo-zigbuild install (4 files, 12 weakened copies rejected)"
+echo "windows-unzip: provides a 7z unzip only where unzip is missing, refuses 5 other forms, and runs before every Windows install-action call"

@@ -11,9 +11,13 @@ rules:
       - release.yml
   secrets-inherit:
     ignore:
-      # The generated workflow calls release-publish.yml and installer-worker.yml.
-      # Both are repository-owned workflows; their `release` environment is open
-      # to v* tags only, which only admins may push (a tag ruleset).
+      # The generated workflow calls five repository-owned reusable workflows:
+      # release-agents.yml and release-rebuild.yml (contents: read only, no
+      # environment or secrets); release-publish.yml (minisign signing under
+      # `environment: release`); installer-worker.yml (Cloudflare deploy under
+      # `environment: release`); and release-crates.yml (crates.io OIDC under
+      # `environment: release`, id-token: write). The `release` environment is
+      # open to v* tags only, which only admins may push (a tag ruleset).
       - release.yml
   unpinned-images:
     ignore:

@@ -10,13 +10,15 @@
 # fails after the download. install-action 2.90.19 extracts with 7z in that
 # case; until that version is old enough to pin, this does the same.
 #
-# Where unzip is on PATH it does nothing. Otherwise it needs 7z on PATH and
-# adds a directory to GITHUB_PATH whose `unzip` runs `7z x` and accepts only
-# the form install-action uses. install-action has checked the archive's
-# SHA-256 before it extracts. scripts/tests/windows-unzip.test.sh tests it.
+# Where unzip is on PATH it does nothing. Otherwise it needs 7z or Python 3 on
+# PATH and adds a directory to GITHUB_PATH whose `unzip` runs `7z x` (or
+# `python -m zipfile -e` when 7z is absent, as on the self-hosted Windows
+# runners) and accepts only the `unzip -q <archive>` form. The caller checks
+# the archive's SHA-256 before it extracts. scripts/tests/windows-unzip.test.sh
+# tests both backends.
 
-name: unzip for install-action on Windows
-description: Provide a 7z-backed unzip where the Windows runner image has none
+name: unzip for Windows CI tool installs
+description: Provide a 7z- or Python-3-backed unzip where the Windows runner has none
 runs:
   using: composite
   steps:
