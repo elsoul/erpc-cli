@@ -281,5 +281,47 @@ else
   bad "the untagged preflight builds and smokes every target in the dist plan" "preflight and dist target sets differ"
 fi
 
+# 7. Behavioral check on release-publish.yml's rebuild-compare script: passes
+#    when the archive's erpc binary matches the parallel rebuild digest, and
+#    fails closed on a hash mismatch, an invalid digest, or a missing archive.
+compare_step=$(awk '
+  /^  rebuild-compare:/ { job = 1; next }
+  job && /^  [a-z]/ { exit }
+  job && /^      - name: compare published archive against parallel independent rebuild$/ { step = 1; next }
+  job && step && /^      - / { exit }
+  job && step && /^        run: \|/ { run = 1; next }
+  job && step && run { sub(/^          /, ""); print }
+' "$custom")
+cmp_dir="$tmp/cmp"
+mkdir -p "$cmp_dir/pkg" "$cmp_dir/artifacts" "$cmp_dir/rebuilt"
+printf 'deterministic-erpc-binary\n' > "$cmp_dir/pkg/erpc"
+good_hash=$( (if command -v sha256sum >/dev/null 2>&1; then sha256sum "$cmp_dir/pkg/erpc"; else shasum -a 256 "$cmp_dir/pkg/erpc"; fi) | cut -d' ' -f1 )
+tar -C "$cmp_dir/pkg" -cJf "$cmp_dir/artifacts/erpc-x86_64-unknown-linux-musl.tar.xz" erpc
+if ! command -v sha256sum >/dev/null 2>&1; then
+  mkdir -p "$tmp/shim"
+  printf '#!/usr/bin/env bash\nexec shasum -a 256 "$@"\n' > "$tmp/shim/sha256sum"
+  chmod +x "$tmp/shim/sha256sum"
+  PATH="$tmp/shim:$PATH"
+fi
+printf '%s\n' "$good_hash" > "$cmp_dir/rebuilt/erpc-x86_64-unknown-linux-musl.sha256"
+cmp_pass=no; cmp_mismatch=no; cmp_invalid=no; cmp_missing=no
+if [ -n "$compare_step" ]; then
+  (cd "$cmp_dir" && TARGET=x86_64-unknown-linux-musl bash -c "$compare_step") >/dev/null 2>&1 && cmp_pass=yes
+  rm -rf "$cmp_dir/a"
+  printf '0000000000000000000000000000000000000000000000000000000000000000\n' > "$cmp_dir/rebuilt/erpc-x86_64-unknown-linux-musl.sha256"
+  (cd "$cmp_dir" && TARGET=x86_64-unknown-linux-musl bash -c "$compare_step") >/dev/null 2>&1 || cmp_mismatch=yes
+  rm -rf "$cmp_dir/a"
+  printf 'not-a-sha256\n' > "$cmp_dir/rebuilt/erpc-x86_64-unknown-linux-musl.sha256"
+  (cd "$cmp_dir" && TARGET=x86_64-unknown-linux-musl bash -c "$compare_step") >/dev/null 2>&1 || cmp_invalid=yes
+  rm -rf "$cmp_dir/a"
+  (cd "$cmp_dir" && TARGET=aarch64-unknown-linux-musl bash -c "$compare_step") >/dev/null 2>&1 || cmp_missing=yes
+fi
+if [ "$cmp_pass" = yes ] && [ "$cmp_mismatch" = yes ] && [ "$cmp_invalid" = yes ] && [ "$cmp_missing" = yes ]; then
+  ok "rebuild-compare passes on matching digests and fails closed on mismatched, malformed or missing artifacts"
+else
+  bad "rebuild-compare passes on matching digests and fails closed on mismatched, malformed or missing artifacts" \
+      "pass=$cmp_pass mismatch_rejected=$cmp_mismatch invalid_rejected=$cmp_invalid missing_rejected=$cmp_missing"
+fi
+
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

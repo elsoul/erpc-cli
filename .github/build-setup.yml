@@ -4,14 +4,20 @@
 # Steps cargo-dist runs before each release build (dist-workspace.toml,
 # github-build-setup).
 #
-# A release build reads nothing another workflow could write. The macOS and
-# Windows targets build on persistent elsoul self-hosted runners, which serve
-# CI as well, so there the isolation step points everything the build writes
-# or installs at this job's own $RUNNER_TEMP:
-#   - no compiler wrapper: RUSTC_WRAPPER=sccache is cleared for the build;
+# The macOS and Windows targets build on persistent elsoul self-hosted runners,
+# which keep state between jobs and serve CI as well. On those machines the
+# isolation step points Cargo's mutable state and tool installs at this job's
+# own $RUNNER_TEMP:
+#   - no compiler wrapper: RUSTC_WRAPPER=sccache (shared across CI jobs) is
+#     cleared for the release build;
 #   - CARGO_HOME (the crate registry, and where the dist and cargo-auditable
 #     installers put their binaries) starts empty under $RUNNER_TEMP;
-#   - installers are told not to edit shell profiles or write outside CARGO_HOME.
+#   - XDG_CONFIG_HOME is isolated under $RUNNER_TEMP, and installers are told
+#     not to edit shell profiles or write outside CARGO_HOME.
+# The checkout is clean (`target/` starts empty). The machine's rustup
+# (`RUSTUP_HOME`, which verifies the pinned 1.98.0 toolchain it downloads) and
+# `git config --global core.longpaths` (set by cargo-dist on Windows) are
+# shared across jobs on those persistent runners.
 #
 # The embedded Linux worker agents (`erpc-worker-agent-x86_64-linux` and
 # `erpc-worker-agent-aarch64-linux`) are built and independently rebuilt in the

@@ -3,13 +3,22 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The `unzip` provide-unzip.sh puts on PATH where a Windows runner has none.
-# It accepts only `unzip -q <archive>`, the form taiki-e/install-action
-# runs, and extracts into the current directory with 7z, as install-action
-# 2.90.19 does. Any other form is refused rather than guessed at.
+# It accepts only `unzip -q <archive>`, the form taiki-e/install-action and CI
+# tool steps run, and extracts into the current directory with 7z when on PATH
+# or Python 3's stdlib `zipfile` module otherwise. Any other form is refused.
 set -euo pipefail
 
 if [ "$#" -ne 2 ] || [ "$1" != -q ]; then
-  echo "unzip (7z): only 'unzip -q <archive>' is supported, not: unzip $*" >&2
+  echo "unzip: only 'unzip -q <archive>' is supported, not: unzip $*" >&2
   exit 2
 fi
-exec 7z x -tzip -y -bso0 -bsp0 -- "$2"
+
+if type -P 7z >/dev/null; then
+  exec 7z x -tzip -y -bso0 -bsp0 -- "$2"
+fi
+
+archive="$2"
+if type -P cygpath >/dev/null; then
+  archive=$(cygpath -w "$archive")
+fi
+exec python -m zipfile -e "$archive" .

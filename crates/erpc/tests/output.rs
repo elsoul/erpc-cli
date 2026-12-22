@@ -195,14 +195,26 @@ fn version_outputs_single_line_text_and_structured_json() {
     let text = String::from_utf8(plain.stdout).expect("utf-8");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 1, "expected 1 line, got: {text:?}");
+    let target = erpc_core::version::target_triple();
+    let prefix = format!("erpc {} (", env!("CARGO_PKG_VERSION"));
+    let suffix = format!("{target})");
     assert!(
-        lines[0].starts_with(&format!("erpc {} (", env!("CARGO_PKG_VERSION"))),
-        "unexpected line: {}",
+        lines[0].starts_with(&prefix),
+        "unexpected prefix: {}",
         lines[0]
     );
     assert!(
-        !lines[0].contains("unknown") || erpc_core::version::target_triple() == "unknown",
-        "unexpected unknown placeholder: {}",
+        lines[0].ends_with(&suffix),
+        "unexpected suffix: {}",
+        lines[0]
+    );
+    let middle = &lines[0][prefix.len()..lines[0].len() - suffix.len()];
+    assert!(
+        middle.is_empty()
+            || (middle.ends_with(' ')
+                && middle.trim_end().len() == 9
+                && !middle.contains("unknown")),
+        "unexpected commit segment {middle:?} in: {}",
         lines[0]
     );
 

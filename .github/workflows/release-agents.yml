@@ -67,7 +67,6 @@ jobs:
           rustup target add "$TARGET"
           cargo_home="${CARGO_HOME:-/usr/local/cargo}"
           export RUSTFLAGS="--remap-path-prefix=$PWD=/erpc --remap-path-prefix=$cargo_home=/cargo"
-          export ERPC_GIT_COMMIT="$GITHUB_SHA"
           cargo build --locked --release -p erpc-worker-agent --target "$TARGET"
           mkdir -p out
           cp "target/$TARGET/release/erpc-worker-agent" "out/erpc-worker-agent-$MACHINE-linux"

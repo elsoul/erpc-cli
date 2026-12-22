@@ -498,24 +498,45 @@ jobs:
           version: 0.14.1
           use-cache: false
           use-tool-cache: false
-      # windows-2022 from image 20261207 on has no unzip, which the pinned
-      # install-action needs for cargo-zigbuild's Windows .zip.
+      # windows-2022 and elsoul-windows with Git for Windows >= 2.56.1(2) have
+      # no unzip, which install-action and the Windows tool step below use.
       - if: runner.os == 'Windows'
         uses: ./.github/actions/windows-unzip
       - if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-zigbuild@0.24.0
-      # Installed under $RUNNER_TEMP on self-hosted runners so shared macOS and
-      # Windows machines neither touch ~/.cargo/bin nor lock running .exe files.
-      - name: install cargo-zigbuild under RUNNER_TEMP (self-hosted)
-        if: runner.environment == 'self-hosted'
+      # On the shared self-hosted Mac, HOME under $RUNNER_TEMP puts
+      # install-action's output in $HOME/.install-action/bin rather than ~/.cargo/bin.
+      - name: install cargo-zigbuild under RUNNER_TEMP (self-hosted macOS)
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         env:
           HOME: ${{ runner.temp }}/tools-home
-          CARGO_HOME: ${{ runner.temp }}/tools-cargo
         with:
           tool: cargo-zigbuild@0.24.0
+      # On Windows, install-action checks $env:USERPROFILE\.install-action\init
+      # and writes to ~/.cargo/bin whenever cargo is on PATH. Install the
+      # SHA-256-verified release directly under $RUNNER_TEMP instead so sibling
+      # runners on the same machine never contend on cargo-zigbuild.exe.
+      - name: install cargo-zigbuild under RUNNER_TEMP (self-hosted Windows)
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+        shell: bash
+        env:
+          ZIGBUILD_VERSION: "0.24.0"
+          ZIGBUILD_SHA256: "2f1637f56e2f59ee980fe548650e874c381a664803ce94f146808e5b9a5e2adf"
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/tools/bin"
+          stage="$RUNNER_TEMP/tools/zigbuild-stage"
+          mkdir -p "$bin" "$stage"
+          curl -sSfL -o "$stage/cargo-zigbuild.zip" \
+            "https://github.com/rust-cross/cargo-zigbuild/releases/download/v${ZIGBUILD_VERSION}/cargo-zigbuild-x86_64-pc-windows-msvc.zip"
+          echo "${ZIGBUILD_SHA256}  $stage/cargo-zigbuild.zip" | sha256sum -c -
+          (cd "$stage" && unzip -q cargo-zigbuild.zip)
+          cp "$stage/cargo-zigbuild.exe" "$bin/cargo-zigbuild.exe"
+          rm -rf "$stage"
+          cygpath -w "$bin" >> "$GITHUB_PATH"
       - name: build the worker agents as a release build does
         shell: bash
         run: scripts/build-worker-agents.sh
@@ -776,6 +797,7 @@ jobs:
             scripts/tests/installer-deploy.test.sh \
             scripts/tests/oss-review-variant.test.sh \
             scripts/tests/windows-unzip.test.sh \
+            scripts/tests/run-parallel-tests.test.sh \
             scripts/tests/gitleaks-rules.test.sh
       - name: hygiene gate (all tracked files)
         run: scripts/check-oss-hygiene.sh
@@ -817,7 +839,8 @@ jobs:
             scripts/tests/release-smoke-wiring.test.sh \
             scripts/tests/workflow-audit.test.sh \
             scripts/tests/installer-deploy.test.sh \
-            scripts/tests/oss-review-variant.test.sh
+            scripts/tests/oss-review-variant.test.sh \
+            scripts/tests/run-parallel-tests.test.sh
 
   # CONTRIBUTING.md: a crates.io release must be public for 14 days before it
   # enters Cargo.lock. Dependabot's cooldown covers only the version it

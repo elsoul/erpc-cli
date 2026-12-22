@@ -79,7 +79,6 @@ jobs:
           rustup target add "$LINUX_TARGET"
           cargo_home="${CARGO_HOME:-/usr/local/cargo}"
           export RUSTFLAGS="--remap-path-prefix=$PWD=/erpc --remap-path-prefix=$cargo_home=/cargo"
-          export ERPC_GIT_COMMIT="$GITHUB_SHA"
           cargo build --locked --release -p erpc-worker-agent --target "$LINUX_TARGET"
           mkdir -p out
           cp "target/$LINUX_TARGET/release/erpc-worker-agent" "out/erpc-worker-agent-$MACHINE-linux"
@@ -158,6 +157,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Exercise the exact same self-hosted CARGO_HOME / RUSTC_WRAPPER isolation
+      # that .github/build-setup.yml runs on tagged releases.
+      - name: isolate the build from the machine's shared state (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          native() {
+            if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
+          }
+          raw_cargo_home="$RUNNER_TEMP/release-cargo-home"
+          raw_config="$RUNNER_TEMP/release-config"
+          mkdir -p "$raw_cargo_home/bin" "$raw_config"
+          cargo_home="$(native "$raw_cargo_home")"
+          cargo_bin="$(native "$raw_cargo_home/bin")"
+          config_home="$(native "$raw_config")"
+          {
+            echo "CARGO_HOME=$cargo_home"
+            echo "RUSTC_WRAPPER="
+            echo "CARGO_BUILD_RUSTC_WRAPPER="
+            echo "INSTALLER_NO_MODIFY_PATH=1"
+            echo "CARGO_DIST_NO_MODIFY_PATH=1"
+            echo "CARGO_AUDITABLE_NO_MODIFY_PATH=1"
+            echo "XDG_CONFIG_HOME=$config_home"
+          } >> "$GITHUB_ENV"
+          echo "$cargo_bin" >> "$GITHUB_PATH"
       - name: Rosetta 2 for the Intel smoke (self-hosted Mac)
         if: runner.environment == 'self-hosted' && matrix.target == 'x86_64-apple-darwin'
         run: |
@@ -190,14 +215,37 @@ jobs:
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-dist@0.32.0,cargo-auditable
-      - name: install the tools under RUNNER_TEMP (self-hosted)
-        if: runner.environment == 'self-hosted'
+      - name: install the tools under RUNNER_TEMP (self-hosted Mac)
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         env:
           HOME: ${{ runner.temp }}/tools-home
-          CARGO_HOME: ${{ runner.temp }}/tools-cargo
         with:
           tool: cargo-dist@0.32.0,cargo-auditable
+      - name: install the tools under RUNNER_TEMP (self-hosted Windows)
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+        shell: bash
+        env:
+          DIST_VERSION: "0.32.0"
+          DIST_SHA256: "26e845cabff12a92911ce960af73a86c8f9b2b2d9072b01dfe5b662acf044fa3"
+          AUDITABLE_VERSION: "0.7.7"
+          AUDITABLE_SHA256: "717ba2d3ed7997c501e9987ee7c94bebf9d7219b18b185a03009420ec7029c7d"
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/release-cargo-home/bin"
+          stage="$RUNNER_TEMP/tools-stage"
+          mkdir -p "$bin" "$stage/dist" "$stage/auditable"
+          curl -sSfL -o "$stage/dist/cargo-dist.zip" \
+            "https://github.com/axodotdev/cargo-dist/releases/download/v${DIST_VERSION}/cargo-dist-x86_64-pc-windows-msvc.zip"
+          echo "${DIST_SHA256}  $stage/dist/cargo-dist.zip" | sha256sum -c -
+          (cd "$stage/dist" && unzip -q cargo-dist.zip)
+          cp "$stage/dist/dist.exe" "$bin/dist.exe"
+          curl -sSfL -o "$stage/auditable/cargo-auditable.zip" \
+            "https://github.com/rust-secure-code/cargo-auditable/releases/download/v${AUDITABLE_VERSION}/cargo-auditable-x86_64-pc-windows-msvc.zip"
+          echo "${AUDITABLE_SHA256}  $stage/auditable/cargo-auditable.zip" | sha256sum -c -
+          (cd "$stage/auditable" && unzip -q cargo-auditable.zip)
+          cp "$stage/auditable/cargo-auditable.exe" "$bin/cargo-auditable.exe"
+          rm -rf "$stage"
       - if: runner.os == 'Linux'
         shell: bash
         run: apt-get update -q && apt-get install -y -q musl-tools
