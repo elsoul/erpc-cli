@@ -88,7 +88,7 @@ See [where keys are kept](#where-your-keys-are) and the
 
 ## Project status
 
-ERPC CLI is in pre-release. RPC node workflows cover 18 chains; validator
+Current release: `v0.1.0`. RPC node workflows cover 18 chains; validator
 workflows cover the supported subset. Live acceptance is still in progress
 for most chains. Check the [chain source map](docs/chains/README.md) and each
 chain's guide before choosing a deployment.
