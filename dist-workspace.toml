@@ -10,28 +10,19 @@ members = ["cargo:."]
 [dist]
 cargo-dist-version = "0.32.0"
 ci = "github"
-# Both macOS targets build on the elsoul self-hosted Mac (Apple Silicon),
-# aligned with CI's worker-agents job: the Intel binary is cross-compiled
-# there. dist takes one runner label as a string, so it is `macmini`, the
-# label only that machine has; `host` tells dist what the runner is. The
-# build there uses no sccache and no state of the machine's own
-# (.github/build-setup.yml). release.yml is generated and cannot read the
-# CI_MACOS_GITHUB_HOSTED switch: to build on GitHub-hosted runners again, set
-# both runners back to "macos-15" (a plain string) and run `dist generate`.
-# The macos-15-intel image took 15 to 43 minutes for the Intel build.
+# Both macOS targets build on the elsoul self-hosted Mac (`macmini`, Apple
+# Silicon), where the Intel binary is cross-compiled and smoked under Rosetta 2.
+# Windows builds on the elsoul self-hosted Windows fleet (`elsoul-windows`).
+# Both self-hosted fleets isolate CARGO_HOME, config and tool paths under each
+# job's own $RUNNER_TEMP and disable compiler wrappers (.github/build-setup.yml).
 #
 # Both Linux targets build in the Docker official rust image, pinned by the
 # digest of its multi-arch index, on the runner named. The image carries the
 # C compiler and binutils that build the vendored C code (aws-lc-sys, blst,
-# libdbus-sys), so they do not change when GitHub updates the runner image:
-# ubuntu-22.04's gcc-11 package went from 11.4.0-1ubuntu1~22.04.3 to ~22.04.4
-# between two images, gcc writes that version into every object it compiles,
-# and two jobs of one release that got different images built different
-# binaries. release-publish.yml's rebuild-compare runs in the same image
-# (scripts/tests/rebuild-runners.test.sh). dist installs musl-tools with
-# `apt-get install` and no -y, which stops at apt's question in a container;
-# .github/build-setup.yml installs it first.
-github-custom-runners = { "aarch64-apple-darwin" = { runner = "macmini", host = "aarch64-apple-darwin" }, "x86_64-apple-darwin" = { runner = "macmini", host = "aarch64-apple-darwin" }, "x86_64-unknown-linux-musl" = { runner = "ubuntu-22.04", host = "x86_64-unknown-linux-gnu", container = { image = "rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922", host = "x86_64-unknown-linux-gnu", package-manager = "apt" } }, "aarch64-unknown-linux-musl" = { runner = "ubuntu-22.04-arm", host = "aarch64-unknown-linux-gnu", container = { image = "rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922", host = "aarch64-unknown-linux-gnu", package-manager = "apt" } } }
+# libdbus-sys), so they do not change when GitHub updates the runner image.
+# release-agents.yml and release-rebuild.yml run in the same image
+# (scripts/tests/rebuild-runners.test.sh).
+github-custom-runners = { "x86_64-pc-windows-msvc" = { runner = "elsoul-windows", host = "x86_64-pc-windows-msvc" }, "aarch64-apple-darwin" = { runner = "macmini", host = "aarch64-apple-darwin" }, "x86_64-apple-darwin" = { runner = "macmini", host = "aarch64-apple-darwin" }, "x86_64-unknown-linux-musl" = { runner = "ubuntu-22.04", host = "x86_64-unknown-linux-gnu", container = { image = "rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922", host = "x86_64-unknown-linux-gnu", package-manager = "apt" } }, "aarch64-unknown-linux-musl" = { runner = "ubuntu-22.04-arm", host = "aarch64-unknown-linux-gnu", container = { image = "rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922", host = "aarch64-unknown-linux-gnu", package-manager = "apt" } } }
 # Five release targets: static musl on Linux (rustls, no OpenSSL).
 targets = [
   "x86_64-unknown-linux-musl",
@@ -48,27 +39,32 @@ checksum = "sha256"
 cargo-auditable = true
 cargo-cyclonedx = true
 github-attestations = true
-# GitHub Releases only. A mirror was configured earlier and dropped: nothing
-# verified what it served (no self-update command exists yet) while it cost a
-# bucket, a custom domain and a write token to hold and rotate.
+# GitHub Releases only.
 hosting = ["github"]
-# One custom publish workflow (.github/workflows/release-publish.yml) runs, in order:
-# release-gate -> rebuild-compare -> sign (environment `release`, v* tags only) -> publish-crates.
-# The GitHub Release itself is created in the `announce` phase, i.e. only after all of that succeeded.
+# Release DAG:
+# - plan-jobs (`./release-agents`): builds & independently rebuilds both Linux
+#   musl worker agents in the pinned rust container image and verifies SHA-256
+#   equality before the 5 platform builds start.
+# - local-artifacts-jobs (`./release-rebuild`): runs the independent Linux musl
+#   `erpc` rebuild IN PARALLEL with `build-local-artifacts`.
+# - publish-jobs (`./release-publish`): runs release-gate, compares the
+#   parallel Linux rebuild hashes, smokes all 5 archives, and minisign-signs
+#   `release-manifest.json` before `announce` creates the GitHub Release.
+# - post-announce-jobs (`./installer-worker`, `./release-crates`): deploys
+#   `install.erpc.global` and publishes workspace crates to crates.io in
+#   parallel once the GitHub Release is live.
+plan-jobs = ["./release-agents"]
+local-artifacts-jobs = ["./release-rebuild"]
 publish-jobs = ["./release-publish"]
-post-announce-jobs = ["./installer-worker"]
-# Prerelease tags (`-rc.N`) run that same workflow. Without this the generated
-# release.yml SKIPS it for a prerelease and `announce` still creates the
-# release, unsigned and ungated (scripts/tests/release-wiring.test.sh, case 7).
-# A prerelease is therefore published to crates.io as well, as a semver
-# prerelease that `cargo install erpc` does not pick by default.
+post-announce-jobs = ["./installer-worker", "./release-crates"]
+# Prerelease tags (`-rc.N`) run the full publish workflow too.
 publish-prereleases = true
-github-custom-job-permissions = { "release-publish" = { id-token = "write", contents = "read" }, "installer-worker" = { contents = "read" } }
+github-custom-job-permissions = { "release-agents" = { contents = "read" }, "release-rebuild" = { contents = "read" }, "release-publish" = { contents = "read" }, "installer-worker" = { contents = "read" }, "release-crates" = { id-token = "write", contents = "read" } }
 github-release = "announce"
 msvc-crt-static = true
 create-release = true
 pr-run-mode = "plan"
-# The worker agents erpc embeds are built before each build (crates/erpc/build.rs).
+# Downloads the verified worker agents and isolates self-hosted build state.
 github-build-setup = "../build-setup.yml"
 # Official archives include the operator command. Ordinary Cargo builds still opt in.
 features = ["erpc/security-check-pilot"]

@@ -183,6 +183,47 @@ fn output_that_cannot_be_written_fails_the_command() {
 }
 
 #[test]
+fn version_outputs_single_line_text_and_structured_json() {
+    let home = tempfile::tempdir().expect("a temporary directory");
+    let plain = Command::new(env!("CARGO_BIN_EXE_erpc"))
+        .arg("version")
+        .env("ERPC_HOME", home.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("erpc version runs");
+    assert!(plain.status.success());
+    let text = String::from_utf8(plain.stdout).expect("utf-8");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 1, "expected 1 line, got: {text:?}");
+    assert!(
+        lines[0].starts_with(&format!("erpc {} (", env!("CARGO_PKG_VERSION"))),
+        "unexpected line: {}",
+        lines[0]
+    );
+    assert!(
+        !lines[0].contains("unknown") || erpc_core::version::target_triple() == "unknown",
+        "unexpected unknown placeholder: {}",
+        lines[0]
+    );
+
+    let json_out = Command::new(env!("CARGO_BIN_EXE_erpc"))
+        .args(["--json", "version"])
+        .env("ERPC_HOME", home.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("erpc --json version runs");
+    assert!(json_out.status.success());
+    let json_text = String::from_utf8(json_out.stdout).expect("utf-8");
+    assert_eq!(json_text.lines().count(), 1);
+    let parsed: serde_json::Value = serde_json::from_str(json_text.trim()).expect("valid json");
+    assert_eq!(parsed["version"], env!("CARGO_PKG_VERSION"));
+    assert!(parsed.get("git_commit").is_some());
+    assert!(parsed.get("build_time").is_some());
+    assert!(parsed.get("target").is_some());
+    assert!(parsed["worker_agents"].is_object());
+}
+
+#[test]
 fn arc_rpc_and_preparation_routes_keep_actual_guards_and_signing_unavailable() {
     let home = tempfile::tempdir().expect("isolated configuration");
     for verb in erpc_core::chain::COMMON_VERBS {

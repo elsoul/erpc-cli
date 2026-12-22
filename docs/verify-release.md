@@ -98,9 +98,10 @@ document, because nothing would read them. A self-update command that needs
 either will add it then.
 
 Each erpc binary also carries the erpc worker agents (static musl, `x86_64`
-and `aarch64` Linux) that `erpc worker deploy` installs on a server, built by
-`scripts/build-worker-agents.sh` before the release build. They are part of the
-binary, so the archive's digest covers them. `erpc version` prints their
+and `aarch64` Linux) that `erpc worker deploy` installs on a server, built and
+independently rebuilt in the digest-pinned Linux `rust` container before the
+platform builds. They are part of the
+binary, so the archive's digest covers them. `erpc --json version` prints their
 SHA-256, and a deploy reports whether the server's agent changed.
 `ERPC_WORKER_AGENT` makes a deploy install another agent instead (a build
 of your own). When it differs from the embedded one, the deploy warns on
@@ -111,27 +112,31 @@ way (`agent.sha256`,
 
 ## Reproducible build check
 
-Each release builds the two Linux musl targets in the Docker official `rust`
-image, pinned by digest in `dist-workspace.toml`, which carries the Rust
-toolchain and the C compiler. It rebuilds them on a second runner in the same
-image and compares the hash of the `erpc` binary with the one in the first
-runner's archive before publishing. The rebuild makes the embedded worker
-agents again first, in the same way (`scripts/build-worker-agents.sh`), so for
-those two builds the comparison covers the agents too. A match shows that the
-build is deterministic and that the `erpc` binary in that archive was not
-altered; it does not show that a different machine would produce the same
-binary, and it does not cover the other files in the archive.
+Each release first builds the two embedded Linux musl worker agents (`x86_64`
+and `aarch64`) natively in the Docker official `rust` image, pinned by digest in
+`dist-workspace.toml`, rebuilds them on a second runner in the same image, and
+verifies that their SHA-256 digests match before feeding those verified agent
+bytes into all five platform `erpc` builds. Every platform archive for a
+release therefore embeds the exact same worker agent binaries and SHA-256
+digests.
 
-The agents inside the macOS and Windows builds, where most operators run
-`erpc worker deploy`, are built by the same script but are not compared. The
-SHA-256 that `erpc version` prints for an agent depends on the system it was
-built on, so it differs between the builds for different systems.
+In parallel, each release builds the two Linux musl `erpc` targets in that same
+digest-pinned `rust` image (stamping `ERPC_GIT_COMMIT` identically from the
+tagged commit), rebuilds them independently on a second runner in the same
+image (`release-rebuild.yml`), and compares the SHA-256 hash of the `erpc`
+binary in the published archive against the independent rebuild before signing
+or publishing (`release-publish.yml`). A match shows that the Linux build
+(embedded worker agents included) is deterministic and that the `erpc` binary
+in that archive was not altered; it does not show that a different machine
+would produce the same binary, and it does not cover the other files in the
+archive.
 
 cargo-auditable and musl-tools (from Debian's archive) are installed
 separately on each side, so a new release of either between the two installs
-makes the hashes differ and stops the release. The macOS and Windows builds
-are **not** compared. Treat this page, not the release notes, as the statement
-of what is checked.
+makes the hashes differ and stops the release. The outer macOS and Windows
+`erpc` binaries themselves are **not** rebuilt and compared, though the Linux
+worker agents embedded inside them are the verified pair above. Treat this
+page, not the release notes, as the statement of what is checked.
 
 ## Key rotation
 

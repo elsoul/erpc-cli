@@ -2,41 +2,40 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Steps cargo-dist runs before each release build (dist-workspace.toml,
-# github-build-setup): the erpc worker agents erpc embeds, built the same
-# way on every runner (scripts/build-worker-agents.sh). The script sets
-# ERPC_REQUIRE_WORKER_AGENTS=1, so a release cannot ship without them.
+# github-build-setup).
 #
-# A release build reads nothing another workflow could write. The macOS
-# targets build on the elsoul self-hosted Mac, which keeps state between
-# jobs and serves CI as well, so there the first step points everything the
-# build writes or installs at this job's own $RUNNER_TEMP:
-#   - no compiler wrapper: the runner's RUSTC_WRAPPER=sccache shares one
-#     compile cache with every CI job, so it is set empty for the build;
+# A release build reads nothing another workflow could write. The macOS and
+# Windows targets build on persistent elsoul self-hosted runners, which serve
+# CI as well, so there the isolation step points everything the build writes
+# or installs at this job's own $RUNNER_TEMP:
+#   - no compiler wrapper: RUSTC_WRAPPER=sccache is cleared for the build;
 #   - CARGO_HOME (the crate registry, and where the dist and cargo-auditable
-#     installers put their binaries) starts empty, and those installers are
-#     told not to edit shell profiles or write install receipts;
-#   - zig is not taken from or put into the runner's tool cache, and
-#     cargo-zigbuild is installed with HOME in $RUNNER_TEMP.
-# The checkout is clean, so target/ starts empty too. The toolchain is
-# rustup's 1.98.0 (rust-toolchain.toml), in the machine's rustup, which CI
-# shares; rustup verifies what it downloads.
+#     installers put their binaries) starts empty under $RUNNER_TEMP;
+#   - installers are told not to edit shell profiles or write outside CARGO_HOME.
 #
-# The Linux targets build in the rust image dist-workspace.toml pins by
-# digest, which carries the toolchain and the C compiler. dist installs
-# musl-tools there with `apt-get install` and no -y, which stops at apt's
-# question; installed here first, dist finds it in place.
-# release-publish.yml's rebuild-compare installs it with the same line.
+# The embedded Linux worker agents (`erpc-worker-agent-x86_64-linux` and
+# `erpc-worker-agent-aarch64-linux`) are built and independently rebuilt in the
+# digest-pinned Linux `rust` container by `release-agents.yml` (`plan-jobs`)
+# before this job starts, so every platform archive embeds the exact same
+# verified agent bytes without running a cross-compiler here.
 - name: Install musl-tools in the build container (Linux)
   if: runner.os == 'Linux'
   shell: bash
   run: apt-get update -q && apt-get install -y -q musl-tools
-- name: Isolate the build from the machine's shared state (self-hosted Mac)
+- name: Isolate the build from the machine's shared state (self-hosted)
   if: runner.environment == 'self-hosted'
   shell: bash
   run: |
     set -euo pipefail
-    cargo_home="$RUNNER_TEMP/release-cargo-home"
-    mkdir -p "$cargo_home/bin" "$RUNNER_TEMP/release-config"
+    native() {
+      if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
+    }
+    raw_cargo_home="$RUNNER_TEMP/release-cargo-home"
+    raw_config="$RUNNER_TEMP/release-config"
+    mkdir -p "$raw_cargo_home/bin" "$raw_config"
+    cargo_home="$(native "$raw_cargo_home")"
+    cargo_bin="$(native "$raw_cargo_home/bin")"
+    config_home="$(native "$raw_config")"
     {
       echo "CARGO_HOME=$cargo_home"
       echo "RUSTC_WRAPPER="
@@ -44,38 +43,48 @@
       echo "INSTALLER_NO_MODIFY_PATH=1"
       echo "CARGO_DIST_NO_MODIFY_PATH=1"
       echo "CARGO_AUDITABLE_NO_MODIFY_PATH=1"
-      echo "XDG_CONFIG_HOME=$RUNNER_TEMP/release-config"
+      echo "XDG_CONFIG_HOME=$config_home"
     } >> "$GITHUB_ENV"
-    echo "$cargo_home/bin" >> "$GITHUB_PATH"
+    echo "$cargo_bin" >> "$GITHUB_PATH"
 - name: Install the pinned toolchain and its targets (self-hosted Mac)
-  if: runner.environment == 'self-hosted'
+  if: runner.os == 'macOS' && runner.environment == 'self-hosted'
   shell: bash
   run: scripts/install-macos-toolchain.sh
-- name: Install zig, for the worker agents
-  uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-  with:
-    version: 0.14.1
-    # No cache: a release build reads nothing another workflow could write.
-    use-cache: false
-    use-tool-cache: false
-# windows-2022 from image 20261207 on has no unzip, which the pinned
-# install-action needs for cargo-zigbuild's Windows .zip.
-- name: Provide unzip for install-action (Windows)
-  if: runner.os == 'Windows'
-  uses: ./.github/actions/windows-unzip
-- name: Install cargo-zigbuild, for the worker agents
-  if: runner.environment == 'github-hosted'
-  uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-  with:
-    # The version too: the agents it builds go inside the signed erpc.
-    tool: cargo-zigbuild@0.24.0
-- name: Install cargo-zigbuild under RUNNER_TEMP, for the worker agents (self-hosted Mac)
-  if: runner.environment == 'self-hosted'
-  uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-  env:
-    HOME: ${{ runner.temp }}/release-tools-home
-  with:
-    tool: cargo-zigbuild@0.24.0
-- name: Build the worker agents erpc embeds
+- name: Install the pinned toolchain and its target (self-hosted Windows)
+  if: runner.os == 'Windows' && runner.environment == 'self-hosted'
   shell: bash
-  run: scripts/build-worker-agents.sh
+  run: |
+    set -euo pipefail
+    toolchain=1.98.0
+    attempt=1
+    until rustup toolchain install "$toolchain" --profile minimal --target x86_64-pc-windows-msvc; do
+      if [ "$attempt" -ge 5 ]; then
+        echo "::error::rustup could not install $toolchain after $attempt attempts"
+        exit 1
+      fi
+      echo "rustup failed (another runner on this machine may be updating rustup); retrying in 20s"
+      attempt=$((attempt + 1))
+      sleep 20
+    done
+- name: Download the verified worker agents
+  uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+  with:
+    name: verified-worker-agents
+    path: ${{ runner.temp }}/verified-worker-agents
+- name: Require the verified worker agents and stamp commit metadata
+  shell: bash
+  run: |
+    set -euo pipefail
+    native() {
+      if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
+    }
+    dir="$RUNNER_TEMP/verified-worker-agents"
+    for machine in x86_64 aarch64; do
+      f="$dir/erpc-worker-agent-$machine-linux"
+      [ -s "$f" ] || { echo "::error::missing verified worker agent: $f"; exit 1; }
+    done
+    {
+      echo "ERPC_WORKER_AGENTS_DIR=$(native "$dir")"
+      echo "ERPC_REQUIRE_WORKER_AGENTS=1"
+      echo "ERPC_GIT_COMMIT=$GITHUB_SHA"
+    } >> "$GITHUB_ENV"

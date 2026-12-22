@@ -412,9 +412,15 @@ bad.update({
             "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n",
         "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n"),
     "Windows variable check dropped": mutated(CI, "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n", ""),
-    "Windows route removed": {**workflows, CI: re.sub(
-        r"        \|\| matrix\.os == 'windows-latest'\n.*?        && vars\.CI_SELF_HOSTED_WINDOWS\n", "",
-        workflows[CI], count=1, flags=re.S)},
+    "Windows route removed": {
+        path: re.sub(
+            r"        \|\| matrix\.(?:os|runner) == 'windows-[^']*'\n.*?        && vars\.CI_SELF_HOSTED_WINDOWS\n",
+            "",
+            text,
+            flags=re.S,
+        )
+        for path, text in workflows.items()
+    },
     "Windows route without its matrix guard": mutated(
         CI, "        || matrix.os == 'windows-latest'\n        && ", "        || "),
     "Windows route sends Linux to Windows": mutated(

@@ -8,8 +8,6 @@ name: ci
 
 on:
   pull_request:
-  push:
-    branches: [main]
   merge_group:
 
 permissions:
@@ -393,6 +391,10 @@ jobs:
         with:
           toolchain: 1.98.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@0.9.148
+          fallback: none
       - name: The harness list is every harness cargo does not call
         run: python3 scripts/ansible-harnesses.py --check
       - name: Build the pinned Ansible venv
@@ -421,7 +423,7 @@ jobs:
             echo "python3 on PATH is $found, not the pinned venv's" >&2
             exit 1
           }
-          cargo test --workspace --locked
+          cargo nextest run --workspace --locked --no-fail-fast
       - name: Harnesses cargo does not call
         if: ${{ !cancelled() }}
         env:
@@ -448,14 +450,19 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-22.04, ubuntu-22.04-arm, macos-15, windows-2022]
-    # The macOS leg runs where the macOS release builds: on the self-hosted
-    # Mac (dist-workspace.toml), with macos-15 as the fallback.
+    # The macOS and Windows legs run where those releases build: on the
+    # self-hosted Mac and self-hosted Windows runners (dist-workspace.toml),
+    # with macos-15 and windows-2022 as the fallbacks for fork pull requests.
     runs-on: >-
       ${{
         matrix.runner == 'macos-15'
         && vars.CI_MACOS_GITHUB_HOSTED != 'true'
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         && fromJSON('["self-hosted","macOS","ARM64"]')
+        || matrix.runner == 'windows-2022'
+        && vars.CI_SELF_HOSTED_WINDOWS != ''
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && vars.CI_SELF_HOSTED_WINDOWS
         || matrix.runner
       }}
     needs: changes
@@ -464,13 +471,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
+      - if: runner.environment == 'github-hosted'
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.98.0
       - name: install the pinned toolchain (self-hosted macOS)
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
         run: scripts/install-macos-toolchain.sh
+      - name: install the pinned toolchain (self-hosted Windows)
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          attempt=1
+          until rustup toolchain install 1.98.0 --profile minimal --target x86_64-pc-windows-msvc,x86_64-unknown-linux-musl,aarch64-unknown-linux-musl; do
+            [ "$attempt" -lt 5 ] || exit 1
+            attempt=$((attempt + 1))
+            sleep 20
+          done
       - if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # use-tool-cache: false keeps zig out of the runner's shared tool cache
@@ -484,18 +502,18 @@ jobs:
       # install-action needs for cargo-zigbuild's Windows .zip.
       - if: runner.os == 'Windows'
         uses: ./.github/actions/windows-unzip
-      - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
+      - if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-zigbuild@0.24.0
-      # The same install under $RUNNER_TEMP on the self-hosted Mac: with HOME
-      # there, install-action writes to $HOME/.install-action/bin, not to the
-      # machine's ~/.cargo/bin.
-      - name: install cargo-zigbuild under RUNNER_TEMP (self-hosted macOS)
-        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+      # Installed under $RUNNER_TEMP on self-hosted runners so shared macOS and
+      # Windows machines neither touch ~/.cargo/bin nor lock running .exe files.
+      - name: install cargo-zigbuild under RUNNER_TEMP (self-hosted)
+        if: runner.environment == 'self-hosted'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         env:
           HOME: ${{ runner.temp }}/tools-home
+          CARGO_HOME: ${{ runner.temp }}/tools-cargo
         with:
           tool: cargo-zigbuild@0.24.0
       - name: build the worker agents as a release build does
@@ -742,22 +760,23 @@ jobs:
           }
       - name: gate self-tests
         run: |
-          scripts/tests/check-oss-hygiene.test.sh
-          scripts/tests/check-endpoints.test.sh
-          scripts/tests/check-chain-imports.test.sh
-          scripts/tests/build-manifest.test.sh
-          scripts/tests/release-wiring.test.sh
-          scripts/tests/check-security-check-archive.test.sh
-          scripts/tests/release-smoke-wiring.test.sh
-          scripts/tests/workflow-audit.test.sh
-          scripts/tests/installer-deploy.test.sh
-          scripts/tests/self-hosted-routing.test.sh
-          scripts/tests/ci-result.test.sh
-          scripts/tests/check-lockfile-age.test.sh
-          scripts/tests/oss-review-variant.test.sh
-          scripts/tests/ansible-harnesses.test.sh
-          scripts/tests/windows-unzip.test.sh
-          GITLEAKS="$RUNNER_TEMP/gitleaks" scripts/tests/gitleaks-rules.test.sh
+          GITLEAKS="$RUNNER_TEMP/gitleaks" bash scripts/run-parallel-tests.sh \
+            scripts/tests/check-endpoints.test.sh \
+            scripts/tests/check-oss-hygiene.test.sh \
+            scripts/tests/ansible-harnesses.test.sh \
+            scripts/tests/self-hosted-routing.test.sh \
+            scripts/tests/ci-result.test.sh \
+            scripts/tests/check-lockfile-age.test.sh \
+            scripts/tests/check-chain-imports.test.sh \
+            scripts/tests/build-manifest.test.sh \
+            scripts/tests/release-wiring.test.sh \
+            scripts/tests/check-security-check-archive.test.sh \
+            scripts/tests/release-smoke-wiring.test.sh \
+            scripts/tests/workflow-audit.test.sh \
+            scripts/tests/installer-deploy.test.sh \
+            scripts/tests/oss-review-variant.test.sh \
+            scripts/tests/windows-unzip.test.sh \
+            scripts/tests/gitleaks-rules.test.sh
       - name: hygiene gate (all tracked files)
         run: scripts/check-oss-hygiene.sh
       - name: endpoint allowlist (all tracked files)
@@ -784,20 +803,21 @@ jobs:
           /bin/bash scripts/check-oss-hygiene.sh
           /bin/bash scripts/check-endpoints.sh
           /bin/bash scripts/check-chain-imports.sh
-          /bin/bash scripts/tests/check-oss-hygiene.test.sh
-          /bin/bash scripts/tests/check-endpoints.test.sh
-          /bin/bash scripts/tests/check-chain-imports.test.sh
-          /bin/bash scripts/tests/build-manifest.test.sh
-          /bin/bash scripts/tests/release-wiring.test.sh
-          /bin/bash scripts/tests/check-security-check-archive.test.sh
-          /bin/bash scripts/tests/release-smoke-wiring.test.sh
-          /bin/bash scripts/tests/workflow-audit.test.sh
-          /bin/bash scripts/tests/installer-deploy.test.sh
-          /bin/bash scripts/tests/self-hosted-routing.test.sh
-          /bin/bash scripts/tests/ci-result.test.sh
-          /bin/bash scripts/tests/check-lockfile-age.test.sh
-          /bin/bash scripts/tests/oss-review-variant.test.sh
-          /bin/bash scripts/tests/ansible-harnesses.test.sh
+          /bin/bash scripts/run-parallel-tests.sh \
+            scripts/tests/check-endpoints.test.sh \
+            scripts/tests/check-oss-hygiene.test.sh \
+            scripts/tests/ansible-harnesses.test.sh \
+            scripts/tests/self-hosted-routing.test.sh \
+            scripts/tests/ci-result.test.sh \
+            scripts/tests/check-lockfile-age.test.sh \
+            scripts/tests/check-chain-imports.test.sh \
+            scripts/tests/build-manifest.test.sh \
+            scripts/tests/release-wiring.test.sh \
+            scripts/tests/check-security-check-archive.test.sh \
+            scripts/tests/release-smoke-wiring.test.sh \
+            scripts/tests/workflow-audit.test.sh \
+            scripts/tests/installer-deploy.test.sh \
+            scripts/tests/oss-review-variant.test.sh
 
   # CONTRIBUTING.md: a crates.io release must be public for 14 days before it
   # enters Cargo.lock. Dependabot's cooldown covers only the version it

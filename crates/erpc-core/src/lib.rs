@@ -25,12 +25,12 @@ pub mod version {
     /// Static build information embedded at compile time.
     ///
     /// `git_commit` and `build_time` are read from `ERPC_GIT_COMMIT` and
-    /// `ERPC_BUILD_TIME` if the build environment sets them. **Nothing sets
-    /// them today**, so every build reports `unknown`; stamping them in the
-    /// release workflow has to keep the two independent builds byte-identical
-    /// (see the rebuild comparison in `release-publish.yml`), so both builds
-    /// must derive the values the same way, from the commit rather than the
-    /// clock.
+    /// `ERPC_BUILD_TIME` if the build environment sets them. Release builds
+    /// stamp `ERPC_GIT_COMMIT` identically from `GITHUB_SHA` in both the
+    /// primary build and the independent Linux rebuild so the binaries stay
+    /// byte-identical. Human-readable display prints a single concise line
+    /// (`erpc <version> (<short-commit> <target>)` when `git_commit` is set,
+    /// or `erpc <version> (<target>)` otherwise) without `unknown` placeholders.
     #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
     pub struct VersionInfo {
         /// Semantic version from `Cargo.toml`.
@@ -58,10 +58,12 @@ pub mod version {
 
     impl fmt::Display for VersionInfo {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            writeln!(f, "erpc {}", self.version)?;
-            writeln!(f, "commit: {}", self.git_commit)?;
-            writeln!(f, "built:  {}", self.build_time)?;
-            write!(f, "target: {}", self.target)
+            if self.git_commit.is_empty() || self.git_commit == "unknown" {
+                write!(f, "erpc {} ({})", self.version, self.target)
+            } else {
+                let short: String = self.git_commit.chars().take(9).collect();
+                write!(f, "erpc {} ({short} {})", self.version, self.target)
+            }
         }
     }
 
@@ -160,6 +162,28 @@ pub mod version {
             for key in ["version", "git_commit", "build_time", "target"] {
                 assert!(json.get(key).is_some(), "missing {key}");
             }
+        }
+
+        #[test]
+        fn display_is_single_line_without_unknown_placeholders() {
+            let unstamped = VersionInfo {
+                version: "0.1.1",
+                git_commit: "unknown",
+                build_time: "unknown",
+                target: "aarch64-apple-darwin",
+            };
+            assert_eq!(unstamped.to_string(), "erpc 0.1.1 (aarch64-apple-darwin)");
+
+            let stamped = VersionInfo {
+                version: "0.1.1",
+                git_commit: "5fd06b1d3c1f5b90bcbcb1c401fe44737e3b6d52",
+                build_time: "unknown",
+                target: "x86_64-unknown-linux-musl",
+            };
+            assert_eq!(
+                stamped.to_string(),
+                "erpc 0.1.1 (5fd06b1d3 x86_64-unknown-linux-musl)"
+            );
         }
     }
 }

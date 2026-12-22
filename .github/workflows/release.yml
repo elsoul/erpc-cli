@@ -87,12 +87,19 @@ jobs:
           name: artifacts-plan-dist-manifest
           path: plan-dist-manifest.json
 
+  custom-release-agents:
+    uses: ./.github/workflows/release-agents.yml
+    secrets: inherit
+    permissions:
+      "contents": "read"
+
   # Build and packages all the platform-specific things
   build-local-artifacts:
     name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
     # Let the initial task tell us to not run (currently very blunt)
     needs:
       - plan
+      - custom-release-agents
     if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null && (needs.plan.outputs.publishing == 'true' || fromJson(needs.plan.outputs.val).ci.github.pr_run_mode == 'upload') }}
     strategy:
       fail-fast: false
@@ -135,12 +142,19 @@ jobs:
         if: "runner.os == 'Linux'"
         run: "apt-get update -q && apt-get install -y -q musl-tools"
         shell: "bash"
-      - name: "Isolate the build from the machine's shared state (self-hosted Mac)"
+      - name: "Isolate the build from the machine's shared state (self-hosted)"
         if: "runner.environment == 'self-hosted'"
         run: |
           set -euo pipefail
-          cargo_home="$RUNNER_TEMP/release-cargo-home"
-          mkdir -p "$cargo_home/bin" "$RUNNER_TEMP/release-config"
+          native() {
+            if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
+          }
+          raw_cargo_home="$RUNNER_TEMP/release-cargo-home"
+          raw_config="$RUNNER_TEMP/release-config"
+          mkdir -p "$raw_cargo_home/bin" "$raw_config"
+          cargo_home="$(native "$raw_cargo_home")"
+          cargo_bin="$(native "$raw_cargo_home/bin")"
+          config_home="$(native "$raw_config")"
           {
             echo "CARGO_HOME=$cargo_home"
             echo "RUSTC_WRAPPER="
@@ -148,37 +162,51 @@ jobs:
             echo "INSTALLER_NO_MODIFY_PATH=1"
             echo "CARGO_DIST_NO_MODIFY_PATH=1"
             echo "CARGO_AUDITABLE_NO_MODIFY_PATH=1"
-            echo "XDG_CONFIG_HOME=$RUNNER_TEMP/release-config"
+            echo "XDG_CONFIG_HOME=$config_home"
           } >> "$GITHUB_ENV"
-          echo "$cargo_home/bin" >> "$GITHUB_PATH"
+          echo "$cargo_bin" >> "$GITHUB_PATH"
         shell: "bash"
       - name: "Install the pinned toolchain and its targets (self-hosted Mac)"
-        if: "runner.environment == 'self-hosted'"
+        if: "runner.os == 'macOS' && runner.environment == 'self-hosted'"
         run: "scripts/install-macos-toolchain.sh"
         shell: "bash"
-      - name: "Install zig, for the worker agents"
-        uses: "mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29"
+      - name: "Install the pinned toolchain and its target (self-hosted Windows)"
+        if: "runner.os == 'Windows' && runner.environment == 'self-hosted'"
+        run: |
+          set -euo pipefail
+          toolchain=1.98.0
+          attempt=1
+          until rustup toolchain install "$toolchain" --profile minimal --target x86_64-pc-windows-msvc; do
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::rustup could not install $toolchain after $attempt attempts"
+              exit 1
+            fi
+            echo "rustup failed (another runner on this machine may be updating rustup); retrying in 20s"
+            attempt=$((attempt + 1))
+            sleep 20
+          done
+        shell: "bash"
+      - name: "Download the verified worker agents"
+        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
         with:
-          "use-cache": false
-          "use-tool-cache": false
-          "version": "0.14.1"
-      - name: "Provide unzip for install-action (Windows)"
-        uses: "./.github/actions/windows-unzip"
-        if: "runner.os == 'Windows'"
-      - name: "Install cargo-zigbuild, for the worker agents"
-        uses: "taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c"
-        if: "runner.environment == 'github-hosted'"
-        with:
-          "tool": "cargo-zigbuild@0.24.0"
-      - name: "Install cargo-zigbuild under RUNNER_TEMP, for the worker agents (self-hosted Mac)"
-        uses: "taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c"
-        if: "runner.environment == 'self-hosted'"
-        with:
-          "tool": "cargo-zigbuild@0.24.0"
-        env:
-          "HOME": "${{ runner.temp }}/release-tools-home"
-      - name: "Build the worker agents erpc embeds"
-        run: "scripts/build-worker-agents.sh"
+          "name": "verified-worker-agents"
+          "path": "${{ runner.temp }}/verified-worker-agents"
+      - name: "Require the verified worker agents and stamp commit metadata"
+        run: |
+          set -euo pipefail
+          native() {
+            if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
+          }
+          dir="$RUNNER_TEMP/verified-worker-agents"
+          for machine in x86_64 aarch64; do
+            f="$dir/erpc-worker-agent-$machine-linux"
+            [ -s "$f" ] || { echo "::error::missing verified worker agent: $f"; exit 1; }
+          done
+          {
+            echo "ERPC_WORKER_AGENTS_DIR=$(native "$dir")"
+            echo "ERPC_REQUIRE_WORKER_AGENTS=1"
+            echo "ERPC_GIT_COMMIT=$GITHUB_SHA"
+          } >> "$GITHUB_ENV"
         shell: "bash"
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
@@ -224,11 +252,24 @@ jobs:
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}
 
+  custom-release-rebuild:
+    needs:
+      - plan
+      - custom-release-agents
+    if: ${{ needs.plan.outputs.publishing == 'true' || fromJson(needs.plan.outputs.val).ci.github.pr_run_mode == 'upload' }}
+    uses: ./.github/workflows/release-rebuild.yml
+    with:
+      plan: ${{ needs.plan.outputs.val }}
+    secrets: inherit
+    permissions:
+      "contents": "read"
+
   # Build and package all the platform-agnostic(ish) things
   build-global-artifacts:
     needs:
       - plan
       - build-local-artifacts
+      - custom-release-rebuild
     runs-on: "ubuntu-22.04"
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -294,9 +335,10 @@ jobs:
     needs:
       - plan
       - build-local-artifacts
+      - custom-release-rebuild
       - build-global-artifacts
     # Only run if we're "publishing", and only if plan, local and global didn't fail (skipped is fine)
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.publishing == 'true' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
+    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.publishing == 'true' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') && (needs.custom-release-rebuild.result == 'skipped' || needs.custom-release-rebuild.result == 'success') }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     runs-on: "ubuntu-22.04"
@@ -347,7 +389,6 @@ jobs:
     # publish jobs get escalated permissions
     permissions:
       "contents": "read"
-      "id-token": "write"
 
   # Create a GitHub Release while uploading all files to it
   announce:
@@ -400,3 +441,15 @@ jobs:
     secrets: inherit
     permissions:
       "contents": "read"
+
+  custom-release-crates:
+    needs:
+      - plan
+      - announce
+    uses: ./.github/workflows/release-crates.yml
+    with:
+      plan: ${{ needs.plan.outputs.val }}
+    secrets: inherit
+    permissions:
+      "contents": "read"
+      "id-token": "write"

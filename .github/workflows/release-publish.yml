@@ -3,13 +3,16 @@
 #
 # Custom publish workflow called by the cargo-dist generated release.yml
 # (publish-jobs = ["./release-publish"]). It runs after dist built and
-# attested the artifacts and BEFORE the GitHub Release is created (announce).
+# attested the artifacts (and after release-rebuild.yml rebuilt the Linux
+# targets in parallel) and BEFORE the GitHub Release is created (announce).
 #
-#   release-gate -> rebuild-compare -> sign (env `release`) -> publish-crates
+#   release-gate -> [rebuild-compare, smoke-archives] -> sign (env `release`)
+#
+# crates.io Trusted Publishing runs post-announce in release-crates.yml in
+# parallel with installer-worker.yml.
 #
 # Secrets (GitHub environment `release`, values held by ELSOUL LABO B.V.):
 #   MINISIGN_SECRET_KEY, MINISIGN_PASSWORD      minisign signing key
-# crates.io uses Trusted Publishing (OIDC): no token.
 
 name: release-publish
 
@@ -69,98 +72,45 @@ jobs:
       - run: cargo audit --deny warnings
 
   rebuild-compare:
-    name: rebuild and compare (${{ matrix.target }})
+    name: compare rebuilt Linux binary (${{ matrix.target }})
     needs: release-gate
     strategy:
       fail-fast: true
-      # Rebuild on the same runner, in the same container image, with the
-      # same packages, as the build-local-artifacts job in release.yml
-      # (runner, container and packages_install come from `dist plan`;
-      # scripts/tests/rebuild-runners.test.sh fails when they drift). The
-      # comparison is between two independent runs of one environment; a
-      # different compiler or a cross linker such as zig produces a different
-      # binary from the same source. The image, pinned by digest, carries the
-      # Rust toolchain and the C compiler, so GitHub updating the runner image
-      # between the two jobs does not change them.
       matrix:
-        include:
-          - target: x86_64-unknown-linux-musl
-            runner: ubuntu-22.04
-          - target: aarch64-unknown-linux-musl
-            runner: ubuntu-22.04-arm
-    runs-on: ${{ matrix.runner }}
-    container: rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922
-    # In a container GitHub runs a step without `shell:` under `sh -e`, and the
-    # image's sh is dash: it has no `pipefail` and no `<<<`.
-    defaults:
-      run:
-        shell: bash
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: artifacts-*
+          name: artifacts-build-local-${{ matrix.target }}
           path: artifacts
-          merge-multiple: true
-      # The image's rustup has 1.98.0 (rust-toolchain.toml); dist adds the
-      # target, as it does in the release build. musl-tools is installed with
-      # the line .github/build-setup.yml runs there.
-      - run: apt-get update -q && apt-get install -y -q musl-tools
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          tool: cargo-dist@0.32.0,cargo-zigbuild@0.24.0
-      # cargo-auditable embeds the binary's audit data, whose format its
-      # version decides, so the rebuild must use the version the release
-      # build used. That build runs the install command the plan gives for
-      # its target (release.yml, "Install cargo-auditable"); this runs the
-      # same command from the same plan, and stops when it fails, as that
-      # step does. The installer's output names the version it installs.
-      - name: install cargo-auditable as the release build does
+          name: rebuilt-linux-${{ matrix.target }}
+          path: rebuilt
+      - name: compare published archive against parallel independent rebuild
+        shell: bash
         env:
-          PLAN: ${{ inputs.plan }}
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          cmd=$(jq -r --arg t "$TARGET" '
-            [.ci.github.artifacts_matrix.include[]
-             | select(.targets | index($t))
-             | .install_cargo_auditable.run][0] // empty' <<<"$PLAN")
-          [ -n "$cmd" ] || { echo "the plan gives no cargo-auditable install for $TARGET"; exit 1; }
-          bash -e -c "$cmd"
-      # The worker agents erpc embeds, built as the release build does
-      # (.github/build-setup.yml, run by release.yml before each build), so
-      # the rebuilt binary can match.
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        with:
-          version: 0.14.1
-          use-cache: false
-      - name: build the worker agents erpc embeds
-        run: scripts/build-worker-agents.sh
-      - name: independent rebuild
-        run: |
-          set -euo pipefail
-          # Stops here when cargo-auditable is missing (the install step names
-          # the version it installed; this prints cargo's own version).
-          cargo auditable --version
-          dist build --artifacts=local --target ${{ matrix.target }} --output-format=json > rebuild.json
-          rebuilt=$(jq -r '.artifacts | to_entries[] | select(.value.kind=="executable-zip") | .value.path' rebuild.json | head -1)
-          [ -n "$rebuilt" ] && [ -f "$rebuilt" ] || { echo "rebuild produced no archive"; exit 1; }
-          orig="artifacts/$(basename "$rebuilt")"
+          orig="artifacts/erpc-$TARGET.tar.xz"
+          rebuilt_file="rebuilt/erpc-$TARGET.sha256"
           [ -f "$orig" ] || { echo "no published archive to compare against: $orig"; exit 1; }
-          mkdir -p a b
-          tar -C a -xf "$orig"; tar -C b -xf "$rebuilt"
-          # `find` exits 0 when it matches nothing, so an empty result would
-          # otherwise compare "" with "" and report a successful check.
+          [ -f "$rebuilt_file" ] || { echo "no parallel rebuild digest found: $rebuilt_file"; exit 1; }
+          mkdir -p a
+          tar -C a -xf "$orig"
           na=$(find a -type f -name erpc | wc -l | tr -d ' ')
-          nb=$(find b -type f -name erpc | wc -l | tr -d ' ')
-          [ "$na" = "1" ] && [ "$nb" = "1" ] || { echo "expected exactly one erpc binary per archive, found $na and $nb"; exit 1; }
+          [ "$na" = "1" ] || { echo "expected exactly one erpc binary in archive, found $na"; exit 1; }
           ha=$(find a -type f -name erpc -exec sha256sum {} \; | cut -d' ' -f1)
-          hb=$(find b -type f -name erpc -exec sha256sum {} \; | cut -d' ' -f1)
-          [ -n "$ha" ] && [ -n "$hb" ] || { echo "could not hash one of the binaries"; exit 1; }
-          echo "original: $ha"; echo "rebuilt:  $hb"
-          [ "$ha" = "$hb" ] || { echo "binary hash mismatch for ${{ matrix.target }}"; exit 1; }
+          hb=$(tr -d ' \r\n' < "$rebuilt_file")
+          printf '%s\n' "$ha" | grep -Eqx '[0-9a-f]{64}' || { echo "invalid original hash: ${ha:-empty}"; exit 1; }
+          printf '%s\n' "$hb" | grep -Eqx '[0-9a-f]{64}' || { echo "invalid rebuilt hash: ${hb:-empty}"; exit 1; }
+          echo "original: $ha"
+          echo "rebuilt:  $hb"
+          [ "$ha" = "$hb" ] || { echo "binary hash mismatch for $TARGET"; exit 1; }
 
   smoke-archives:
     name: smoke release archive (${{ matrix.target }})
@@ -178,15 +128,19 @@ jobs:
             runner: macos-15
           - target: x86_64-pc-windows-msvc
             runner: windows-2022
-    # Both macOS archives are smoked on the elsoul self-hosted Mac, where they
-    # were built; the Intel one under Rosetta 2. CI_MACOS_GITHUB_HOSTED=true
-    # keeps the runner named for each target.
+    # Both macOS archives are smoked on the elsoul self-hosted Mac (Intel under
+    # Rosetta 2), and the Windows archive on the elsoul self-hosted Windows
+    # fleet, matching where they were built.
     runs-on: >-
       ${{
         startsWith(matrix.runner, 'macos-')
         && vars.CI_MACOS_GITHUB_HOSTED != 'true'
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         && fromJSON('["self-hosted","macOS","ARM64"]')
+        || matrix.runner == 'windows-2022'
+        && vars.CI_SELF_HOSTED_WINDOWS != ''
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && vars.CI_SELF_HOSTED_WINDOWS
         || matrix.runner
       }}
     steps:
@@ -236,13 +190,8 @@ jobs:
           scripts/release/build-manifest.sh artifacts "$TAG" "$COMMIT" > artifacts/release-manifest.json
           scripts/release/sign-manifest.sh artifacts/release-manifest.json
       # The name MUST match the `pattern:` the generated release.yml's announce
-      # job downloads with (`artifacts-*`), because that download is the only
-      # thing that puts a file in front of `gh release create`. Named
-      # `signed-manifest`, both files were uploaded, never downloaded, and so
-      # never attached to the release -- while docs/verify-release.md tells the
-      # operator to fetch and verify them. scripts/tests/release-wiring.test.sh
-      # asserts the two sides still agree; nothing else would notice, because
-      # this path does not run in CI.
+      # job downloads with (`artifacts-*`); scripts/tests/release-wiring.test.sh
+      # asserts the two sides agree.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: artifacts-signed-manifest
@@ -250,24 +199,3 @@ jobs:
             artifacts/release-manifest.json
             artifacts/release-manifest.json.minisig
           if-no-files-found: error
-
-  publish-crates:
-    name: crates.io (trusted publishing)
-    needs: [release-gate, sign]
-    runs-on: ubuntu-latest
-    environment: release
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: 1.98.0
-      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
-        id: auth
-      - run: cargo publish --workspace --locked
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

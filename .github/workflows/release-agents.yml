@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Pre-builds and independently rebuilds the two embedded Linux musl worker
+# agents (`x86_64` and `aarch64`) in the digest-pinned `rust` container image
+# (`plan-jobs = ["./release-agents"]` in dist-workspace.toml).
+#
+# Both agents are built natively with musl-tools on two separate runners per
+# architecture and verified byte-identical before uploading `verified-worker-agents`.
+# Every platform release archive (Linux, macOS and Windows) therefore embeds
+# the exact same verified agent bytes.
+
+name: release-agents
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build worker agent (${{ matrix.machine }}, ${{ matrix.role }})
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - role: primary
+            machine: x86_64
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-22.04
+          - role: rebuild
+            machine: x86_64
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-22.04
+          - role: primary
+            machine: aarch64
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-22.04-arm
+          - role: rebuild
+            machine: aarch64
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install musl-tools
+        shell: bash
+        run: apt-get update -q && apt-get install -y -q musl-tools
+      - name: build static musl worker agent
+        shell: bash
+        env:
+          MACHINE: ${{ matrix.machine }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rustup target add "$TARGET"
+          cargo_home="${CARGO_HOME:-/usr/local/cargo}"
+          export RUSTFLAGS="--remap-path-prefix=$PWD=/erpc --remap-path-prefix=$cargo_home=/cargo"
+          export ERPC_GIT_COMMIT="$GITHUB_SHA"
+          cargo build --locked --release -p erpc-worker-agent --target "$TARGET"
+          mkdir -p out
+          cp "target/$TARGET/release/erpc-worker-agent" "out/erpc-worker-agent-$MACHINE-linux"
+          sha256sum "out/erpc-worker-agent-$MACHINE-linux"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: worker-agent-${{ matrix.role }}-${{ matrix.machine }}
+          path: out/erpc-worker-agent-${{ matrix.machine }}-linux
+          if-no-files-found: error
+
+  verify:
+    name: verify worker agent reproducibility
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: worker-agent-*
+          path: raw-agents
+      - name: compare primary and rebuilt worker agents
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p verified
+          for machine in x86_64 aarch64; do
+            pa="raw-agents/worker-agent-primary-$machine/erpc-worker-agent-$machine-linux"
+            pb="raw-agents/worker-agent-rebuild-$machine/erpc-worker-agent-$machine-linux"
+            [ -s "$pa" ] && [ -s "$pb" ] || { echo "missing worker agent for $machine"; exit 1; }
+            ha=$(sha256sum "$pa" | cut -d' ' -f1)
+            hb=$(sha256sum "$pb" | cut -d' ' -f1)
+            printf '%s\n' "$ha" | grep -Eqx '[0-9a-f]{64}' || { echo "invalid primary digest for $machine"; exit 1; }
+            echo "$machine primary: $ha"
+            echo "$machine rebuild: $hb"
+            [ "$ha" = "$hb" ] || { echo "worker agent hash mismatch for $machine"; exit 1; }
+            cp "$pa" "verified/erpc-worker-agent-$machine-linux"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-worker-agents
+          path: |
+            verified/erpc-worker-agent-x86_64-linux
+            verified/erpc-worker-agent-aarch64-linux
+          if-no-files-found: error

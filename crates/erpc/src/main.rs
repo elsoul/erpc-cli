@@ -705,27 +705,28 @@ async fn dispatch(cli: Cli) -> ExitCode {
     code
 }
 
-/// `erpc version`, with the digests of the worker agents this erpc
-/// carries, which a server's installed agent can be checked against.
+/// `erpc version`: prints one concise human-readable line (`erpc <version>
+/// ([<commit>] <target>)`), while `--json` includes full build metadata and the
+/// SHA-256 digests of the embedded worker agents.
 fn version(json: bool) {
     use core::fmt::Write as _;
     use sha2::Digest as _;
     let info = erpc_core::version::VersionInfo::current();
-    let agents: Vec<(&str, String)> = ["x86_64", "aarch64"]
-        .into_iter()
-        .filter_map(|m| {
-            let bytes = worker::deploy::embedded_agent(m)?;
-            let hex =
-                sha2::Sha256::digest(bytes)
-                    .iter()
-                    .fold(String::with_capacity(64), |mut out, b| {
+    if json {
+        let agents: Vec<(&str, String)> = ["x86_64", "aarch64"]
+            .into_iter()
+            .filter_map(|m| {
+                let bytes = worker::deploy::embedded_agent(m)?;
+                let hex = sha2::Sha256::digest(bytes).iter().fold(
+                    String::with_capacity(64),
+                    |mut out, b| {
                         let _ = write!(out, "{b:02x}");
                         out
-                    });
-            Some((m, hex))
-        })
-        .collect();
-    if json {
+                    },
+                );
+                Some((m, hex))
+            })
+            .collect();
         let mut body = serde_json::to_value(&info).unwrap_or_default();
         body["worker_agents"] = agents
             .iter()
@@ -734,11 +735,7 @@ fn version(json: bool) {
             .into();
         print_json(&body);
     } else {
-        let mut text = info.to_string();
-        for (m, hex) in &agents {
-            let _ = write!(text, "\nworker agent {m}-linux sha256 {hex}");
-        }
-        print_line(&text);
+        print_line(&info.to_string());
     }
 }
 

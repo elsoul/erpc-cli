@@ -119,23 +119,29 @@ def job(text, name):
 
 
 def wired(text, indent):
-    """The action runs on Windows before the first install of cargo-zigbuild."""
+    """The action runs on Windows before the first install-action call."""
     seen = False
     for step in steps(text, indent):
         if re.search(r"""uses: "?\./\.github/actions/windows-unzip"?\s*$""", step, re.M):
             seen = re.search(r"""if: "?runner\.os == 'Windows'"?\s*$""", step, re.M) is not None
-        elif "taiki-e/install-action@" in step and "cargo-zigbuild" in step:
+        elif "taiki-e/install-action@" in step:
             return seen
     return False
 
 
+def no_install_action(text):
+    return "taiki-e/install-action@" not in text
+
+
 cases = [
     ("ci.yml worker-agents", lambda: job((root / ".github/workflows/ci.yml").read_text(), "worker-agents"), 6),
-    ("release-preflight.yml", lambda: (root / ".github/workflows/release-preflight.yml").read_text(), 6),
-    ("build-setup.yml", lambda: (root / ".github/build-setup.yml").read_text(), 0),
-    ("release.yml", lambda: (root / ".github/workflows/release.yml").read_text(), 6),
+    ("release-preflight.yml archive", lambda: job((root / ".github/workflows/release-preflight.yml").read_text(), "archive"), 6),
 ]
 failed = False
+for label, path in [("build-setup.yml", ".github/build-setup.yml"), ("release.yml", ".github/workflows/release.yml")]:
+    if not no_install_action((root / path).read_text()):
+        print(f"FAIL: {label}: uses install-action without being listed in cases", file=sys.stderr)
+        failed = True
 for name, read, indent in cases:
     text = read()
     if not wired(text, indent):
@@ -158,4 +164,4 @@ PY
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "windows-unzip: provides a 7z unzip only where unzip is missing, refuses 5 other forms, and runs before every Windows cargo-zigbuild install (4 files, 12 weakened copies rejected)"
+echo "windows-unzip: provides a 7z unzip only where unzip is missing, refuses 5 other forms, and runs before every Windows install-action call"
