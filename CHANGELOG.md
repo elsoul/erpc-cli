@@ -14,10 +14,11 @@ whose version has no entry below.
 
 ### Fixed
 
-- `erpc ai`: `/exit` while the assistant is working stops it as Ctrl-C does,
-  waits for what you agreed to, and saves the conversation before it leaves.
-  Until now it left at once: the turn was not saved, and an hourly start sent in
-  it was forgotten with its purchase key. `/exit` again leaves at once.
+- `erpc ai`: `/exit` while the assistant is working stops it as Ctrl-C does and
+  saves the conversation before it leaves. It waits for what you agreed to, such
+  as an hourly start that was sent; a command on your computer is stopped
+  instead. Until now it left at once: the turn was not saved, and a start sent
+  in it was forgotten with its purchase key. `/exit` again leaves at once.
 - `erpc ai`: an hourly start that got no answer, or an answer that does not say
   what became of it, is sent with the same purchase key when the same is asked
   for again in the conversation, so it does not buy a second one. Until now each
@@ -29,6 +30,13 @@ whose version has no entry below.
   within the same UTC hour was answered with the first, one that had ended could
   not be bought again until the next hour, and a repeat after the hour had
   turned bought a second.
+- `erpc ai`: when an hourly start that got no answer is asked for again and
+  refused, the assistant is told to look for the first one among your services,
+  no longer to send it once more. When what the first one bought has ended, it is
+  told so, and that another start is a new purchase.
+- `erpc ai`: the hourly Standard/Business/Pro Bundle no longer offers
+  `grpcWhitelistIp` and `shredsWhitelistIp`: user-api refuses a start that names
+  an address. You register the addresses in the dashboard after the start.
 - `erpc ai`: an hourly Dedicated gRPC server can be started again. Its start
   takes `whitelistIp`, the IPv4 address allowed to reach it at first, which user-api
   requires and `erpc` refused to send. It no longer takes `validatorType`, which

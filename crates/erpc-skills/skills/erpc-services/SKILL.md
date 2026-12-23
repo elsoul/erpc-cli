@@ -263,7 +263,9 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
 - Shreds (`shreds`): Solana shreds, before a block is assembled, a step ahead of gRPC; shared,
   from a whitelisted IP. Direct / dedicated shreds run on a VPS or bare metal of their own. Epic
   Shreds Direct is closed to new orders. https://erpc.global/en/shreds/
-- Bundles (`bundle`): an RPC plan with shared shreds and gRPC together.
+- Bundles (`bundle`): an RPC plan with shared shreds and gRPC together. By the hour it starts
+  without an IP address; the user then registers one for its gRPC and one for its Shreds in the
+  dashboard (`open_dashboard`).
 - SWQoS: a stake-backed connection that gives transactions priority bandwidth.
   https://erpc.global/en/staked-connection/
 - Enterprise and custom needs: https://erpc.global/en/enterprise/

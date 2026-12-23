@@ -113,6 +113,11 @@ impl OpenStarts {
                 match outcome(&answer, again) {
                     Outcome::Settled => self.forget(&asked),
                     Outcome::Unknown => answer["next"] = json!(SEND_AGAIN),
+                    Outcome::Refused => answer["next"] = json!(REFUSED),
+                    Outcome::Ended => {
+                        self.forget(&asked);
+                        answer["next"] = json!(ENDED);
+                    }
                     Outcome::Changed => {
                         self.forget(&asked);
                         answer["next"] = json!(CHANGED);
@@ -133,6 +138,22 @@ const SEND_AGAIN: &str = "Do not take it as started or as not started: it may be
      bought. With any other field, or in another conversation, it is another purchase. If the \
      user no longer wants it, see in my_services whether it is running, and end it";
 
+/// What the model does when a start sent again is refused. Sending it once
+/// more would only be refused again, so what the account has comes first.
+const REFUSED: &str = "This request was refused, and that does not say what became of the one sent \
+     before it, which may be running and charged. Look for it in my_services first. If it is \
+     there, the start had gone through: tell the user. If it is not there two minutes later \
+     either, tell the user what this refusal says. Once that is settled and they still want it, \
+     call start_hourly_product again with the same family and the same fields: erpc sends that as \
+     the same purchase. With any other field it is another purchase";
+
+/// What the model does when what was bought under the key runs no more.
+/// user-api's own message asks for a new key, which only erpc can choose.
+const ENDED: &str = "Nothing was started now. What an earlier request for this start bought has \
+     ended or is ending, or it failed and was taken back. Tell the user. Call \
+     start_hourly_product again only if the user, told of that, asks for a new one: erpc then \
+     sends it as a new purchase";
+
 /// What the model does when what was bought under the key is no longer what
 /// was asked for.
 const CHANGED: &str = "Nothing was started now. An earlier request for this start had gone \
@@ -143,11 +164,16 @@ const CHANGED: &str = "Nothing was started now. An earlier request for this star
 /// What an answer says of the start it was given for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
-    /// Started, or certain to have started nothing, or its key starts
-    /// nothing more. The next start of the same is a new purchase.
+    /// Started, or certain to have started nothing. The next start of the
+    /// same is a new purchase.
     Settled,
     /// Not known. The same key again.
     Unknown,
+    /// Not known: the request sent again was refused, for a reason of its
+    /// own.
+    Refused,
+    /// Started by an earlier request, and over: its key starts nothing more.
+    Ended,
     /// Started by an earlier request, and not as it was asked for any more.
     Changed,
 }
@@ -164,20 +190,15 @@ fn outcome(answer: &Value, again: bool) -> Outcome {
     let status = answer["httpStatus"].as_u64().unwrap_or_default();
     // Some routes give the code as the whole message.
     let code = answer["code"].as_str().or(answer["message"].as_str());
-    let settled = match (status, code) {
-        (200..=299, _) => answer["done"] == json!(true) && names_one(answer),
-        // What was bought under the key has ended, or its start failed; or
-        // the ERPC plan asked for is running.
-        (
-            _,
-            Some(
-                "START_ENDED"
-                | "IDEMPOTENCY_KEY_CONSUMED"
-                | "GPU_START_IDEMPOTENCY_FAILED"
-                | "PAID_HOUR_TOKENS_USED_UP",
-            ),
-        ) => true,
-        (409, Some("IDEMPOTENCY_CONFLICT")) if again => return Outcome::Changed,
+    match (status, code) {
+        (200..=299, _) if answer["done"] == json!(true) && names_one(answer) => Outcome::Settled,
+        // What was bought under the key has ended, or its start failed.
+        (_, Some("START_ENDED" | "IDEMPOTENCY_KEY_CONSUMED" | "GPU_START_IDEMPOTENCY_FAILED")) => {
+            Outcome::Ended
+        }
+        // The ERPC plan asked for is running.
+        (_, Some("PAID_HOUR_TOKENS_USED_UP")) => Outcome::Settled,
+        (409, Some("IDEMPOTENCY_CONFLICT")) if again => Outcome::Changed,
         // Refused before anything is written.
         (
             409,
@@ -189,15 +210,20 @@ fn outcome(answer: &Value, again: bool) -> Outcome {
                 | "GPU_NOT_ON_SALE"
                 | "GPU_SKU_LAUNCH_UNAVAILABLE",
             ),
-        ) => !again,
-        (408 | 409 | 429, _) => false,
-        (400..=499, _) => !again,
-        _ => false,
-    };
-    if settled {
-        Outcome::Settled
+        ) => refused(again),
+        (408 | 409 | 429, _) => Outcome::Unknown,
+        (400..=499, _) => refused(again),
+        _ => Outcome::Unknown,
+    }
+}
+
+/// What a refusal that is certain says of the start: all of it when nobody
+/// sent its key before, and nothing of the request that did.
+const fn refused(again: bool) -> Outcome {
+    if again {
+        Outcome::Refused
     } else {
-        Outcome::Unknown
+        Outcome::Settled
     }
 }
 
@@ -214,7 +240,7 @@ fn names_one(answer: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHANGED, OpenStarts, SEND_AGAIN};
+    use super::{CHANGED, ENDED, OpenStarts, REFUSED, SEND_AGAIN};
     use crate::actions::StartError;
     use serde_json::{Value, json};
 
@@ -261,14 +287,17 @@ mod tests {
         assert_ne!(first, other);
         // The same again: its key, whatever it is refused with, and also
         // when the person says no in between or the answer cannot be read.
-        for back in [
-            answer(402, "INSUFFICIENT_CREDIT"),
-            answer(409, "OUT_OF_STOCK"),
-            json!({ "httpStatus": 200, "done": true }),
+        // A refusal sends the model to what the account has, not back here.
+        for (back, next) in [
+            (answer(402, "INSUFFICIENT_CREDIT"), REFUSED),
+            (answer(400, ""), REFUSED),
+            (answer(409, "OUT_OF_STOCK"), REFUSED),
+            (answer(429, ""), SEND_AGAIN),
+            (json!({ "httpStatus": 200, "done": true }), SEND_AGAIN),
         ] {
             let (key, said) = start(&starts, &vps("frankfurt"), Ok(back)).await;
             assert_eq!(key, first);
-            assert_eq!(said.expect("an answer")["next"], json!(SEND_AGAIN));
+            assert_eq!(said.expect("an answer")["next"], json!(next));
         }
         let no = || Err(StartError::NotStarted("the user said no".to_owned()));
         assert_eq!(start(&starts, &vps("frankfurt"), no()).await.0, first);
@@ -317,7 +346,6 @@ mod tests {
             (409, "UDP_FORWARDING_NO_REGION_AVAILABLE", false),
             (409, "GPU_NOT_ON_SALE", false),
             (409, "PAID_HOUR_TOKENS_USED_UP", false),
-            (409, "START_ENDED", false),
             (402, "", false),
             (400, "PAYMENT_AUTH_REQUIRED", false),
         ] {
@@ -350,7 +378,8 @@ mod tests {
             "GPU_START_IDEMPOTENCY_FAILED",
         ] {
             let starts = open().await;
-            let _ = start(&starts, &vps("ny"), Ok(answer(409, code))).await;
+            let (_, said) = start(&starts, &vps("ny"), Ok(answer(409, code))).await;
+            assert_eq!(said.expect("an answer")["next"], json!(ENDED), "{code}");
             assert!(starts.is_empty(), "{code}");
         }
         // The gRPC, Shreds and Unlimited routes name the conflict in the
