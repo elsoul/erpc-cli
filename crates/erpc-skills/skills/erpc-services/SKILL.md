@@ -254,7 +254,12 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
 - Dedicated RPC (`dedicated_rpc`): a Solana RPC node on its own bare metal, run by ERPC.
 - Geyser gRPC, shared (`grpc`): pushed streams of accounts, transactions, slots and blocks, from
   a whitelisted IP. Standard: 10 streams per IP; Premium: 50. https://erpc.global/en/grpc/
-- Geyser gRPC, dedicated (`dedicated_grpc`): Geyser on a bare metal server of their own.
+- Geyser gRPC, dedicated (`dedicated_grpc`): Geyser on a bare metal server of their own. By the
+  hour it is the family `geyser-grpc`: its start takes `whitelistIp`, the one public IPv4 address
+  allowed to reach it at first, which is the address of the user's own machine or server: ask for
+  it, never guess it. The server is already running, so it is ready within minutes: `my_services`
+  shows its status, and it is charged once that is `active`. Its endpoint and more allowed
+  addresses are in the dashboard (`open_dashboard`).
 - Shreds (`shreds`): Solana shreds, before a block is assembled, a step ahead of gRPC; shared,
   from a whitelisted IP. Direct / dedicated shreds run on a VPS or bare metal of their own. Epic
   Shreds Direct is closed to new orders. https://erpc.global/en/shreds/
