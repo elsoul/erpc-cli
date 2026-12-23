@@ -800,7 +800,7 @@ jobs:
           # pipeline reports failure. That is the pattern the self-test
           # harness had to stop using for exactly this reason.
           have=$(locale -a || true)
-          printf '%s\n' "$have" | grep -qi '^en_US\.utf-\?8$' || {
+          grep -qi '^en_US\.utf-\?8$' <<<"$have" || {
             echo "locale-gen did not produce en_US.UTF-8; the suite needs a"
             echo "dictionary-collation locale to check what its name claims."
             exit 1

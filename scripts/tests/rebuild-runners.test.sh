@@ -88,10 +88,10 @@ preflight_job=$(awk '
   inside && /^  [a-z]/ { exit }
   inside && !/^[[:space:]]*#/ { print }
 ' "$repo_root/.github/workflows/release-preflight.yml")
-if printf '%s\n' "$plan_images" | grep -Eqx '[^[:space:]@]+@sha256:[0-9a-f]{64}' \
+if grep -Eqx '[^[:space:]@]+@sha256:[0-9a-f]{64}' <<<"$plan_images" \
    && [ "$job_image" = "$plan_images" ] \
    && [ "$agents_image" = "$plan_images" ] \
-   && printf '%s\n' "$preflight_job" | grep -Fqx "    container: \${{ startsWith(matrix.runner, 'ubuntu-') && '$plan_images' || '' }}"; then
+   && grep -Fqx "    container: \${{ startsWith(matrix.runner, 'ubuntu-') && '$plan_images' || '' }}" <<<"$preflight_job"; then
   ok "dist, release-agents, release-rebuild and the preflight build Linux targets in one image pinned by digest"
 else
   bad "dist, release-agents, release-rebuild and the preflight build Linux targets in one image pinned by digest" \
@@ -114,7 +114,7 @@ else
 fi
 
 # 2. The job uses the matrix runner rather than a fixed runner.
-if printf '%s\n' "$job" | grep -qE '^    runs-on:[[:space:]]*\$\{\{[[:space:]]*matrix\.runner[[:space:]]*\}\}'; then
+if grep -qE '^    runs-on:[[:space:]]*\$\{\{[[:space:]]*matrix\.runner[[:space:]]*\}\}' <<<"$job"; then
   ok "release-rebuild runs on matrix.runner"
 else
   bad "release-rebuild runs on matrix.runner" \
@@ -128,7 +128,7 @@ for pkg in $(printf '%s' "$plan" | jq -r '
   | select(.targets[0] | test("linux"))
   | .packages_install // empty' \
   | grep -oE 'apt-get install( -[a-z]+)* .*' | sed -E 's/^apt-get install( -[a-z]+)* //' | tr ' ' '\n' | sed '/^-/d;/^$/d' | sort -u); do
-  printf '%s\n' "$job" | grep -qE "apt-get install.*[[:space:]]$pkg([[:space:]]|\$)" || missing="$missing $pkg"
+  grep -qE "apt-get install.*[[:space:]]$pkg([[:space:]]|\$)" <<<"$job" || missing="$missing $pkg"
 done
 if [ -z "$missing" ]; then
   ok "the rebuild installs the packages dist installs"
@@ -137,7 +137,7 @@ else
 fi
 
 # 4. No cross linker for erpc itself.
-if printf '%s\n' "$job" | grep -q zigbuild; then
+if grep -q zigbuild <<<"$job"; then
   bad "the rebuild does not use cargo-zigbuild for erpc" "zig links differently from the native musl-gcc build"
 else
   ok "the rebuild does not use cargo-zigbuild for erpc"
@@ -177,7 +177,7 @@ other=$(printf '%s\n' "$job" | grep -E 'cargo-auditable|cargo install[^|]*audita
   || true)
 same_shell=no
 # shellcheck disable=SC2016
-printf '%s\n' "$step" | grep -qxF 'bash -e -c "$cmd"' && same_shell=yes
+grep -qxF 'bash -e -c "$cmd"' <<<"$step" && same_shell=yes
 if [ "$ran_ok" = yes ] && [ "$refused_ok" = yes ] && [ "$failed_ok" = yes ] && [ "$stops_ok" = yes ] && [ "$same_shell" = yes ] && [ -z "$other" ] \
    && grep -q 'matrix.install_cargo_auditable.run' "$generated"; then
   ok "the rebuild runs the plan's cargo-auditable install, and no other uncommented job line names cargo-auditable"
@@ -195,10 +195,10 @@ sign_needs=$(awk '
   inside && /^    needs:/ { print; exit }
 ' "$custom")
 if grep -q 'name: verified-worker-agents' "$agents_wf" \
-   && printf '%s\n' "$job" | grep -q 'name: verified-worker-agents' \
+   && grep -q 'name: verified-worker-agents' <<<"$job" \
    && grep -q 'verified-worker-agents' "$generated" \
    && grep -q 'rebuilt-linux-' "$custom" \
-   && printf '%s\n' "$sign_needs" | grep -q 'rebuild-compare'; then
+   && grep -q 'rebuild-compare' <<<"$sign_needs"; then
   ok "release-agents produces verified-worker-agents for both builds, and sign depends on rebuild-compare"
 else
   bad "release-agents produces verified-worker-agents for both builds, and sign depends on rebuild-compare" \
@@ -221,11 +221,11 @@ worker_agents=$(awk '
   inside && !/^[[:space:]]*#/ { print }
 ' "$repo_root/.github/workflows/ci.yml")
 # shellcheck disable=SC2016
-if printf '%s\n' "$worker_agents" | grep -Fxq "        matrix.runner == 'macos-15'" \
-   && printf '%s\n' "$worker_agents" | grep -Fxq "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')" \
-   && printf '%s\n' "$worker_agents" | grep -Fxq "        || matrix.runner == 'windows-2022'" \
-   && printf '%s\n' "$worker_agents" | grep -Fxq '        && vars.CI_SELF_HOSTED_WINDOWS' \
-   && printf '%s\n' "$worker_agents" | grep -Fxq '        || matrix.runner'; then
+if grep -Fxq "        matrix.runner == 'macos-15'" <<<"$worker_agents" \
+   && grep -Fxq "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')" <<<"$worker_agents" \
+   && grep -Fxq "        || matrix.runner == 'windows-2022'" <<<"$worker_agents" \
+   && grep -Fxq '        && vars.CI_SELF_HOSTED_WINDOWS' <<<"$worker_agents" \
+   && grep -Fxq '        || matrix.runner' <<<"$worker_agents"; then
   ok "worker-agent CI routes its macOS and Windows legs to the self-hosted runners"
 else
   bad "worker-agent CI routes its macOS and Windows legs to the self-hosted runners" "the releases build there; CI must too"

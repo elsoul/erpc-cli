@@ -143,7 +143,7 @@ else
   fail=$((fail + 1)); printf 'FAIL allowlist extraction is non-empty (a broken regex makes the gate reject everything)\n'
 fi
 
-if printf '%s\n' "$extracted" | grep -q 'evil'; then
+if grep -q 'evil' <<<"$extracted"; then
   fail=$((fail + 1)); printf 'FAIL allowlist must not absorb hosts from the test module\n'
 else
   pass=$((pass + 1)); printf 'ok   allowlist stops at the test module\n'
@@ -168,7 +168,7 @@ probe_out=$(awk '
   inside && /\];/ { inside = 0 }
 ' "$probe_src" | grep -v '("' | grep -oE '"[^"]+"' | tr -d '"' | sort -u)
 rm -f "$probe_src"
-if printf '%s\n' "$probe_out" | grep -qE 'exfil|fixture'; then
+if grep -qE 'exfil|fixture' <<<"$probe_out"; then
   fail=$((fail + 1)); printf 'FAIL a host in a comment or the test module must not widen the allowlist\n'
 else
   pass=$((pass + 1)); printf 'ok   comments and the test module cannot widen the allowlist\n'
@@ -192,7 +192,7 @@ check "non-UTF8 bytes preserve a declared URL" allow "$sample_dir/allowed-bytes.
   '\377payload https://github.com/elsoul/erpc-cli'
 
 # The documented exception list must be the one the gate applies.
-if "$sh" "$gate" --print-exceptions | grep -q 'release\.yml'; then
+if exceptions=$("$sh" "$gate" --print-exceptions) && grep -q 'release\.yml' <<<"$exceptions"; then
   pass=$((pass + 1)); printf 'ok   --print-exceptions reports the skip list\n'
 else
   fail=$((fail + 1)); printf 'FAIL --print-exceptions must report the skip list\n'
@@ -2210,7 +2210,7 @@ fi
 # finds Lefthook-Local.yml all the same. A tracked path that is exactly .config is
 # a symlink or a file: lefthook follows the link, and no name under it is listed.
 only_wired_hook_config() {
-  ! grep -iE '^(\.config|(\.config/)?\.?lefthook(-local)?\.[a-z]+)$' | grep -qvx 'lefthook\.yml'
+  [ -z "$(grep -iE '^(\.config|(\.config/)?\.?lefthook(-local)?\.[a-z]+)$' | grep -vx 'lefthook\.yml')" ]
 }
 
 if git -C "$source_root" ls-files | only_wired_hook_config; then

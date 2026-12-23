@@ -39,14 +39,14 @@ x86_64-unknown-linux-musl ubuntu-22.04'
   # runs under Rosetta 2, so the job must then refuse to run without it.
   # Match the literal workflow text.
   # shellcheck disable=SC2016
-  if printf '%s\n' "$1" | grep -Fxq '    runs-on: ${{ matrix.runner }}'; then
+  if grep -Fxq '    runs-on: ${{ matrix.runner }}' <<<"$1"; then
     return 0
   fi
-  printf '%s\n' "$1" | grep -Fxq "        startsWith(matrix.runner, 'macos-')" \
-    && printf '%s\n' "$1" | grep -Fxq "        || matrix.runner == 'windows-2022'" \
-    && printf '%s\n' "$1" | grep -Fxq '        || matrix.runner' \
-    && printf '%s\n' "$1" | grep -Fxq "        if: runner.environment == 'self-hosted' && matrix.target == 'x86_64-apple-darwin'" \
-    && printf '%s\n' "$1" | grep -Fxq '          arch -x86_64 /usr/bin/true 2>/dev/null || {'
+  grep -Fxq "        startsWith(matrix.runner, 'macos-')" <<<"$1" \
+    && grep -Fxq "        || matrix.runner == 'windows-2022'" <<<"$1" \
+    && grep -Fxq '        || matrix.runner' <<<"$1" \
+    && grep -Fxq "        if: runner.environment == 'self-hosted' && matrix.target == 'x86_64-apple-darwin'" <<<"$1" \
+    && grep -Fxq '          arch -x86_64 /usr/bin/true 2>/dev/null || {' <<<"$1"
 }
 
 check_wiring() {
@@ -54,17 +54,17 @@ check_wiring() {
   smoke=$(job "$1" smoke-archives)
   archive=$(job "$2" archive)
   dependencies=$(job "$1" sign | sed -n 's/^    needs:[[:space:]]*//p' | tr '[],' '   ')
-  if ! printf '%s\n' "$dependencies" | grep -Eq '(^|[[:space:]])smoke-archives([[:space:]]|$)'; then
+  if ! grep -Eq '(^|[[:space:]])smoke-archives([[:space:]]|$)' <<<"$dependencies"; then
     echo "sign must depend on the archive smoke job"
     return 1
   fi
   # shellcheck disable=SC2016
-  if ! printf '%s\n' "$smoke" | grep -Fxq '        run: scripts/release/check-security-check-archive.sh "artifacts/erpc-$RELEASE_TARGET"'; then
+  if ! grep -Fxq '        run: scripts/release/check-security-check-archive.sh "artifacts/erpc-$RELEASE_TARGET"' <<<"$smoke"; then
     echo "tagged smoke job must run the archive check"
     return 1
   fi
   # shellcheck disable=SC2016
-  if ! printf '%s\n' "$archive" | grep -Fxq '          scripts/release/check-security-check-archive.sh "target/distrib/erpc-$RELEASE_TARGET"'; then
+  if ! grep -Fxq '          scripts/release/check-security-check-archive.sh "target/distrib/erpc-$RELEASE_TARGET"' <<<"$archive"; then
     echo "untagged preflight must run the archive check"
     return 1
   fi
