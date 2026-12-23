@@ -25,6 +25,10 @@ whose version has no entry below.
   within the same UTC hour was answered with the first, one that had ended could
   not be bought again until the next hour, and a repeat after the hour had
   turned bought a second.
+- `erpc ai`: an hourly Dedicated gRPC server can be started again. Its start
+  takes `whitelistIp`, the IPv4 address allowed to reach it at first, which user-api
+  requires and `erpc` refused to send. It no longer takes `validatorType`, which
+  user-api does not read.
 
 ## [0.1.1] - 2026-12-22
 
