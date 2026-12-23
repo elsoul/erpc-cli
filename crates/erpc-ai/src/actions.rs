@@ -109,11 +109,21 @@ pub(crate) async fn hourly_catalog(
         });
         if gpu {
             out["note"] = json!(crate::gpu::START_NOTE);
+        } else if family.name == "geyser-grpc" {
+            out["note"] = json!(DEDICATED_GRPC_NOTE);
         }
         families.push(out);
     }
     Ok(json!({ "families": families }))
 }
+
+/// What a Dedicated gRPC start takes besides its plan and region. One way to
+/// write the address: the same start is known by its fields as they are
+/// written ([`crate::starts`]), so a second way would be another purchase.
+const DEDICATED_GRPC_NOTE: &str = "whitelistIp is the one IPv4 address allowed to reach the server \
+     at first, written without a prefix length: the public address the user's application connects \
+     from, which only the user knows. More addresses are added in the ERPC dashboard once it runs. \
+     Billing starts once the address is in place, not at the start";
 
 /// The balance and what is drawing on it now, from the credit snapshot.
 struct Credit {

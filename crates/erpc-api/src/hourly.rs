@@ -127,8 +127,8 @@ pub const FAMILIES: &[Family] = &[
         "geyser-grpc",
         "/v3/geyser-grpc/start-hourly",
         "/v3/geyser-grpc/end-hourly",
-        &["productId", "region"],
-        &["validatorType"],
+        &["productId", "region", "whitelistIp"],
+        &[],
         "geyserGrpcId",
     ),
     family(
@@ -429,21 +429,30 @@ mod tests {
     }
 
     #[test]
-    fn a_dedicated_node_start_takes_a_validator_type_and_never_an_identity() {
+    fn a_dedicated_node_start_takes_what_its_route_reads_and_never_an_identity() {
         // user-api generates the node's validator identity and refuses a
         // start that names one, so the start is refused here before it is
-        // sent, and the catalogue does not offer the field.
-        for name in ["geyser-grpc", "rpc-index"] {
+        // sent, and the catalogue does not offer the field. A Dedicated gRPC
+        // server is running already: its start names the address allowed to
+        // reach it and chooses no validator type.
+        for (name, ok) in [
+            (
+                "geyser-grpc",
+                json!({ "productId": "prod_x", "region": "frankfurt", "whitelistIp": "203.0.113.10" }),
+            ),
+            (
+                "rpc-index",
+                json!({ "productId": "prod_x", "region": "frankfurt", "validatorType": "agave" }),
+            ),
+        ] {
             let family = find(name).expect(name);
-            let ok =
-                json!({ "productId": "prod_x", "region": "frankfurt", "validatorType": "agave" });
             assert_eq!(
                 family.start_body(ok.as_object().expect("object")),
                 Ok(ok.clone()),
                 "{name}"
             );
-            let identity =
-                json!({ "productId": "prod_x", "region": "frankfurt", "identityPubkey": "x" });
+            let mut identity = ok;
+            identity["identityPubkey"] = json!("x");
             let refused = family
                 .start_body(identity.as_object().expect("object"))
                 .expect_err(name);
@@ -451,8 +460,20 @@ mod tests {
                 refused.contains("does not take identityPubkey"),
                 "{refused}"
             );
-            assert!(!family.optional.contains(&"identityPubkey"), "{name}");
         }
+        let grpc = find("geyser-grpc").expect("geyser-grpc");
+        let open = json!({ "productId": "prod_x", "region": "frankfurt" });
+        assert_eq!(
+            grpc.start_body(open.as_object().expect("object")),
+            Err("geyser-grpc needs whitelistIp".to_owned())
+        );
+        let mut typed = open;
+        typed["whitelistIp"] = json!("203.0.113.10");
+        typed["validatorType"] = json!("agave");
+        assert!(
+            grpc.start_body(typed.as_object().expect("object"))
+                .is_err_and(|why| why.contains("validatorType"))
+        );
     }
 
     #[test]
