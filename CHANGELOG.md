@@ -12,6 +12,20 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Fixed
+
+- `erpc ai`: an hourly start that got no answer, or an answer that does not say
+  what became of it, is sent with the same purchase key when the same is asked
+  for again in the conversation, so it does not buy a second one. Until now each
+  attempt had a key of its own. The key is saved with the conversation. When the
+  answer is what an earlier request started, the assistant says so instead of
+  calling it a new one.
+- `erpc ai`: the hourly gRPC, Shreds and Standard/Business/Pro Bundles are
+  started with a purchase key too. Without one, a second Bundle of the same kind
+  within the same UTC hour was answered with the first, one that had ended could
+  not be bought again until the next hour, and a repeat after the hour had
+  turned bought a second.
+
 ## [0.1.1] - 2026-12-22
 
 ### Changed

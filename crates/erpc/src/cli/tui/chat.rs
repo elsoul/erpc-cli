@@ -271,7 +271,7 @@ pub async fn run<A: Access + 'static>(
     if app.size.is_some() {
         app.note(Tone::Info, size_set(app.size));
     }
-    let (history, _) = session.snapshot();
+    let (history, _, _) = session.snapshot();
     if !history.is_empty() {
         let whole: Vec<serde_json::Value> =
             session.archived().iter().chain(history).cloned().collect();
@@ -342,10 +342,7 @@ async fn run_loop<A: Access + 'static>(
                 app.picker = None;
                 // Saved after every turn, so leaving loses nothing: one
                 // stopped part way keeps the tool calls it made.
-                let (history, settled) = session.snapshot();
-                if !history.is_empty()
-                    && let Err(e) = record.save(history, session.archived(), settled)
-                {
+                if let Err(e) = record.keep(&session) {
                     app.note(Tone::Warn, e);
                 }
                 // A guess at what comes next, asked for apart from the

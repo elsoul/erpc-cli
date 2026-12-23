@@ -37,8 +37,6 @@ pub struct Family {
     pub optional: &'static [&'static str],
     /// The field the end route names the product by.
     pub end_id: &'static str,
-    /// Whether the start route takes an `idempotency-key`.
-    pub idempotent: bool,
 }
 
 const fn family(
@@ -48,7 +46,6 @@ const fn family(
     required: &'static [&'static str],
     optional: &'static [&'static str],
     end_id: &'static str,
-    idempotent: bool,
 ) -> Family {
     Family {
         name,
@@ -57,7 +54,6 @@ const fn family(
         required,
         optional,
         end_id,
-        idempotent,
     }
 }
 
@@ -70,7 +66,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId"],
         &[],
         "userErpcPlanHourlyId",
-        true,
     ),
     family(
         "ai",
@@ -79,7 +74,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId"],
         &[],
         "userSlvAiPlanHourlyId",
-        true,
     ),
     family(
         "vps",
@@ -88,7 +82,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId", "region"],
         &[],
         "userVpsId",
-        true,
     ),
     family(
         "baremetal",
@@ -97,7 +90,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId", "region"],
         &[],
         "userBareMetalId",
-        true,
     ),
     // A GPU is one product sold as a tier in a region, Spot or on demand, so
     // its start names those and no productId. It runs for the minutes given
@@ -114,7 +106,6 @@ pub const FAMILIES: &[Family] = &[
         ],
         &["maxBudgetEurCents"],
         "userGpuInstanceId",
-        true,
     ),
     family(
         "grpc",
@@ -123,7 +114,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId", "ip"],
         &[],
         "userGrpcId",
-        true,
     ),
     family(
         "grpc-bundle",
@@ -132,7 +122,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId"],
         &[],
         "userGrpcId",
-        false,
     ),
     family(
         "geyser-grpc",
@@ -141,7 +130,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId", "region"],
         &["validatorType"],
         "geyserGrpcId",
-        true,
     ),
     family(
         "shreds-shared",
@@ -150,7 +138,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId", "ip"],
         &[],
         "userShredsId",
-        true,
     ),
     family(
         "shreds-bundle",
@@ -159,7 +146,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId"],
         &[],
         "userShredsId",
-        false,
     ),
     family(
         "direct-shreds",
@@ -168,7 +154,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId", "region", "serverType"],
         &["blockEngineRegion", "whitelistIps", "destPorts"],
         "directShredsId",
-        true,
     ),
     family(
         "epic-shreds-direct",
@@ -177,7 +162,6 @@ pub const FAMILIES: &[Family] = &[
         &["destination"],
         &[],
         "userEpicShredsDirectId",
-        true,
     ),
     family(
         "user-unlimited",
@@ -186,7 +170,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId", "region"],
         &[],
         "userUnlimitedId",
-        true,
     ),
     family(
         "rpc-index",
@@ -195,7 +178,6 @@ pub const FAMILIES: &[Family] = &[
         &["productId", "region"],
         &["validatorType"],
         "rpcIndexId",
-        true,
     ),
     family(
         "bundle",
@@ -209,7 +191,6 @@ pub const FAMILIES: &[Family] = &[
             "shredsWhitelistIp",
         ],
         "userBundleId",
-        false,
     ),
     family(
         "stream-bundle",
@@ -227,7 +208,6 @@ pub const FAMILIES: &[Family] = &[
             "dedicatedDestPorts",
         ],
         "userBundleId",
-        false,
     ),
     // UDP Forwarding's start routes take no body: each family has one plan,
     // and the catalogue lists Premium only for accounts it is on sale to.
@@ -238,7 +218,6 @@ pub const FAMILIES: &[Family] = &[
         &[],
         &[],
         "subscriptionId",
-        true,
     ),
     family(
         "udp-forwarding-premium",
@@ -247,7 +226,6 @@ pub const FAMILIES: &[Family] = &[
         &[],
         &[],
         "subscriptionId",
-        true,
     ),
 ];
 
@@ -350,8 +328,9 @@ async fn post(
 }
 
 /// Starts a product of `family` with `body` (from [`Family::start_body`]).
-/// `idempotency_key` is made once per confirmed start and sent again on a
-/// retry of it.
+/// `idempotency_key` names the purchase: the same key sent again is answered
+/// with what its first request started, and another key buys another one. A
+/// start whose answer did not say what became of it is sent again with its key.
 ///
 /// # Errors
 ///
@@ -365,8 +344,14 @@ pub async fn start(
     body: &Value,
     idempotency_key: &str,
 ) -> Result<Reply, ApiError> {
-    let key = family.idempotent.then_some(idempotency_key);
-    post(client, access_token, family.start_path, body, key).await
+    let (path, key) = start_call(family, idempotency_key);
+    post(client, access_token, path, body, key).await
+}
+
+/// The route a start of `family` goes to and the key it carries: every one
+/// does, and a route that reads none leaves it.
+const fn start_call<'a>(family: &'a Family, key: &'a str) -> (&'a str, Option<&'a str>) {
+    (family.start_path, Some(key))
 }
 
 /// Ends the product of `family` user-api knows as `id`.
@@ -411,6 +396,12 @@ mod tests {
                 f.name
             );
             assert_eq!(find(f.name), Some(f));
+            assert_eq!(
+                super::start_call(f, "key"),
+                (f.start_path, Some("key")),
+                "{}",
+                f.name
+            );
         }
         assert_eq!(find("nope"), None);
         assert_eq!(
@@ -469,7 +460,6 @@ mod tests {
         let gpu = find("gpu").expect("gpu");
         assert_eq!(gpu.start_path, "/v3/gpu/start-hourly");
         assert_eq!(gpu.end_id, "userGpuInstanceId");
-        assert!(gpu.idempotent);
         assert_eq!(super::for_product_type("gpu"), Some(gpu));
         let ok = json!({
             "tier": "l4_24gb",
@@ -521,7 +511,6 @@ mod tests {
         );
         assert_eq!(premium.end_path, "/v3/udp-forwarding-premium/end-hourly");
         assert_eq!(premium.end_id, "subscriptionId");
-        assert!(premium.idempotent);
         assert_eq!(
             super::for_product_type("one_hop_direct").map(|f| f.name),
             Some("udp-forwarding")
