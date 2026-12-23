@@ -342,10 +342,7 @@ async fn run_loop<A: Access + 'static>(
                 app.picker = None;
                 // Saved after every turn, so leaving loses nothing: one
                 // stopped part way keeps the tool calls it made.
-                let (history, settled, starts) = session.snapshot();
-                if !history.is_empty()
-                    && let Err(e) = record.save(history, session.archived(), settled, starts)
-                {
+                if let Err(e) = record.keep(&session) {
                     app.note(Tone::Warn, e);
                 }
                 // A guess at what comes next, asked for apart from the

@@ -172,19 +172,16 @@ pub async fn run(
         // `-c` with nothing saved yet starts the conversation the next
         // `-c` continues.
         let continuing = matches!(start, Start::Latest);
-        let mut record = match saved_conversation(start) {
+        let record = match saved_conversation(start) {
             Ok(None) if continuing => match crate::ai::conversations::Record::new() {
                 Ok(record) => Some(record),
                 Err(e) => return Outcome::Failed(e),
             },
             Ok(None) => None,
             Ok(Some(saved)) => {
-                if let Err(e) =
-                    session.restore(saved.messages.clone(), saved.settled, saved.starts.clone())
-                {
+                if let Err(e) = saved.resume(&mut session) {
                     return Outcome::Failed(t!("ai.conversation_broken", id = saved.id, error = e));
                 }
-                session.set_archived(saved.archived.clone());
                 match crate::ai::conversations::Record::continuing(&saved) {
                     Ok(record) => Some(record),
                     Err(e) => return Outcome::Failed(e),
@@ -193,13 +190,15 @@ pub async fn run(
             Err(e) => return Outcome::Failed(e),
         };
         let outcome = once(&mut session, json, text.trim()).await;
-        if let Some(record) = record.as_mut() {
-            let (history, settled, starts) = session.snapshot();
-            if !history.is_empty()
-                && let Err(e) = record.save(history, session.archived(), settled, starts)
-            {
-                return Outcome::Failed(e);
-            }
+        match crate::ai::conversations::keep_asked(
+            &session,
+            record,
+            crate::ai::conversations::Record::new,
+        ) {
+            // On stderr, so stdout carries the answer and nothing else.
+            Ok(Some(id)) => eprintln!("{}", t!("ai.to_continue", id)),
+            Ok(None) => {}
+            Err(e) => return Outcome::Failed(e),
         }
         return outcome;
     }
@@ -468,12 +467,9 @@ async fn console(
     session.set_size(size);
     let record = match &saved {
         Some(saved) => {
-            if let Err(e) =
-                session.restore(saved.messages.clone(), saved.settled, saved.starts.clone())
-            {
+            if let Err(e) = saved.resume(&mut session) {
                 return Outcome::Failed(t!("ai.conversation_broken", id = saved.id, error = e));
             }
-            session.set_archived(saved.archived.clone());
             crate::ai::conversations::Record::continuing(saved)
         }
         None => crate::ai::conversations::Record::new(),

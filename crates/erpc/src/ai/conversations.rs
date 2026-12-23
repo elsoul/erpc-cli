@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+use erpc_ai::session::{Access, Session};
 use erpc_ai::starts::OpenStarts;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,6 +47,19 @@ pub struct Saved {
     /// same purchase, and with these it is.
     #[serde(default, skip_serializing_if = "OpenStarts::is_empty")]
     pub starts: OpenStarts,
+}
+
+impl Saved {
+    /// Picks the conversation up in `session`, with its open starts.
+    ///
+    /// # Errors
+    ///
+    /// As [`Session::restore`].
+    pub fn resume<A: Access>(&self, session: &mut Session<A>) -> Result<(), String> {
+        session.restore(self.messages.clone(), self.settled, self.starts.clone())?;
+        session.set_archived(self.archived.clone());
+        Ok(())
+    }
 }
 
 /// What a list shows of a saved conversation: read without building its
@@ -124,12 +138,21 @@ impl Record {
         self.saved
     }
 
-    /// Writes the conversation, replacing what was written before.
+    /// Writes what `session` holds, once anything was said in it.
     ///
     /// # Errors
     ///
     /// Returns a message when the file cannot be written.
-    pub fn save(
+    pub fn keep<A: Access>(&mut self, session: &Session<A>) -> Result<(), String> {
+        let (history, settled, starts) = session.snapshot();
+        if history.is_empty() {
+            return Ok(());
+        }
+        self.save(history, session.archived(), settled, starts)
+    }
+
+    /// Writes the conversation, replacing what was written before.
+    fn save(
         &mut self,
         messages: &[Value],
         archived: &[Value],
@@ -167,6 +190,33 @@ impl Record {
         self.saved = true;
         Ok(())
     }
+}
+
+/// Keeps what a question asked on its own (`erpc ai -m`) left in `session`:
+/// in `record` when it continues a conversation. Otherwise it is not saved,
+/// unless it leaves a start whose outcome is not known: the answer says that
+/// the same start can be asked for again in this conversation, and only the
+/// conversation has its key. Then one is begun with `new`, and its id is
+/// returned for the person to continue it by.
+///
+/// # Errors
+///
+/// Returns a message when the conversation cannot be written.
+pub fn keep_asked<A: Access>(
+    session: &Session<A>,
+    record: Option<Record>,
+    new: impl FnOnce() -> Result<Record, String>,
+) -> Result<Option<String>, String> {
+    if let Some(mut record) = record {
+        record.keep(session)?;
+        return Ok(None);
+    }
+    if session.snapshot().2.is_empty() {
+        return Ok(None);
+    }
+    let mut record = new()?;
+    record.keep(session)?;
+    Ok(record.saved().then(|| record.id().to_owned()))
 }
 
 /// Where conversations are kept: `conversations` beside `config.toml`.
@@ -300,7 +350,10 @@ fn write_private(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
 mod tests {
     use serde_json::json;
 
-    use super::{OpenStarts, Record, list_in, load_in, title};
+    use erpc_ai::session::{Access, Session};
+    use secrecy::SecretString;
+
+    use super::{OpenStarts, Record, keep_asked, list_in, load_in, title};
 
     fn turn(question: &str) -> Vec<serde_json::Value> {
         vec![
@@ -309,24 +362,84 @@ mod tests {
         ]
     }
 
+    /// Never signs in: these tests do not reach the network.
+    struct NoAccess;
+
+    impl Access for NoAccess {
+        fn access_token(&self) -> impl Future<Output = Result<SecretString, String>> {
+            std::future::ready(Err("not signed in".to_owned()))
+        }
+    }
+
+    fn session() -> Session<NoAccess> {
+        let client = erpc_auth::AuthClient::new().expect("client");
+        Session::new(NoAccess, client, Vec::new())
+    }
+
+    fn open() -> OpenStarts {
+        serde_json::from_value(json!([
+            { "asked": { "family": "vps", "fields": {} }, "key": "0123" }
+        ]))
+        .expect("an open start")
+    }
+
+    #[test]
+    fn a_conversation_picked_up_and_kept_again_has_its_open_starts() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let new = || Record::new_in(dir.path().to_path_buf());
+        let mut first = new();
+        first
+            .save(&turn("start a VPS"), &[], true, &open())
+            .expect("saved");
+        let mut session = session();
+        load_in(dir.path(), first.id())
+            .expect("read back")
+            .resume(&mut session)
+            .expect("picked up");
+        let mut second = new();
+        second.keep(&session).expect("kept");
+        let back = load_in(dir.path(), second.id()).expect("read back");
+        assert_eq!(back.starts, open());
+    }
+
+    #[test]
+    fn a_question_asked_on_its_own_is_saved_only_with_an_open_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let new = || Ok(Record::new_in(dir.path().to_path_buf()));
+        let mut plain = session();
+        plain
+            .restore(turn("balance?"), false, OpenStarts::new())
+            .expect("restored");
+        assert_eq!(keep_asked(&plain, None, new), Ok(None));
+        assert!(list_in(dir.path()).expect("listed").is_empty());
+        let mut asked = session();
+        asked
+            .restore(turn("start a VPS"), true, open())
+            .expect("restored");
+        let id = keep_asked(&asked, None, new).expect("kept").expect("an id");
+        let back = load_in(dir.path(), &id).expect("read back");
+        assert_eq!(back.starts, open());
+        // One that continues a conversation is kept there, as before.
+        let record = Record::new_in(dir.path().to_path_buf());
+        let own = record.id().to_owned();
+        assert_eq!(keep_asked(&asked, Some(record), new), Ok(None));
+        assert_eq!(load_in(dir.path(), &own).expect("kept").starts, open());
+    }
+
     #[test]
     fn a_saved_conversation_reads_back_and_is_listed() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut record = Record::new_in(dir.path().to_path_buf());
         assert!(!record.saved());
-        let open: OpenStarts = serde_json::from_value(json!([
-            { "asked": { "family": "vps", "fields": {} }, "key": "0123" }
-        ]))
-        .expect("an open start");
         record
-            .save(&turn("testnet に立てたい"), &[], true, &open)
+            .save(&turn("testnet に立てたい"), &[], true, &open())
             .expect("saved");
         assert!(record.saved());
         let back = load_in(dir.path(), record.id()).expect("read back");
         assert_eq!(back.title, "testnet に立てたい");
         assert!(back.settled);
         assert_eq!(back.messages.len(), 2);
-        assert_eq!(back.starts, open);
+        assert_eq!(back.starts, open());
         let listed = list_in(dir.path()).expect("listed");
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, record.id());

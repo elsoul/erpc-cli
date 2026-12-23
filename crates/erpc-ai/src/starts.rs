@@ -158,7 +158,8 @@ enum Outcome {
 /// by a code that says its key starts nothing more: no other refusal of it
 /// says what became of the first request. A first request, whose key nobody
 /// sent before, is also settled by a refusal that is certain. `erpc worker
-/// deploy` keeps its record by the same reading of an answer.
+/// deploy` reads an answer much alike for its record, but keeps a request
+/// whose purchase was changed since: it has no one to tell of it.
 fn outcome(answer: &Value, again: bool) -> Outcome {
     let status = answer["httpStatus"].as_u64().unwrap_or_default();
     // Some routes give the code as the whole message.
