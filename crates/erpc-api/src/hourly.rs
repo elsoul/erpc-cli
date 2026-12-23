@@ -467,6 +467,13 @@ mod tests {
             grpc.start_body(open.as_object().expect("object")),
             Err("geyser-grpc needs whitelistIp".to_owned())
         );
+        let mut typed = open;
+        typed["whitelistIp"] = json!("203.0.113.10");
+        typed["validatorType"] = json!("agave");
+        assert!(
+            grpc.start_body(typed.as_object().expect("object"))
+                .is_err_and(|why| why.contains("validatorType"))
+        );
     }
 
     #[test]

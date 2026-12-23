@@ -117,9 +117,11 @@ pub(crate) async fn hourly_catalog(
     Ok(json!({ "families": families }))
 }
 
-/// What a Dedicated gRPC start takes besides its plan and region.
+/// What a Dedicated gRPC start takes besides its plan and region. One way to
+/// write the address: the same start is known by its fields as they are
+/// written ([`crate::starts`]), so a second way would be another purchase.
 const DEDICATED_GRPC_NOTE: &str = "whitelistIp is the one IPv4 address allowed to reach the server \
-     at first (a trailing /32 is accepted): the public address the user's application connects \
+     at first, written without a prefix length: the public address the user's application connects \
      from, which only the user knows. More addresses are added in the ERPC dashboard once it runs. \
      Billing starts once the address is in place, not at the start";
 
