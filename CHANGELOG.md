@@ -14,6 +14,10 @@ whose version has no entry below.
 
 ### Fixed
 
+- `erpc ai`: `/exit` while the assistant is working stops it as Ctrl-C does,
+  waits for what you agreed to, and saves the conversation before it leaves.
+  Until now it left at once: the turn was not saved, and an hourly start sent in
+  it was forgotten with its purchase key. `/exit` again leaves at once.
 - `erpc ai`: an hourly start that got no answer, or an answer that does not say
   what became of it, is sent with the same purchase key when the same is asked
   for again in the conversation, so it does not buy a second one. Until now each
