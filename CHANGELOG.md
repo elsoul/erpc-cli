@@ -12,6 +12,12 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Fixed
+
+- `erpc ai`: when ERPC AI is paused because the plan ended or a payment failed,
+  the message says what lifts it: buying tokens, starting a plan or paying.
+  Until now every pause sent you to ERPC support.
+
 ## [0.1.2] - 2026-12-23
 
 ### Fixed

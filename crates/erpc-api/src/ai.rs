@@ -680,8 +680,13 @@ pub enum ChatTrouble {
     Blocked,
     /// The account's tokens do not cover the request.
     NoTokens,
-    /// ERPC AI is paused for this account.
+    /// ERPC AI is paused for this account, and only ERPC can lift it.
     Suspended,
+    /// Paused because the plan ended or was cancelled, or its tokens ran
+    /// out: buying tokens or starting a plan lifts it.
+    PlanOver,
+    /// Paused because a payment for the plan failed: paying lifts it.
+    Unpaid,
     /// The conversation is too long to send.
     TooLong,
     /// ERPC AI is busy or briefly unavailable.
@@ -707,6 +712,12 @@ impl ChatTrouble {
                 Self::Suspended => {
                     "ERPC AI is paused for this account. Please contact ERPC support."
                 }
+                Self::PlanOver => {
+                    "Your ERPC AI plan has ended. Buy tokens or start a plan in the ERPC dashboard to use ERPC AI again."
+                }
+                Self::Unpaid => {
+                    "ERPC AI is paused because a payment for your plan failed. Pay it in the ERPC dashboard to use ERPC AI again."
+                }
                 Self::TooLong => {
                     "This conversation is too long to send. Start a new one with /new."
                 }
@@ -726,6 +737,12 @@ impl ChatTrouble {
                 Self::Suspended => {
                     "このアカウントでは ERPC AI が一時停止されています。ERPC サポートにお問い合わせください。"
                 }
+                Self::PlanOver => {
+                    "ERPC AI のプランが終了しています。ERPC のダッシュボードでトークンを購入するか、プランを始めると、また使えます。"
+                }
+                Self::Unpaid => {
+                    "プランのお支払いが完了していないため、ERPC AI が一時停止されています。ERPC のダッシュボードでお支払いを済ませると、また使えます。"
+                }
                 Self::TooLong => {
                     "会話が長くなりすぎて送れません。/new で新しい会話を始めてください。"
                 }
@@ -743,6 +760,12 @@ impl ChatTrouble {
                     "ERPC AI 的 Token 不足以完成此请求。请在 ERPC 控制台添加 Token，或等待下次重置。对话越长，每条消息消耗越多：用 /new 开始新对话，剩余的 Token 可能仍然够用。"
                 }
                 Self::Suspended => "此账户的 ERPC AI 已暂停。请联系 ERPC 支持。",
+                Self::PlanOver => {
+                    "您的 ERPC AI 套餐已结束。请在 ERPC 控制台购买 Token 或开通套餐，即可继续使用。"
+                }
+                Self::Unpaid => {
+                    "套餐付款失败，ERPC AI 已暂停。请在 ERPC 控制台完成付款，即可继续使用。"
+                }
                 Self::TooLong => "对话太长，无法发送。请用 /new 开始新对话。",
                 Self::Busy => "ERPC AI 当前繁忙，请稍后重试。",
                 Self::NotAccepted => "ERPC AI 无法处理此请求。请重试，或用 /new 开始新对话。",
@@ -757,6 +780,12 @@ impl ChatTrouble {
                 }
                 Self::Suspended => {
                     "ERPC AI приостановлен для этой учётной записи. Обратитесь в поддержку ERPC."
+                }
+                Self::PlanOver => {
+                    "Ваш план ERPC AI закончился. Купите токены или подключите план в панели ERPC, чтобы снова пользоваться ERPC AI."
+                }
+                Self::Unpaid => {
+                    "ERPC AI приостановлен: платёж за план не прошёл. Оплатите его в панели ERPC, чтобы снова пользоваться ERPC AI."
                 }
                 Self::TooLong => {
                     "Разговор слишком длинный, чтобы его отправить. Начните новый с /new."
@@ -817,6 +846,16 @@ impl ChatTrouble {
             _ => None,
         }
     }
+
+    /// From the `suspended_reason` of an `ai_suspended` refusal. A reason
+    /// this version does not know, or none, is one for ERPC support.
+    fn of_suspension(reason: Option<&str>) -> Self {
+        match reason {
+            Some("balance" | "canceled" | "plan_ended") => Self::PlanOver,
+            Some("payment_failed") => Self::Unpaid,
+            _ => Self::Suspended,
+        }
+    }
 }
 
 /// What the firewall's block page says; the other error pages in front of
@@ -857,6 +896,10 @@ fn refusal(status: u16, text: &str, ray: Option<String>, model: &str) -> ApiErro
         // `{"type":"error","error":{"type":…,"message":…}}`.
         field("/error")
             .and_then(ChatTrouble::of_code)
+            .map(|trouble| match trouble {
+                ChatTrouble::Suspended => ChatTrouble::of_suspension(field("/suspended_reason")),
+                other => other,
+            })
             .or_else(|| field("/error/type").and_then(ChatTrouble::of_provider_kind))
             .unwrap_or_else(|| ChatTrouble::of_status(status))
     };
@@ -983,6 +1026,29 @@ mod tests {
         // The same code at a 503 means no allocation right now.
         assert_eq!(of(503, "ai_token_limit_reached"), ChatTrouble::Busy);
         assert_eq!(of(403, "something_new"), ChatTrouble::NotAccepted);
+    }
+
+    #[test]
+    fn a_pause_the_user_can_lift_does_not_send_them_to_support() {
+        let of = |reason: &str| {
+            let body = format!(r#"{{"error":"ai_suspended","suspended_reason":"{reason}"}}"#);
+            chat(&refusal(403, &body, None, "m")).0
+        };
+        for reason in ["balance", "canceled", "plan_ended"] {
+            assert_eq!(of(reason), ChatTrouble::PlanOver, "{reason}");
+        }
+        assert_eq!(of("payment_failed"), ChatTrouble::Unpaid);
+        assert_eq!(of("support"), ChatTrouble::Suspended);
+        assert_eq!(of("something_new"), ChatTrouble::Suspended);
+        for lang in Lang::ALL {
+            let texts = [
+                ChatTrouble::Suspended,
+                ChatTrouble::PlanOver,
+                ChatTrouble::Unpaid,
+            ]
+            .map(|trouble| trouble.text(lang));
+            assert!(texts[0] != texts[1] && texts[1] != texts[2], "{texts:?}");
+        }
     }
 
     #[test]
