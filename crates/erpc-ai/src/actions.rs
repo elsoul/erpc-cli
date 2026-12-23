@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::confirm::{Confirm, Confirmation};
 use crate::i18n::{t, tn};
+use crate::starts::OpenStarts;
 use crate::tools::{pick, read};
 
 /// Euros from cents, as a person reads them: `€0.14`.
@@ -219,6 +220,7 @@ fn outcome(reply: &hourly::Reply, done: &str) -> Value {
             "success",
             "message",
             "code",
+            "replayed",
             "provisioningPending",
             "registerWarning",
         ],
@@ -260,8 +262,9 @@ fn outcome(reply: &hourly::Reply, done: &str) -> Value {
 }
 
 /// `start_hourly_product`: starts one, after the person says yes, with a
-/// purchase key of its own. The key is made here and never comes from
-/// `input`, which a model writes.
+/// purchase key of its own, or, when `starts` has an earlier request for the
+/// same whose outcome is not known, with that one's. The key is made here
+/// and never comes from `input`, which a model writes.
 ///
 /// # Errors
 ///
@@ -272,10 +275,19 @@ pub async fn start_hourly_product(
     token: &SecretString,
     input: &Value,
     confirm: Option<&dyn Confirm>,
+    starts: Option<&OpenStarts>,
 ) -> Result<Value, String> {
-    start_hourly_product_with_key(client, token, input, confirm, purchase_key)
-        .await
-        .map_err(|e| e.to_string())
+    let Some(starts) = starts else {
+        return start_hourly_product_with_key(client, token, input, confirm, purchase_key)
+            .await
+            .map_err(|e| e.to_string());
+    };
+    let asked = crate::starts::asked(input);
+    let again = starts.has(&asked);
+    let sent =
+        start_hourly_product_with_key(client, token, input, confirm, || starts.key_for(&asked))
+            .await;
+    starts.learn(&asked, again, sent)
 }
 
 /// [`start_hourly_product`] with the purchase key its caller gives: `key`
@@ -1445,7 +1457,7 @@ mod tests {
         let token = secrecy::SecretString::from("not-sent");
         let start =
             json!({ "family": "vps", "fields": { "productId": "prod_x", "region": "tokyo" } });
-        let refused = super::start_hourly_product(&client, &token, &start, None).await;
+        let refused = super::start_hourly_product(&client, &token, &start, None, None).await;
         assert_eq!(refused, Err(super::NO_ONE_TO_ASK.to_owned()));
         let end = json!({ "productType": "vps", "userProductId": 7 });
         let refused = super::end_hourly_product(&client, &token, &end, None).await;
@@ -1453,7 +1465,7 @@ mod tests {
         // A wrong family or a field the route does not take is refused first.
         let bad = json!({ "family": "vps", "fields": { "productId": "prod_x", "region": "tokyo", "price": 0 } });
         assert!(
-            super::start_hourly_product(&client, &token, &bad, None)
+            super::start_hourly_product(&client, &token, &bad, None, None)
                 .await
                 .unwrap_err()
                 .contains("does not take price")

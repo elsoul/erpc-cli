@@ -576,6 +576,8 @@ pub struct Helpers<'a> {
     pub shell: Option<&'a dyn crate::commands::Shell>,
     /// The commands the person allowed until the console ends.
     pub allowed: Option<&'a crate::commands::Allowed>,
+    /// The hourly starts whose outcome is not known, until the console ends.
+    pub starts: Option<&'a crate::starts::OpenStarts>,
     /// Opens pages in the person's browser.
     pub browser: Option<&'a dyn crate::dashboard::Browser>,
 }
@@ -605,12 +607,13 @@ pub async fn run(
         memory,
         shell,
         allowed,
+        starts,
         browser,
     } = helpers;
     let value = match name {
         "hourly_catalog" => actions::hourly_catalog(client, token, input).await?,
         "start_hourly_product" => {
-            actions::start_hourly_product(client, token, input, confirm).await?
+            actions::start_hourly_product(client, token, input, confirm, starts).await?
         }
         "end_hourly_product" => actions::end_hourly_product(client, token, input, confirm).await?,
         "extend_gpu" => crate::gpu::extend_gpu(client, token, input, confirm).await?,
@@ -995,6 +998,7 @@ mod tests {
                 memory: None,
                 shell: None,
                 allowed: None,
+                starts: None,
                 browser: None,
             };
             let refused = super::run(name, &input, &client, &token, helpers)

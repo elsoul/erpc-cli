@@ -199,6 +199,10 @@ pub struct Session<A: Access> {
     browser: Option<Box<dyn crate::dashboard::Browser>>,
     /// The commands the person allowed until the console ends.
     allowed: crate::commands::Allowed,
+    /// The hourly starts whose outcome is not known, until the console ends:
+    /// a new conversation does not forget them, since what they started may
+    /// be running and charged.
+    starts: crate::starts::OpenStarts,
     /// The messages compaction took out of the history, oldest first, for
     /// the front end to keep.
     archived: Vec<Value>,
@@ -230,6 +234,7 @@ impl<A: Access> Session<A> {
             shell: None,
             browser: None,
             allowed: crate::commands::Allowed::new(),
+            starts: crate::starts::OpenStarts::new(),
             archived: Vec::new(),
             memory: None,
             compact_not_before: 0,
@@ -793,6 +798,7 @@ impl<A: Access> Session<A> {
                     memory: self.memory.as_ref(),
                     shell: self.shell.as_deref(),
                     allowed: Some(&self.allowed),
+                    starts: Some(&self.starts),
                     browser: self.browser.as_deref(),
                 },
             );
