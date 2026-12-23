@@ -12,6 +12,8 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-23
+
 ### Fixed
 
 - `erpc ai`: `/exit` while the assistant is working stops it as Ctrl-C does and
@@ -24,16 +26,14 @@ whose version has no entry below.
   for again in the conversation, so it does not buy a second one. Until now each
   attempt had a key of its own. The key is saved with the conversation. When the
   answer is what an earlier request started, the assistant says so instead of
-  calling it a new one.
+  calling it a new one. When the repeat is refused, it looks for the first one
+  among what the account runs; when what was bought has ended already, it says
+  that another start is a new purchase.
 - `erpc ai`: the hourly gRPC, Shreds and Standard/Business/Pro Bundles are
   started with a purchase key too. Without one, a second Bundle of the same kind
   within the same UTC hour was answered with the first, one that had ended could
   not be bought again until the next hour, and a repeat after the hour had
   turned bought a second.
-- `erpc ai`: when an hourly start that got no answer is asked for again and
-  refused, the assistant is told to look for the first one among what the
-  account runs, no longer to send it once more. When what a start bought has
-  ended already, it is told so, and that another start is a new purchase.
 - `erpc ai`: the hourly Standard/Business/Pro Bundle no longer offers
   `grpcWhitelistIp` and `shredsWhitelistIp`: user-api refuses a start that names
   an address. You register the addresses in the dashboard after the start.
@@ -41,6 +41,12 @@ whose version has no entry below.
   takes `whitelistIp`, the IPv4 address allowed to reach it at first, which user-api
   requires and `erpc` refused to send. It no longer takes `validatorType`, which
   user-api does not read.
+
+### Changed
+
+- `cargo install erpc --version 0.1.1` needs `--locked` from this release on.
+  Without it, cargo takes the `erpc-ai` and `erpc-api` of 0.1.2, whose functions
+  changed, and 0.1.1 does not compile with them.
 
 ## [0.1.1] - 2026-12-22
 
@@ -2067,7 +2073,8 @@ version.
 - `docs/verify-release.md`: verify signatures against a key saved once from
   `main`, not against `pubkey.txt` at the tag being checked.
 
-[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/elsoul/erpc-cli/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.2
 [0.1.1]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.1
 [0.1.0]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0
 [0.1.0-rc.18]: https://github.com/elsoul/erpc-cli/releases/tag/v0.1.0-rc.18
