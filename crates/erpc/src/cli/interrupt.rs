@@ -912,7 +912,8 @@ mod tests {
         let running = shell.run(&command, Duration::from_secs(60));
         tokio::pin!(running);
         let started = async {
-            while !said.exists() {
+            // The shell makes the file before it writes the id in it.
+            while !std::fs::read_to_string(&said).is_ok_and(|id| id.ends_with('\n')) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             if panics {
