@@ -67,9 +67,10 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
   again with the same family and the same fields, and with nothing changed: in this conversation
   erpc sends it as the same purchase, so it does not buy a second one (`replayed` true in the
   result: it is the one started before, and nothing new was). A start that another conversation or
-  a command made (`erpc worker deploy`, `erpc gpu start`) is not known here: look in
-  `my_services` first, and do not start it with this tool. If the user no longer wants it, look in
-  `my_services` and end it.
+  a command made (`erpc worker deploy`, `erpc gpu start`) is not known here: see first whether it
+  is running, and do not start it with this tool. If the user no longer wants it, see whether it is
+  running and end it. Look in both `my_services` and `credit_balance` (`hourlyResources`): an
+  ERPC or AI plan is only in the second.
 - UDP Forwarding (`udp-forwarding`, Standard; `udp-forwarding-premium`, Premium) sends the
   leader's raw shreds over UDP to an address and UDP port of the user's own server. Its start
   takes no fields; the line is then pointed with `point_udp_line` (the line's id from
@@ -263,7 +264,9 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
 - Shreds (`shreds`): Solana shreds, before a block is assembled, a step ahead of gRPC; shared,
   from a whitelisted IP. Direct / dedicated shreds run on a VPS or bare metal of their own. Epic
   Shreds Direct is closed to new orders. https://erpc.global/en/shreds/
-- Bundles (`bundle`): an RPC plan with shared shreds and gRPC together.
+- Bundles (`bundle`): an RPC plan with shared shreds and gRPC together. By the hour it starts
+  without an IP address; the user then registers one for its gRPC and one for its Shreds in the
+  dashboard (`open_dashboard`).
 - SWQoS: a stake-backed connection that gives transactions priority bandwidth.
   https://erpc.global/en/staked-connection/
 - Enterprise and custom needs: https://erpc.global/en/enterprise/

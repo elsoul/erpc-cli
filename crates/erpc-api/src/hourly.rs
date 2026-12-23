@@ -184,12 +184,9 @@ pub const FAMILIES: &[Family] = &[
         "/v3/bundle/start-hourly",
         "/v3/bundle/end-hourly",
         &["productId", "region"],
-        &[
-            "grpcPlan",
-            "shredsPlan",
-            "grpcWhitelistIp",
-            "shredsWhitelistIp",
-        ],
+        // It also reads `grpcWhitelistIp` and `shredsWhitelistIp`, only to
+        // refuse a start that names an address.
+        &["grpcPlan", "shredsPlan"],
         "userBundleId",
     ),
     family(
@@ -426,6 +423,19 @@ mod tests {
         );
         let extra = json!({ "productId": "prod_x", "region": "frankfurt", "price": 0 });
         assert!(vps.start_body(extra.as_object().expect("object")).is_err());
+        // A Bundle's addresses are registered after its start, which user-api
+        // refuses with one in it.
+        let bundle = find("bundle").expect("bundle");
+        assert!(bundle.start_body(ok.as_object().expect("object")).is_ok());
+        for address in ["grpcWhitelistIp", "shredsWhitelistIp"] {
+            let mut named = ok.clone();
+            named[address] = json!("203.0.113.10");
+            assert!(
+                bundle
+                    .start_body(named.as_object().expect("object"))
+                    .is_err_and(|why| why.contains(address))
+            );
+        }
     }
 
     #[test]
