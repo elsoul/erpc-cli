@@ -101,6 +101,9 @@ make_artifacts() {
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # 1. A realistic artifact directory produces a manifest covering every target.
+#    The manifest is read with here-strings, not `printf | grep -q`, for the
+#    reason given for `locale -a` above: a match then reads as no match now and
+#    then, which fails a good manifest and passes one that names what it must not.
 make_artifacts "$tmp/good"
 if out=$("$sh" "$script" "$tmp/good" v1.2.3 abc123 2>"$tmp/err"); then
   got=$(printf '%s' "$out" | grep -o '"archive"' | grep -c .)
@@ -110,13 +113,13 @@ if out=$("$sh" "$script" "$tmp/good" v1.2.3 abc123 2>"$tmp/err"); then
     bad "covers all $target_count configured targets" "manifest has $got"
   fi
   for t in $targets; do
-    printf '%s' "$out" | grep -q "\"$t\"" || bad "manifest names $t" "missing"
+    grep -q "\"$t\"" <<<"$out" || bad "manifest names $t" "missing"
   done
-  printf '%s' "$out" | grep -q '"tag": "v1.2.3"' && ok "carries the tag" || bad "carries the tag"
-  printf '%s' "$out" | grep -q '"commit": "abc123"' && ok "carries the commit" || bad "carries the commit"
-  printf '%s' "$out" | grep -q '"sbom_sha256": "[0-9a-f]\{64\}"' && ok "carries the SBOM hash" || bad "carries the SBOM hash"
-  printf '%s' "$out" | grep -q 'erpc-source' && bad "excludes the source archive" "counted" || ok "excludes the source archive"
-  printf '%s' "$out" | grep -q 'erpc-installer' && bad "excludes the installer archive" "counted" || ok "excludes the installer archive"
+  grep -q '"tag": "v1.2.3"' <<<"$out" && ok "carries the tag" || bad "carries the tag"
+  grep -q '"commit": "abc123"' <<<"$out" && ok "carries the commit" || bad "carries the commit"
+  grep -q '"sbom_sha256": "[0-9a-f]\{64\}"' <<<"$out" && ok "carries the SBOM hash" || bad "carries the SBOM hash"
+  grep -q 'erpc-source' <<<"$out" && bad "excludes the source archive" "counted" || ok "excludes the source archive"
+  grep -q 'erpc-installer' <<<"$out" && bad "excludes the installer archive" "counted" || ok "excludes the installer archive"
   if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$out" | python3 -c 'import json,sys; json.load(sys.stdin)' >/dev/null 2>&1 \
       && ok "emits valid JSON" || bad "emits valid JSON"

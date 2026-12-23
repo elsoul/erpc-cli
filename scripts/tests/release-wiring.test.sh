@@ -226,8 +226,8 @@ installer_job=$(awk '
   inside && /^  [a-z]/ { exit }
   inside { print }
 ' "$generated")
-if printf '%s\n' "$installer_job" | grep -q '^      - announce$' \
-   && printf '%s\n' "$installer_job" | grep -q 'uses: ./.github/workflows/installer-worker.yml' \
+if grep -q '^      - announce$' <<<"$installer_job" \
+   && grep -q 'uses: ./.github/workflows/installer-worker.yml' <<<"$installer_job" \
    && grep -q '^  workflow_call:' "$repo_root/.github/workflows/installer-worker.yml"; then
   ok "completed announcements refresh the installer selection"
 else

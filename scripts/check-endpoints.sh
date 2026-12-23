@@ -934,7 +934,7 @@ check_occurrence() {
   fi
   # Dedicated validator TLS audiences are not a general loopback exception.
   # A plaintext or unrelated-chain use must fail even though these IPs are local.
-  if printf '%s\n' "$eth_validator_hosts" | grep -qxF "$host"; then
+  if grep -qxF "$host" <<<"$eth_validator_hosts"; then
     case "$f" in
       crates/erpc-chain-eth/templates/authority/eth_validator_*.py|crates/erpc-chain-eth/templates/validator/*|crates/erpc-chain-eth/tests/authority_validator_*.py|crates/erpc-chain-eth/tests/authority_validator_*.rs)
         [ "$scheme" = https ] && return 0;;
