@@ -382,9 +382,7 @@ fn refusal_message(status: u16, body: &Value) -> String {
         Some(c @ "payment_auth_required") => format!(
             "x_search requires card payment authorisation on the ERPC dashboard first (HTTP {status}, error {c})"
         ),
-        Some(c @ "ai_suspended") => {
-            format!("ERPC AI is suspended for this account (HTTP {status}, error {c})")
-        }
+        Some(c @ "ai_suspended") => crate::x_accounts::suspended(status, c, body),
         Some(c @ "ai_usage_settlement_pending") => format!(
             "an earlier ERPC AI request is still settling; nothing was sent or charged (HTTP {status}, error {c})"
         ),
@@ -608,6 +606,26 @@ mod tests {
                 && err.contains("HTTP 402, error ai_token_limit_reached"),
             "{err}"
         );
+
+        // Who can lift a suspension depends on its reason.
+        for (reason, next) in [
+            ("plan_ended", "buying tokens or starting a plan"),
+            ("payment_failed", "paying it"),
+            ("support", "only ERPC support"),
+        ] {
+            let suspended = XSearchReply {
+                status: 403,
+                body: json!({ "error": "ai_suspended", "suspended_reason": reason }),
+            };
+            let err = project_reply(&suspended).expect_err("403");
+            assert!(err.contains(next), "{err}");
+        }
+        let unexplained = XSearchReply {
+            status: 403,
+            body: json!({ "error": "ai_suspended" }),
+        };
+        let err = project_reply(&unexplained).expect_err("403");
+        assert!(!err.contains("lift"), "{err}");
 
         let insufficient_no_counts = XSearchReply {
             status: 403,
