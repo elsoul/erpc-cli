@@ -24,11 +24,13 @@ whose version has no entry below.
 - `erpc ai`: an hourly start that got no answer, or an answer that does not say
   what became of it, is sent with the same purchase key when the same is asked
   for again in the conversation, so it does not buy a second one. Until now each
-  attempt had a key of its own. The key is saved with the conversation. When the
-  answer is what an earlier request started, the assistant says so instead of
-  calling it a new one. When the repeat is refused, it looks for the first one
-  among what the account runs; when what was bought has ended already, it says
-  that another start is a new purchase.
+  attempt had a key of its own. The key is saved with the conversation, and a
+  single question (`erpc ai -m` without `-c`) that leaves such a start open is
+  saved too and says how to continue it. When the answer is what an earlier
+  request started, the assistant says so instead of calling it a new one. When
+  the repeat is refused, it looks for the first one among what the account runs;
+  when what was bought has ended already, it says that another start is a new
+  purchase.
 - `erpc ai`: the hourly gRPC, Shreds and Standard/Business/Pro Bundles are
   started with a purchase key too. Without one, a second Bundle of the same kind
   within the same UTC hour was answered with the first, one that had ended could
@@ -44,9 +46,9 @@ whose version has no entry below.
 
 ### Changed
 
-- `cargo install erpc --version 0.1.1` needs `--locked` from this release on.
-  Without it, cargo takes the `erpc-ai` and `erpc-api` of 0.1.2, whose functions
-  changed, and 0.1.1 does not compile with them.
+- `cargo install erpc` with `--version` and an earlier release needs `--locked`
+  from this release on. Without it, cargo takes the `erpc-ai` of 0.1.2, whose
+  functions changed, and an older `erpc` does not compile with it.
 
 ## [0.1.1] - 2026-12-22
 
