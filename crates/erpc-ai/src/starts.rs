@@ -129,37 +129,61 @@ impl OpenStarts {
     }
 }
 
+/// Where the model finds what the account runs by the hour. The ERPC and AI
+/// plans have no list of their own in `my_services`.
+macro_rules! look {
+    () => {
+        "in my_services and in credit_balance's hourlyResources (an ERPC or AI plan is only in the \
+         second)"
+    };
+}
+
 /// What the model does about a start whose outcome is not known.
-const SEND_AGAIN: &str = "Do not take it as started or as not started: it may be running and \
-     charged. If the user still wants it, call start_hourly_product again with the same family \
-     and the same fields (after two minutes when the code is PURCHASE_IN_PROGRESS). In this \
-     conversation, also when it is continued later, erpc sends that as the same purchase, so it \
-     is answered with what the first request started, or started now, and a second one is not \
-     bought. With any other field, or in another conversation, it is another purchase. If the \
-     user no longer wants it, see in my_services whether it is running, and end it";
+const SEND_AGAIN: &str = concat!(
+    "Do not take it as started or as not started: it may be running and charged. If the user still \
+     wants it, call start_hourly_product again with the same family and the same fields (after two \
+     minutes when the code is PURCHASE_IN_PROGRESS). In this conversation, also when it is \
+     continued later, erpc sends that as the same purchase, so it is answered with what the first \
+     request started, or started now, and a second one is not bought. With any other field, or in \
+     another conversation, it is another purchase. If the user no longer wants it, see whether it \
+     is running, ",
+    look!(),
+    ", and end it"
+);
 
 /// What the model does when a start sent again is refused. Sending it once
 /// more would only be refused again, so what the account has comes first.
-const REFUSED: &str = "This request was refused, and that does not say what became of the one sent \
-     before it, which may be running and charged. Look for it in my_services first. If it is \
-     there, the start had gone through: tell the user. If it is not there two minutes later \
-     either, tell the user what this refusal says. Once that is settled and they still want it, \
-     call start_hourly_product again with the same family and the same fields: erpc sends that as \
-     the same purchase. With any other field it is another purchase";
+const REFUSED: &str = concat!(
+    "This request was refused, and that does not say what became of the one sent before it, which \
+     may be running and charged. Look for that one first, ",
+    look!(),
+    ". One the user had before it is another one: compare the dates where there are any, and ask \
+     the user when you cannot tell. If it is there, the start had gone through: tell the user. A \
+     list under unreadable or refused was not read, so it does not say that nothing runs. If it is \
+     not there after two minutes either, tell the user what this refusal says and what you could \
+     not read. Once the refusal is settled and they still want it, call start_hourly_product again \
+     with the same family and the same fields: erpc sends that as the same purchase. With any \
+     other field it is another purchase"
+);
 
-/// What the model does when what was bought under the key runs no more.
-/// user-api's own message asks for a new key, which only erpc can choose.
-const ENDED: &str = "Nothing was started now. What an earlier request for this start bought has \
-     ended or is ending, or it failed and was taken back. Tell the user. Call \
-     start_hourly_product again only if the user, told of that, asks for a new one: erpc then \
-     sends it as a new purchase";
+/// What the model does when what was bought under the key is over. That can
+/// be this very request: one ended while it was starting. user-api's own
+/// message asks for a new key, which only erpc can choose.
+const ENDED: &str = "This start is over. What was bought with it, by this request or by an earlier \
+     one for the same, has ended or is ending, or it failed and was taken back; an hour of it may \
+     have been charged. Tell the user. Call start_hourly_product again only if the user, told of \
+     that, asks for a new one: erpc then sends it as a new purchase";
 
 /// What the model does when what was bought under the key is no longer what
 /// was asked for.
-const CHANGED: &str = "Nothing was started now. An earlier request for this start had gone \
-     through, and what it started is no longer as it was asked for: its plan, region, address, \
-     time or budget was changed, or it has ended since. Find it in my_services and tell the user. \
-     Start another one only if the user, told of that one, asks for one more: it is a new purchase";
+const CHANGED: &str = concat!(
+    "Nothing was started now. An earlier request for this start had gone through, and what it \
+     started is no longer as it was asked for: its plan, region, address, time or budget was \
+     changed, or it has ended since. Find it ",
+    look!(),
+    " and tell the user. Start another one only if the user, told of that one, asks for one more: \
+     it is a new purchase"
+);
 
 /// What an answer says of the start it was given for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +196,8 @@ enum Outcome {
     /// Not known: the request sent again was refused, for a reason of its
     /// own.
     Refused,
-    /// Started by an earlier request, and over: its key starts nothing more.
+    /// Started, by this request or an earlier one, and over: its key starts
+    /// nothing more.
     Ended,
     /// Started by an earlier request, and not as it was asked for any more.
     Changed,
@@ -192,6 +217,7 @@ fn outcome(answer: &Value, again: bool) -> Outcome {
     let code = answer["code"].as_str().or(answer["message"].as_str());
     match (status, code) {
         (200..=299, _) if answer["done"] == json!(true) && names_one(answer) => Outcome::Settled,
+        (200..=299, _) => Outcome::Unknown,
         // What was bought under the key has ended, or its start failed.
         (_, Some("START_ENDED" | "IDEMPOTENCY_KEY_CONSUMED" | "GPU_START_IDEMPOTENCY_FAILED")) => {
             Outcome::Ended
@@ -333,6 +359,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_first_start_keeps_its_key_only_when_its_outcome_is_not_known() {
+        // A first start can be over too: ended while it was starting.
+        let starts = OpenStarts::new();
+        let (_, said) = start(&starts, &vps("ny"), Ok(answer(409, "START_ENDED"))).await;
+        assert_eq!(said.expect("an answer")["next"], json!(ENDED));
+        assert!(starts.is_empty());
         for (status, code, kept) in [
             (502, "", true),
             (500, "", true),

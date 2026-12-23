@@ -31,9 +31,9 @@ whose version has no entry below.
   not be bought again until the next hour, and a repeat after the hour had
   turned bought a second.
 - `erpc ai`: when an hourly start that got no answer is asked for again and
-  refused, the assistant is told to look for the first one among your services,
-  no longer to send it once more. When what the first one bought has ended, it is
-  told so, and that another start is a new purchase.
+  refused, the assistant is told to look for the first one among what the
+  account runs, no longer to send it once more. When what a start bought has
+  ended already, it is told so, and that another start is a new purchase.
 - `erpc ai`: the hourly Standard/Business/Pro Bundle no longer offers
   `grpcWhitelistIp` and `shredsWhitelistIp`: user-api refuses a start that names
   an address. You register the addresses in the dashboard after the start.
