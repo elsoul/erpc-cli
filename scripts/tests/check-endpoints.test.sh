@@ -192,8 +192,7 @@ check "non-UTF8 bytes preserve a declared URL" allow "$sample_dir/allowed-bytes.
   '\377payload https://github.com/elsoul/erpc-cli'
 
 # The documented exception list must be the one the gate applies.
-exceptions=$("$sh" "$gate" --print-exceptions)
-if grep -q 'release\.yml' <<<"$exceptions"; then
+if exceptions=$("$sh" "$gate" --print-exceptions) && grep -q 'release\.yml' <<<"$exceptions"; then
   pass=$((pass + 1)); printf 'ok   --print-exceptions reports the skip list\n'
 else
   fail=$((fail + 1)); printf 'FAIL --print-exceptions must report the skip list\n'
