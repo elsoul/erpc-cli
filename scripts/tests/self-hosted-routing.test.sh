@@ -51,34 +51,29 @@ HOSTED_LABELS = {
 
 BOTS = "fromJSON('[\"dependabot[bot]\",\"dependabot-preview[bot]\",\"renovate[bot]\"]')"
 FORK = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
-# The Linux route: no fork, and no Dependabot or Renovate run, which the Linux
-# runners' job-started hook refuses.
-REQUIRED = sorted(
-    [
-        "vars.CI_SELF_HOSTED_LINUX != ''",
-        FORK,
-    ]
-    + [
-        f"!contains({BOTS}, {who})"
-        for who in (
-            "github.actor",
-            "github.triggering_actor",
-            "github.event.sender.login",
-            "github.event.pull_request.user.login",
-        )
-    ]
-    + [
-        f"!contains({ref}, '{prefix}')"
-        for ref in ("github.head_ref", "github.ref")
-        for prefix in ("dependabot/", "renovate/")
-    ]
-)
-# The Windows route: no fork, with the Windows variable.
-REQUIRED_WINDOWS = sorted([FORK, "vars.CI_SELF_HOSTED_WINDOWS != ''"])
-# The macOS route: no fork, plus a switch that sends the jobs back to
-# GitHub-hosted runners.
+BOT_FILTERS = [
+    f"!contains({BOTS}, {who})"
+    for who in (
+        "github.actor",
+        "github.triggering_actor",
+        "github.event.sender.login",
+        "github.event.pull_request.user.login",
+    )
+] + [
+    f"!contains({ref}, '{prefix}')"
+    for ref in ("github.head_ref", "github.ref")
+    for prefix in ("dependabot/", "renovate/")
+]
+# Every self-hosted route rejects fork pull requests and Dependabot/Renovate
+# pull request runs (so automated dependency rebases never contend with
+# maintainer PRs or tagged releases; merge_group runs still use self-hosted).
+REQUIRED = sorted(["vars.CI_SELF_HOSTED_LINUX != ''", FORK] + BOT_FILTERS)
+# The Windows route: no fork, no Dependabot/Renovate PR run, with the Windows variable.
+REQUIRED_WINDOWS = sorted([FORK, "vars.CI_SELF_HOSTED_WINDOWS != ''"] + BOT_FILTERS)
+# The macOS route: no fork, no Dependabot/Renovate PR run, plus a switch that
+# sends the jobs back to GitHub-hosted runners.
 MACOS_LABELS = "fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')"
-REQUIRED_MACOS = sorted([FORK, "vars.CI_MACOS_GITHUB_HOSTED != 'true'"])
+REQUIRED_MACOS = sorted([FORK, "vars.CI_MACOS_GITHUB_HOSTED != 'true'"] + BOT_FILTERS)
 NOT_ON_MACOS = ("dtolnay/rust-toolchain", "taiki-e/install-action")
 TEMP_HOME = re.compile(r"^\s+HOME:[ \t]*\$\{\{ runner\.temp \}\}/[A-Za-z0-9._-]+[ \t]*$", re.M)
 OFF_MACOS_SELF_HOSTED = (
@@ -333,9 +328,9 @@ bad = {
         CI, "        || matrix.os\n", "        || vars.CI_SELF_HOSTED_LINUX\n"),
     "macOS kill switch dropped": mutated(CI, "        && vars.CI_MACOS_GITHUB_HOSTED != 'true'\n", "", 1),
     "macOS fork condition dropped": mutated(
-        CI, "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
-            "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || matrix.runner",
-        "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || matrix.runner"),
+        CI, "        && vars.CI_MACOS_GITHUB_HOSTED != 'true'\n"
+            "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n",
+        "        && vars.CI_MACOS_GITHUB_HOSTED != 'true'\n"),
     "macOS route with an extra condition": mutated(
         CI, "        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || matrix.runner",
         "        && github.run_attempt == 1\n        && fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]')\n        || matrix.runner"),
@@ -406,6 +401,25 @@ def win_mutated(old, new):
     assert old in route, f"mutation source not found in the Windows route: {old!r}"
     return {**workflows, CI: text[:start] + route.replace(old, new, 1) + text[end:]}
 
+def mac_mutated(old, new):
+    """Weaken the macOS route of ci.yml's test job only."""
+    text = workflows[CI]
+    start = text.index("        || matrix.os == 'macos-latest'\n")
+    end = text.index("        || matrix.os == 'windows-latest'\n", start)
+    route = text[start:end]
+    assert old in route, f"mutation source not found in the macOS route: {old!r}"
+    return {**workflows, CI: text[:start] + route.replace(old, new, 1) + text[end:]}
+
+
+BOT_FILTER_LINES = (
+    f"        && !contains({BOTS}, github.actor)\n"
+    f"        && !contains({BOTS}, github.triggering_actor)\n"
+    f"        && !contains({BOTS}, github.event.sender.login)\n"
+    f"        && !contains({BOTS}, github.event.pull_request.user.login)\n"
+    "        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')\n"
+    "        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')\n"
+)
+
 bad.update({
     "Windows fork condition dropped": mutated(
         CI, "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n"
@@ -439,18 +453,25 @@ bad.update({
         "  fmt:\n    name: rustfmt\n    runs-on: >-\n      ${{\n"
             "        vars.CI_SELF_HOSTED_WINDOWS != ''\n"
             "        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)\n"
-            "        && vars.CI_SELF_HOSTED_WINDOWS || 'ubuntu-latest'\n      }}\n"),
+            + BOT_FILTER_LINES
+            + "        && vars.CI_SELF_HOSTED_WINDOWS || 'ubuntu-latest'\n      }}\n"),
     "Windows route with an extra condition": win_mutated(
         "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n",
         "        && vars.CI_SELF_HOSTED_WINDOWS != ''\n        && github.run_attempt == 1\n"),
     "Windows variable read outside runs-on": mutated(
         CI, "      - run: cargo clippy", "      - run: echo ${{ vars.CI_SELF_HOSTED_WINDOWS }}\n      - run: cargo clippy"),
+    "macOS bot check on actor dropped": mac_mutated(f"        && !contains({BOTS}, github.actor)\n", ""),
+    "macOS dependabot branch check dropped": mac_mutated("!contains(github.head_ref, 'dependabot/')", "true"),
+    "Windows bot check on actor dropped": win_mutated(f"        && !contains({BOTS}, github.actor)\n", ""),
+    "Windows dependabot branch check dropped": win_mutated("!contains(github.head_ref, 'dependabot/')", "true"),
+    "preflight bot check on actor dropped": mutated(PREFLIGHT, f"        && !contains({BOTS}, github.actor)\n", "", 1),
+    "smoke archives bot check on actor dropped": mutated(PUBLISH, f"        && !contains({BOTS}, github.actor)\n", "", 1),
 })
 for who in ("github.actor", "github.triggering_actor", "github.event.sender.login", "github.event.pull_request.user.login"):
-    bad[f"bot check on {who} dropped"] = mutated(CI, f"&& !contains({BOTS}, {who})\n", "")
+    bad[f"Linux bot check on {who} dropped"] = mutated(CI, f"&& !contains({BOTS}, {who})\n", "", 1)
 for ref in ("github.head_ref", "github.ref"):
     for prefix in ("dependabot/", "renovate/"):
-        bad[f"{prefix} check on {ref} dropped"] = mutated(CI, f"!contains({ref}, '{prefix}')", "true")
+        bad[f"Linux {prefix} check on {ref} dropped"] = mutated(CI, f"!contains({ref}, '{prefix}')", "true", 1)
 
 accepted = [name for name, files in bad.items() if not problems(files)]
 assert not accepted, "the check accepted weakened workflows: " + ", ".join(accepted)

@@ -61,18 +61,21 @@ env:
 #
 # The macOS legs of the test and worker-agents jobs run on the elsoul
 # self-hosted macOS runner (Mac mini, labels self-hosted, macOS, ARM64) when
-# the code is this repository's: the merge queue and every bot's run
-# included. The bash 3.2 gates run on macos-latest, whose /bin/bash is
-# also 3.2. A fork's pull request stays on the GitHub-hosted image the job
-# names until it is enqueued. Setting the
+# the code is this repository's, except Dependabot's and Renovate's pull
+# request runs (kept on GitHub-hosted runners so automated rebases after a
+# merge to main do not contend with maintainer pull requests or tagged
+# releases; their merge queue runs and elsoul-maintenance-bot's runs do run
+# on the self-hosted Mac). The bash 3.2 gates run on macos-latest, whose
+# /bin/bash is also 3.2. A fork's pull request stays on the GitHub-hosted
+# image the job names until it is enqueued. Setting the
 # repository variable CI_MACOS_GITHUB_HOSTED to `true` sends them all back
 # (the machine is on site only; use it when the runner is down). The release
 # build itself (release.yml, generated) cannot read a variable: see
 # dist-workspace.toml.
 # Nothing in the workflow refuses a fork there: like the Linux routing, this
 # is routing, and a fork's run waits for a maintainer's approval.
-# That runner is persistent and shared by two runner processes (two jobs at
-# a time). It has Rust stable through rustup, sccache as RUSTC_WRAPPER with
+# That runner is persistent and shared by three runner processes (three jobs
+# at a time). It has Rust stable through rustup, sccache as RUSTC_WRAPPER with
 # CARGO_INCREMENTAL=0, Node.js and npm, the Command Line Tools, Rosetta 2,
 # and Homebrew (/opt/homebrew, with gnupg and openssl@3); no Xcode.app. It
 # runs with LANG/LC_ALL=en_US.UTF-8. On it the jobs skip the GitHub cache, do not run
@@ -80,24 +83,22 @@ env:
 # tools under $RUNNER_TEMP only, and print `sccache --show-stats` at the end.
 # The release build does not use sccache (.github/build-setup.yml).
 #
-# The test job's windows-latest leg runs on the self-hosted Windows runners
-# when the repository variable CI_SELF_HOSTED_WINDOWS names their label,
-# for code from this repository: the merge queue and every bot's run
-# included, a fork's pull request not until it is enqueued. Like the Linux
+# The Windows legs of the test and worker-agents jobs run on the self-hosted
+# Windows runners when the repository variable CI_SELF_HOSTED_WINDOWS names
+# their label, under the same fork and Dependabot/Renovate exclusions as the
+# Linux and macOS routes (merge queue runs and elsoul-maintenance-bot runs go
+# to the self-hosted Windows runners; fork and Dependabot/Renovate pull
+# requests stay on GitHub-hosted runners until enqueued). Like the Linux
 # routing this is not a guard, and it holds only this repository's jobs.
 # Set the variable only for runners that refuse a fork's jobs themselves,
 # in a job-started hook before the first step, as the Linux runners do.
-# Set it only for runners that each run one job at a time, in a runner
-# group open to no repository but elsoul's own, every one of which routes
-# its jobs to them under these same conditions: the toolchain and the
-# pinned cargo-nextest the job installs (rustup default, $CARGO_HOME/bin)
-# stay between jobs on purpose, unlike on the shared macOS runner, so a job
-# from any repository in the group leaves what the next job here runs. They
-# must have what GitHub's Windows image gives the tests: Python 3 as
-# `python` and a JDK on PATH; scripts/check-windows-runner.ps1 names a
-# missing one.
-# Clearing the variable sends the leg back to windows-latest. The
-# worker-agents job keeps windows-2022, the release build's runner.
+# Set it only for runners in a runner group open to no repository but
+# elsoul's own, every one of which routes its jobs to them under these same
+# conditions. They must have what GitHub's Windows image gives the tests:
+# Python 3 as `python` and a JDK on PATH; scripts/check-windows-runner.ps1
+# names a missing one. Clearing the variable sends both legs back to their
+# GitHub-hosted images (windows-latest for test, windows-2022 for
+# worker-agents).
 jobs:
   # Which jobs this run needs: scripts/ci-changes.sh answers whether the Rust
   # jobs may skip, which only a pull request into the default branch that
@@ -257,10 +258,22 @@ jobs:
         || matrix.os == 'macos-latest'
         && vars.CI_MACOS_GITHUB_HOSTED != 'true'
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
         && fromJSON('["self-hosted","macOS","ARM64"]')
         || matrix.os == 'windows-latest'
         && vars.CI_SELF_HOSTED_WINDOWS != ''
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
         && vars.CI_SELF_HOSTED_WINDOWS
         || matrix.os
       }}
@@ -452,16 +465,29 @@ jobs:
         runner: [ubuntu-22.04, ubuntu-22.04-arm, macos-15, windows-2022]
     # The macOS and Windows legs run where those releases build: on the
     # self-hosted Mac and self-hosted Windows runners (dist-workspace.toml),
-    # with macos-15 and windows-2022 as the fallbacks for fork pull requests.
+    # with macos-15 and windows-2022 as the fallbacks for fork and
+    # Dependabot/Renovate pull requests.
     runs-on: >-
       ${{
         matrix.runner == 'macos-15'
         && vars.CI_MACOS_GITHUB_HOSTED != 'true'
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
         && fromJSON('["self-hosted","macOS","ARM64"]')
         || matrix.runner == 'windows-2022'
         && vars.CI_SELF_HOSTED_WINDOWS != ''
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.triggering_actor)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.sender.login)
+        && !contains(fromJSON('["dependabot[bot]","dependabot-preview[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
+        && !contains(github.head_ref, 'dependabot/') && !contains(github.head_ref, 'renovate/')
+        && !contains(github.ref, 'dependabot/') && !contains(github.ref, 'renovate/')
         && vars.CI_SELF_HOSTED_WINDOWS
         || matrix.runner
       }}
