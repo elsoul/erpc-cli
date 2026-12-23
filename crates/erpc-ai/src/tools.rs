@@ -475,8 +475,9 @@ const TOOLS: &[Tool] = &[
         description: "Starts an hourly product for the signed-in account, paid from ERPC Credit \
                       until it is ended. erpc shows the person the product, its price per hour \
                       and how long the credit lasts, and starts it only if they say yes; the \
-                      result says whether user-api started it or why not (no card \
-                      authorisation, not enough credit, no stock). Call it only when the user \
+                      result says whether user-api started it, why not (no card \
+                      authorisation, not enough credit, no stock), or that this is not known \
+                      and what to do then. Call it only when the user \
                       asked for this product; say what it costs first. A gpu runs for the \
                       minutes given and ends by itself, and erpc shows the person that time, \
                       the most it may cost and that its disk is deleted when it ends.",
@@ -613,6 +614,12 @@ pub async fn run(
     let value = match name {
         "hourly_catalog" => actions::hourly_catalog(client, token, input).await?,
         "start_hourly_product" => {
+            // With nowhere to keep its key, a start that gets no answer
+            // could be bought twice: it is not made.
+            let starts = starts.ok_or(
+                "this erpc cannot keep a start's purchase key: start it in \
+                 `erpc ai`",
+            )?;
             actions::start_hourly_product(client, token, input, confirm, starts).await?
         }
         "end_hourly_product" => actions::end_hourly_product(client, token, input, confirm).await?,

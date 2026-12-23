@@ -179,7 +179,9 @@ pub async fn run(
             },
             Ok(None) => None,
             Ok(Some(saved)) => {
-                if let Err(e) = session.restore(saved.messages.clone(), saved.settled) {
+                if let Err(e) =
+                    session.restore(saved.messages.clone(), saved.settled, saved.starts.clone())
+                {
                     return Outcome::Failed(t!("ai.conversation_broken", id = saved.id, error = e));
                 }
                 session.set_archived(saved.archived.clone());
@@ -192,9 +194,9 @@ pub async fn run(
         };
         let outcome = once(&mut session, json, text.trim()).await;
         if let Some(record) = record.as_mut() {
-            let (history, settled) = session.snapshot();
+            let (history, settled, starts) = session.snapshot();
             if !history.is_empty()
-                && let Err(e) = record.save(history, session.archived(), settled)
+                && let Err(e) = record.save(history, session.archived(), settled, starts)
             {
                 return Outcome::Failed(e);
             }
@@ -466,7 +468,9 @@ async fn console(
     session.set_size(size);
     let record = match &saved {
         Some(saved) => {
-            if let Err(e) = session.restore(saved.messages.clone(), saved.settled) {
+            if let Err(e) =
+                session.restore(saved.messages.clone(), saved.settled, saved.starts.clone())
+            {
                 return Outcome::Failed(t!("ai.conversation_broken", id = saved.id, error = e));
             }
             session.set_archived(saved.archived.clone());

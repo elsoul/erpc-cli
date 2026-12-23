@@ -62,12 +62,14 @@ erpc cannot do it yet. Price page: https://erpc.global/en/price/.
 - Refusals carry user-api's message and code: the card authorisation is missing
   (`PAYMENT_AUTH_REQUIRED`), the credit does not cover it, or there is no stock in that region.
   Say which and what fixes it (buy credit, another region); never retry on your own.
-- A start that got no answer, or an answer that does not say what became of it, may be running
-  and charged: the result says so. If the user still wants it, call `start_hourly_product` again
-  with the same family and the same fields, and with nothing changed: erpc sends it as the same
-  purchase, so it does not buy a second one (`replayed` true in the result: it is the one started
-  before). This holds until this erpc is closed; after that, look in `my_services` first. If the
-  user no longer wants it, look in `my_services` and end it there.
+- When `start_hourly_product` got no answer, or one that does not say what became of the start,
+  it may be running and charged: the result says so. If the user still wants it, call that tool
+  again with the same family and the same fields, and with nothing changed: in this conversation
+  erpc sends it as the same purchase, so it does not buy a second one (`replayed` true in the
+  result: it is the one started before, and nothing new was). A start that another conversation or
+  a command made (`erpc worker deploy`, `erpc gpu start`) is not known here: look in
+  `my_services` first, and do not start it with this tool. If the user no longer wants it, look in
+  `my_services` and end it.
 - UDP Forwarding (`udp-forwarding`, Standard; `udp-forwarding-premium`, Premium) sends the
   leader's raw shreds over UDP to an address and UDP port of the user's own server. Its start
   takes no fields; the line is then pointed with `point_udp_line` (the line's id from

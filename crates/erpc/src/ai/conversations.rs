@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+use erpc_ai::starts::OpenStarts;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -40,6 +41,11 @@ pub struct Saved {
     /// first: kept so nothing said is lost.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub archived: Vec<Value>,
+    /// The hourly starts whose outcome was not known, with their purchase
+    /// keys: the conversation says that such a start is sent again as the
+    /// same purchase, and with these it is.
+    #[serde(default, skip_serializing_if = "OpenStarts::is_empty")]
+    pub starts: OpenStarts,
 }
 
 /// What a list shows of a saved conversation: read without building its
@@ -128,6 +134,7 @@ impl Record {
         messages: &[Value],
         archived: &[Value],
         settled: bool,
+        starts: &OpenStarts,
     ) -> Result<(), String> {
         let title = self
             .title
@@ -148,6 +155,7 @@ impl Record {
             settled,
             messages: messages.to_vec(),
             archived: archived.to_vec(),
+            starts: starts.clone(),
         };
         let text =
             serde_json::to_vec(&saved).map_err(|e| t!("conversations.not_saved", error = e))?;
@@ -292,7 +300,7 @@ fn write_private(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
 mod tests {
     use serde_json::json;
 
-    use super::{Record, list_in, load_in, title};
+    use super::{OpenStarts, Record, list_in, load_in, title};
 
     fn turn(question: &str) -> Vec<serde_json::Value> {
         vec![
@@ -306,14 +314,19 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut record = Record::new_in(dir.path().to_path_buf());
         assert!(!record.saved());
+        let open: OpenStarts = serde_json::from_value(json!([
+            { "asked": { "family": "vps", "fields": {} }, "key": "0123" }
+        ]))
+        .expect("an open start");
         record
-            .save(&turn("testnet に立てたい"), &[], true)
+            .save(&turn("testnet に立てたい"), &[], true, &open)
             .expect("saved");
         assert!(record.saved());
         let back = load_in(dir.path(), record.id()).expect("read back");
         assert_eq!(back.title, "testnet に立てたい");
         assert!(back.settled);
         assert_eq!(back.messages.len(), 2);
+        assert_eq!(back.starts, open);
         let listed = list_in(dir.path()).expect("listed");
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, record.id());
@@ -324,11 +337,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut record = Record::new_in(dir.path().to_path_buf());
         record
-            .save(&turn("first question"), &[], false)
+            .save(&turn("first question"), &[], false, &OpenStarts::new())
             .expect("saved");
         let summary = turn("[erpc: a summary …]");
         record
-            .save(&summary, &turn("first question"), false)
+            .save(&summary, &turn("first question"), false, &OpenStarts::new())
             .expect("saved");
         let back = load_in(dir.path(), record.id()).expect("read back");
         assert_eq!(back.title, "first question");
@@ -341,7 +354,9 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().expect("tempdir");
         let mut record = Record::new_in(dir.path().join("conversations"));
-        record.save(&turn("hi"), &[], false).expect("saved");
+        record
+            .save(&turn("hi"), &[], false, &OpenStarts::new())
+            .expect("saved");
         let file = dir
             .path()
             .join("conversations")

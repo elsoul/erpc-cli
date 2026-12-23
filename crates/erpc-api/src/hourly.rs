@@ -344,14 +344,14 @@ pub async fn start(
     body: &Value,
     idempotency_key: &str,
 ) -> Result<Reply, ApiError> {
-    post(
-        client,
-        access_token,
-        family.start_path,
-        body,
-        Some(idempotency_key),
-    )
-    .await
+    let (path, key) = start_call(family, idempotency_key);
+    post(client, access_token, path, body, key).await
+}
+
+/// The route a start of `family` goes to and the key it carries: every one
+/// does, and a route that reads none leaves it.
+const fn start_call<'a>(family: &'a Family, key: &'a str) -> (&'a str, Option<&'a str>) {
+    (family.start_path, Some(key))
 }
 
 /// Ends the product of `family` user-api knows as `id`.
@@ -396,6 +396,12 @@ mod tests {
                 f.name
             );
             assert_eq!(find(f.name), Some(f));
+            assert_eq!(
+                super::start_call(f, "key"),
+                (f.start_path, Some("key")),
+                "{}",
+                f.name
+            );
         }
         assert_eq!(find("nope"), None);
         assert_eq!(

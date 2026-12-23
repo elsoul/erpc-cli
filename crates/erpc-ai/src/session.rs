@@ -22,6 +22,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::i18n::t;
+use crate::starts::OpenStarts;
 
 /// What a session tells its front end.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -202,7 +203,7 @@ pub struct Session<A: Access> {
     /// The hourly starts whose outcome is not known, until the console ends:
     /// a new conversation does not forget them, since what they started may
     /// be running and charged.
-    starts: crate::starts::OpenStarts,
+    starts: OpenStarts,
     /// The messages compaction took out of the history, oldest first, for
     /// the front end to keep.
     archived: Vec<Value>,
@@ -234,7 +235,7 @@ impl<A: Access> Session<A> {
             shell: None,
             browser: None,
             allowed: crate::commands::Allowed::new(),
-            starts: crate::starts::OpenStarts::new(),
+            starts: OpenStarts::new(),
             archived: Vec::new(),
             memory: None,
             compact_not_before: 0,
@@ -347,6 +348,23 @@ impl<A: Access> Session<A> {
         }
     }
 
+    /// What the tools are lent, with `confirm` to ask the person.
+    fn helpers<'a>(
+        &'a self,
+        confirm: Option<&'a dyn crate::confirm::Confirm>,
+    ) -> crate::tools::Helpers<'a> {
+        crate::tools::Helpers {
+            confirm,
+            wallet: self.wallet.as_deref(),
+            servers: self.servers.as_deref(),
+            memory: self.memory.as_ref(),
+            shell: self.shell.as_deref(),
+            allowed: Some(&self.allowed),
+            starts: Some(&self.starts),
+            browser: self.browser.as_deref(),
+        }
+    }
+
     /// Forgets the conversation so far.
     pub fn reset(&mut self) {
         self.history.clear();
@@ -367,23 +385,30 @@ impl<A: Access> Session<A> {
         self.archived = archived;
     }
 
-    /// The conversation as the model is sent it, and whether it has
-    /// reached the main model: what [`Self::restore`] needs to pick it up
-    /// again.
+    /// The conversation as the model is sent it, whether it has reached
+    /// the main model, and the starts whose outcome is not known: what
+    /// [`Self::restore`] needs to pick it up again.
     #[must_use]
-    pub fn snapshot(&self) -> (&[Value], bool) {
-        (&self.history, self.settled)
+    pub fn snapshot(&self) -> (&[Value], bool, &OpenStarts) {
+        (&self.history, self.settled, &self.starts)
     }
 
     /// Picks up a conversation saved from [`Self::snapshot`], its tool
-    /// results masked as new ones are.
+    /// results masked as new ones are. It is told that a start with no
+    /// answer can be sent again as the same purchase, so its `starts` come
+    /// with it.
     ///
     /// # Errors
     ///
     /// Refuses a history that is not turns of a user then an assistant,
     /// ending with the assistant: the next message would be sent after it,
     /// and the model refuses anything else.
-    pub fn restore(&mut self, history: Vec<Value>, settled: bool) -> Result<(), String> {
+    pub fn restore(
+        &mut self,
+        history: Vec<Value>,
+        settled: bool,
+        starts: OpenStarts,
+    ) -> Result<(), String> {
         let roles_alternate = history.iter().enumerate().all(|(i, message)| {
             let want = if i.is_multiple_of(2) {
                 "user"
@@ -403,6 +428,7 @@ impl<A: Access> Session<A> {
             mask_tool_results(message);
         }
         self.settled = settled;
+        self.starts = starts;
         self.allowed.clear();
         Ok(())
     }
@@ -791,16 +817,7 @@ impl<A: Access> Session<A> {
                 &input,
                 &self.client,
                 token,
-                crate::tools::Helpers {
-                    confirm: watched.as_ref().map(|w| w as &dyn crate::confirm::Confirm),
-                    wallet: self.wallet.as_deref(),
-                    servers: self.servers.as_deref(),
-                    memory: self.memory.as_ref(),
-                    shell: self.shell.as_deref(),
-                    allowed: Some(&self.allowed),
-                    starts: Some(&self.starts),
-                    browser: self.browser.as_deref(),
-                },
+                self.helpers(watched.as_ref().map(|w| w as &dyn crate::confirm::Confirm)),
             );
             tokio::pin!(tool);
             let finished = tokio::select! {
@@ -923,6 +940,8 @@ fn describe(error: &ApiError) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Access, RunState, Session, SessionEvent};
+    use crate::actions::StartError;
+    use crate::starts::OpenStarts;
     use secrecy::SecretString;
     use serde_json::json;
 
@@ -1075,6 +1094,7 @@ mod tests {
                     json!({ "role": "assistant", "content": [{ "type": "text", "text": "€8.86" }] }),
                 ],
                 false,
+                OpenStarts::new(),
             )
             .expect("restored");
         let next = session.next_message().expect("a guess to fetch");
@@ -1093,6 +1113,43 @@ mod tests {
         );
         session.turn_token = None;
         assert!(session.next_message().is_none(), "no turn had a token");
+    }
+
+    #[tokio::test]
+    async fn a_conversation_picked_up_again_sends_an_open_start_with_its_key() {
+        let new = || {
+            let client = erpc_auth::AuthClient::new().expect("client");
+            Session::new(NoAccess, client, Vec::new())
+        };
+        let input =
+            json!({ "family": "vps", "fields": { "productId": "prod_x", "region": "tokyo" } });
+        // One start with no answer, through what the tools are lent.
+        let start = async |session: &Session<NoAccess>| {
+            let mut sent = String::new();
+            let starts = session.helpers(None).starts.expect("a session keeps them");
+            let _ = starts
+                .start(&input, async |key| {
+                    sent = key()?;
+                    Err(StartError::Unanswered("timed out".to_owned()))
+                })
+                .await;
+            sent
+        };
+        let mut first = new();
+        let key = start(&first).await;
+        // A new conversation in the same console keeps it.
+        first.reset();
+        assert_eq!(start(&first).await, key);
+        // Saved and read back, as a file.
+        let (history, settled, starts) = first.snapshot();
+        let saved = serde_json::to_vec(starts).expect("saved");
+        let read = serde_json::from_slice(&saved).expect("read back");
+        let mut second = new();
+        second
+            .restore(history.to_vec(), settled, read)
+            .expect("restored");
+        assert_eq!(start(&second).await, key);
+        assert_ne!(start(&new()).await, key);
     }
 
     #[tokio::test]
@@ -1120,16 +1177,18 @@ mod tests {
             json!({"role": "user", "content": "hi"}),
             json!({"role": "assistant", "content": [{"type": "text", "text": "hello"}]}),
         ];
-        session.restore(good, true).expect("a whole turn");
+        session
+            .restore(good, true, OpenStarts::new())
+            .expect("a whole turn");
         assert_eq!(session.snapshot().0.len(), 2);
         assert!(session.snapshot().1);
         let half = vec![json!({"role": "user", "content": "hi"})];
-        assert!(session.restore(half, false).is_err());
+        assert!(session.restore(half, false, OpenStarts::new()).is_err());
         let swapped = vec![
             json!({"role": "assistant", "content": "x"}),
             json!({"role": "user", "content": "y"}),
         ];
-        assert!(session.restore(swapped, false).is_err());
+        assert!(session.restore(swapped, false, OpenStarts::new()).is_err());
     }
 
     /// A shell whose every command prints `stdout`, or fails with
@@ -1227,7 +1286,9 @@ mod tests {
             ]}),
             json!({"role": "assistant", "content": "done"}),
         ];
-        session.restore(saved, false).expect("a whole turn");
+        session
+            .restore(saved, false, OpenStarts::new())
+            .expect("a whole turn");
         assert_eq!(
             session.snapshot().0[2]["content"][0]["content"],
             format!("{{\"stdout\":\"API_KEY={}\\n\"}}", crate::secrets::MASK)
@@ -1315,7 +1376,9 @@ mod tests {
             "/new and /clear take it back"
         );
         session.allowed.allow_everything();
-        session.restore(Vec::new(), false).expect("restored");
+        session
+            .restore(Vec::new(), false, OpenStarts::new())
+            .expect("restored");
         assert!(
             !session.allowed.everything(),
             "a conversation picked up starts asking"

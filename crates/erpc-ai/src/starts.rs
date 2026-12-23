@@ -10,31 +10,40 @@
 //! same is asked for again, it is sent with its key: user-api answers with
 //! what the first request started, or starts it now, and sells no second one.
 //!
-//! They are kept until the console ends, a new conversation in it included,
-//! and nowhere else: an erpc started afterwards knows nothing of them.
+//! A session keeps them until the console ends, a new conversation in it
+//! included, and they are saved with the conversation, so that one picked up
+//! again still has them. A conversation begun in another erpc knows nothing
+//! of them.
 
 use core::cell::RefCell;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::actions::{StartError, purchase_key};
 
 /// A start whose outcome is not known.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct OpenStart {
     /// What was asked for: the family and its fields.
     asked: Value,
-    /// The key it was sent with.
+    /// The key it was sent with. It names a purchase and opens nothing: a
+    /// request with it needs the account's session all the same.
     key: String,
 }
 
-/// The starts of a console whose outcome is not known.
-#[derive(Debug, Default)]
+/// The starts of a session whose outcome is not known.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct OpenStarts(RefCell<Vec<OpenStart>>);
 
-/// What `start_hourly_product` was asked for, by which its key is kept.
-pub(crate) fn asked(input: &Value) -> Value {
-    json!({ "family": input["family"], "fields": input["fields"] })
+/// What `start_hourly_product` was asked for, by which its key is kept: two
+/// inputs that send the same start are the same here. A GPU's budget is
+/// the one given, not the one erpc works out, which follows the price.
+fn asked(input: &Value) -> Value {
+    let mut fields = input["fields"].as_object().cloned().unwrap_or_default();
+    fields.retain(|_, value| !value.is_null());
+    json!({ "family": input["family"], "fields": fields })
 }
 
 impl OpenStarts {
@@ -44,18 +53,19 @@ impl OpenStarts {
         Self(RefCell::new(Vec::new()))
     }
 
-    /// Whether a request for `asked` was sent whose outcome is not known.
-    pub(crate) fn has(&self, asked: &Value) -> bool {
+    /// Whether there is none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+
+    fn has(&self, asked: &Value) -> bool {
         self.0.borrow().iter().any(|open| open.asked == *asked)
     }
 
     /// The key to send `asked` with: that of the request already sent for
     /// it, else a new one, kept from here on.
-    ///
-    /// # Errors
-    ///
-    /// As [`purchase_key`].
-    pub(crate) fn key_for(&self, asked: &Value) -> Result<String, String> {
+    fn key_for(&self, asked: &Value) -> Result<String, String> {
         let mut open = self.0.borrow_mut();
         if let Some(sent) = open.iter().find(|open| open.asked == *asked) {
             return Ok(sent.key.clone());
@@ -72,24 +82,27 @@ impl OpenStarts {
         self.0.borrow_mut().retain(|open| open.asked != *asked);
     }
 
-    /// What the model is given of the start of `asked`, and what becomes of
-    /// its key. `again` is whether a request had been sent for it before.
+    /// One start of what `input` asks for. `send` makes the request, asking
+    /// for its key once the person has said yes and it is about to leave;
+    /// what comes back is what the model is given.
     ///
     /// # Errors
     ///
     /// Why nothing was started, or that it is not known whether it was.
-    pub(crate) fn learn(
+    pub(crate) async fn start(
         &self,
-        asked: &Value,
-        again: bool,
-        sent: Result<Value, StartError>,
+        input: &Value,
+        send: impl AsyncFnOnce(&dyn Fn() -> Result<String, String>) -> Result<Value, StartError>,
     ) -> Result<Value, String> {
-        match sent {
+        let asked = asked(input);
+        // Whether a request had been sent for it before this one.
+        let again = self.has(&asked);
+        match send(&|| self.key_for(&asked)).await {
             // Refused by the person, or before user-api did anything. That
             // says nothing about a request sent before this one.
             Err(StartError::NotStarted(why)) => {
                 if !again {
-                    self.forget(asked);
+                    self.forget(&asked);
                 }
                 Err(why)
             }
@@ -98,9 +111,12 @@ impl OpenStarts {
             )),
             Ok(mut answer) => {
                 match outcome(&answer, again) {
-                    Outcome::Settled => self.forget(asked),
+                    Outcome::Settled => self.forget(&asked),
                     Outcome::Unknown => answer["next"] = json!(SEND_AGAIN),
-                    Outcome::Changed => answer["next"] = json!(CHANGED),
+                    Outcome::Changed => {
+                        self.forget(&asked);
+                        answer["next"] = json!(CHANGED);
+                    }
                 }
                 Ok(answer)
             }
@@ -109,18 +125,20 @@ impl OpenStarts {
 }
 
 /// What the model does about a start whose outcome is not known.
-const SEND_AGAIN: &str = "Do not take it as started or as not started. If the user still wants \
-     it, call start_hourly_product again with the same family and the same fields (after two \
-     minutes when the code is PURCHASE_IN_PROGRESS): erpc sends it with the same purchase key, so \
-     it is answered with what the first request started, or started now, and a second one is not \
-     bought. With any other field it is another purchase. If the user no longer wants it, see in \
-     my_services whether it is running, and end it there";
+const SEND_AGAIN: &str = "Do not take it as started or as not started: it may be running and \
+     charged. If the user still wants it, call start_hourly_product again with the same family \
+     and the same fields (after two minutes when the code is PURCHASE_IN_PROGRESS). In this \
+     conversation, also when it is continued later, erpc sends that as the same purchase, so it \
+     is answered with what the first request started, or started now, and a second one is not \
+     bought. With any other field, or in another conversation, it is another purchase. If the \
+     user no longer wants it, see in my_services whether it is running, and end it";
 
 /// What the model does when what was bought under the key is no longer what
 /// was asked for.
-const CHANGED: &str = "An earlier request for this start went through, and what it started is no \
-     longer as it was asked for (its plan, region or address was changed). It may be running and \
-     charged: find it in my_services and tell the user. Do not start it again";
+const CHANGED: &str = "Nothing was started now. An earlier request for this start had gone \
+     through, and what it started is no longer as it was asked for: its plan, region, address, \
+     time or budget was changed, or it has ended since. Find it in my_services and tell the user. \
+     Start another one only if the user, told of that one, asks for one more: it is a new purchase";
 
 /// What an answer says of the start it was given for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,24 +152,43 @@ enum Outcome {
     Changed,
 }
 
-/// The rule `erpc worker deploy` keeps its record by: a request sent again
-/// is settled only by the purchase itself, or by a code that says its key
-/// starts nothing more. No other refusal of it says what became of the
-/// first request. A first request, whose key nobody sent before, is also
-/// settled by a certain refusal.
+/// What `answer`, from [`crate::actions`], says of its start.
+///
+/// A request sent again is settled only by the purchase itself, named, or
+/// by a code that says its key starts nothing more: no other refusal of it
+/// says what became of the first request. A first request, whose key nobody
+/// sent before, is also settled by a refusal that is certain. `erpc worker
+/// deploy` keeps its record by the same reading of an answer.
 fn outcome(answer: &Value, again: bool) -> Outcome {
     let status = answer["httpStatus"].as_u64().unwrap_or_default();
     // Some routes give the code as the whole message.
     let code = answer["code"].as_str().or(answer["message"].as_str());
     let settled = match (status, code) {
-        (200..=299, _) => answer["done"] == json!(true),
-        // What was bought under the key has ended, or its start failed.
-        (_, Some("START_ENDED" | "IDEMPOTENCY_KEY_CONSUMED" | "GPU_START_IDEMPOTENCY_FAILED")) => {
-            true
-        }
+        (200..=299, _) => answer["done"] == json!(true) && names_one(answer),
+        // What was bought under the key has ended, or its start failed; or
+        // the ERPC plan asked for is running.
+        (
+            _,
+            Some(
+                "START_ENDED"
+                | "IDEMPOTENCY_KEY_CONSUMED"
+                | "GPU_START_IDEMPOTENCY_FAILED"
+                | "PAID_HOUR_TOKENS_USED_UP",
+            ),
+        ) => true,
         (409, Some("IDEMPOTENCY_CONFLICT")) if again => return Outcome::Changed,
         // Refused before anything is written.
-        (409, Some("OUT_OF_STOCK" | "REGION_DOWN")) => !again,
+        (
+            409,
+            Some(
+                "OUT_OF_STOCK"
+                | "REGION_DOWN"
+                | "UDP_FORWARDING_NO_REGION_AVAILABLE"
+                | "UDP_FORWARDING_PREMIUM_NOT_ON_SALE"
+                | "GPU_NOT_ON_SALE"
+                | "GPU_SKU_LAUNCH_UNAVAILABLE",
+            ),
+        ) => !again,
         (408 | 409 | 429, _) => false,
         (400..=499, _) => !again,
         _ => false,
@@ -163,71 +200,109 @@ fn outcome(answer: &Value, again: bool) -> Outcome {
     }
 }
 
+/// Whether an answer names what it started, by its id or, for a bundle of
+/// several rows, their ids. A 2xx erpc could not read names nothing.
+fn names_one(answer: &Value) -> bool {
+    answer.as_object().is_some_and(|fields| {
+        fields.iter().any(|(name, value)| {
+            (name.ends_with("Id") && !value.is_null())
+                || (name.ends_with("Ids") && value.as_array().is_some_and(|ids| !ids.is_empty()))
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CHANGED, OpenStarts, SEND_AGAIN, asked};
+    use super::{CHANGED, OpenStarts, SEND_AGAIN};
     use crate::actions::StartError;
     use serde_json::{Value, json};
 
     fn vps(region: &str) -> Value {
-        asked(&json!({ "family": "vps", "fields": { "productId": "prod_x", "region": region } }))
+        json!({ "family": "vps", "fields": { "productId": "prod_x", "region": region } })
     }
 
     fn answer(status: u16, code: &str) -> Value {
         json!({ "httpStatus": status, "done": false, "code": code })
     }
 
-    /// One start as the tool makes it: the key it is sent with, and what
-    /// the model is given.
-    fn start(
-        starts: &OpenStarts,
-        asked: &Value,
-        sent: Result<Value, StartError>,
-    ) -> (String, Result<Value, String>) {
-        let again = starts.has(asked);
-        let key = starts.key_for(asked).expect("a key");
-        (key, starts.learn(asked, again, sent))
+    fn lost() -> Result<Value, StartError> {
+        Err(StartError::Unanswered("timed out".to_owned()))
     }
 
-    #[test]
-    fn a_start_with_no_answer_is_sent_again_with_its_key_until_it_is_answered() {
+    /// One start answered with `back`: the key it was sent with, and what
+    /// the model is given.
+    async fn start(
+        starts: &OpenStarts,
+        input: &Value,
+        back: Result<Value, StartError>,
+    ) -> (String, Result<Value, String>) {
+        let mut sent = String::new();
+        let said = starts
+            .start(input, async |key| {
+                sent = key().expect("a key");
+                back
+            })
+            .await;
+        (sent, said)
+    }
+
+    #[tokio::test]
+    async fn a_start_with_no_answer_is_sent_again_with_its_key_until_it_is_answered() {
         let starts = OpenStarts::new();
-        let lost = || Err(StartError::Unanswered("timed out".to_owned()));
-        let (first, said) = start(&starts, &vps("frankfurt"), lost());
+        let (first, said) = start(&starts, &vps("frankfurt"), lost()).await;
         let said = said.expect_err("no answer");
         assert!(
             said.contains("may or may not") && said.contains(SEND_AGAIN),
             "{said}"
         );
         // Another region is another purchase.
-        let (other, _) = start(&starts, &vps("tokyo"), lost());
+        let (other, _) = start(&starts, &vps("tokyo"), lost()).await;
         assert_ne!(first, other);
         // The same again: its key, whatever it is refused with, and also
-        // when the person says no in between.
-        for refusal in [
+        // when the person says no in between or the answer cannot be read.
+        for back in [
             answer(402, "INSUFFICIENT_CREDIT"),
             answer(409, "OUT_OF_STOCK"),
+            json!({ "httpStatus": 200, "done": true }),
         ] {
-            let (key, said) = start(&starts, &vps("frankfurt"), Ok(refusal));
+            let (key, said) = start(&starts, &vps("frankfurt"), Ok(back)).await;
             assert_eq!(key, first);
             assert_eq!(said.expect("an answer")["next"], json!(SEND_AGAIN));
         }
-        let no = Err(StartError::NotStarted("the user said no".to_owned()));
-        assert_eq!(start(&starts, &vps("frankfurt"), no).0, first);
+        let no = || Err(StartError::NotStarted("the user said no".to_owned()));
+        assert_eq!(start(&starts, &vps("frankfurt"), no()).await.0, first);
         let made = json!({ "httpStatus": 200, "done": true, "replayed": true, "userVpsId": 7 });
-        let (key, said) = start(&starts, &vps("frankfurt"), Ok(made.clone()));
+        let (key, said) = start(&starts, &vps("frankfurt"), Ok(made.clone())).await;
         assert_eq!((key, said), (first.clone(), Ok(made)));
         // Answered: the next one is a new purchase, and the other start is
         // still open.
-        assert_ne!(start(&starts, &vps("frankfurt"), lost()).0, first);
-        assert_eq!(start(&starts, &vps("tokyo"), lost()).0, other);
-        // Stopped while the request was out: nothing was learned of it.
-        let left = starts.key_for(&vps("ny")).expect("a key");
-        assert_eq!(start(&starts, &vps("ny"), lost()).0, left);
+        assert_ne!(start(&starts, &vps("frankfurt"), lost()).await.0, first);
+        assert_eq!(start(&starts, &vps("tokyo"), lost()).await.0, other);
+        // Refused before it left: nothing to remember.
+        let (key, _) = start(&starts, &vps("ny"), no()).await;
+        assert_ne!(start(&starts, &vps("ny"), lost()).await.0, key);
     }
 
-    #[test]
-    fn a_first_start_keeps_its_key_only_when_its_outcome_is_not_known() {
+    #[tokio::test]
+    async fn a_start_is_known_by_what_it_sends() {
+        for (one, same) in [
+            (
+                json!({ "family": "udp-forwarding" }),
+                json!({ "family": "udp-forwarding", "fields": {} }),
+            ),
+            (
+                json!({ "family": "gpu", "fields": { "tier": "l4", "maxBudgetEurCents": null } }),
+                json!({ "family": "gpu", "fields": { "tier": "l4" } }),
+            ),
+        ] {
+            let starts = OpenStarts::new();
+            let (key, _) = start(&starts, &one, lost()).await;
+            assert_eq!(start(&starts, &same, lost()).await.0, key, "{same}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_first_start_keeps_its_key_only_when_its_outcome_is_not_known() {
         for (status, code, kept) in [
             (502, "", true),
             (500, "", true),
@@ -238,28 +313,34 @@ mod tests {
             (200, "", true),
             (409, "OUT_OF_STOCK", false),
             (409, "REGION_DOWN", false),
+            (409, "UDP_FORWARDING_NO_REGION_AVAILABLE", false),
+            (409, "GPU_NOT_ON_SALE", false),
+            (409, "PAID_HOUR_TOKENS_USED_UP", false),
             (409, "START_ENDED", false),
             (402, "", false),
             (400, "PAYMENT_AUTH_REQUIRED", false),
         ] {
             let starts = OpenStarts::new();
-            let (_, said) = start(&starts, &vps("ny"), Ok(answer(status, code)));
-            assert_eq!(starts.has(&vps("ny")), kept, "{status} {code}");
+            let (_, said) = start(&starts, &vps("ny"), Ok(answer(status, code))).await;
+            assert_eq!(!starts.is_empty(), kept, "{status} {code}");
             let next = said.expect("an answer").get("next").cloned();
             assert_eq!(next, kept.then(|| json!(SEND_AGAIN)), "{status} {code}");
         }
-        // Refused before it left.
-        let starts = OpenStarts::new();
-        let refused = Err(StartError::NotStarted("the start was not sent".to_owned()));
-        let _ = start(&starts, &vps("ny"), refused);
-        assert!(!starts.has(&vps("ny")));
+        // A bundle of several rows is named by their ids.
+        for (ids, kept) in [(json!([7, 8]), false), (json!([]), true)] {
+            let starts = OpenStarts::new();
+            let made = json!({ "httpStatus": 200, "done": true, "userGrpcIds": ids });
+            let _ = start(&starts, &vps("ny"), Ok(made)).await;
+            assert_eq!(!starts.is_empty(), kept, "{ids}");
+        }
     }
 
-    #[test]
-    fn a_key_that_starts_nothing_more_is_given_up_and_a_changed_service_is_not_bought_again() {
-        let open = || {
+    #[tokio::test]
+    async fn a_key_that_starts_nothing_more_is_given_up_and_a_changed_service_is_told_of() {
+        let open = async || {
             let starts = OpenStarts::new();
-            let _ = start(&starts, &vps("ny"), Ok(answer(502, "")));
+            let _ = start(&starts, &vps("ny"), Ok(answer(502, ""))).await;
+            assert!(!starts.is_empty());
             starts
         };
         for code in [
@@ -267,9 +348,9 @@ mod tests {
             "IDEMPOTENCY_KEY_CONSUMED",
             "GPU_START_IDEMPOTENCY_FAILED",
         ] {
-            let starts = open();
-            let _ = start(&starts, &vps("ny"), Ok(answer(409, code)));
-            assert!(!starts.has(&vps("ny")), "{code}");
+            let starts = open().await;
+            let _ = start(&starts, &vps("ny"), Ok(answer(409, code))).await;
+            assert!(starts.is_empty(), "{code}");
         }
         // The gRPC, Shreds and Unlimited routes name the conflict in the
         // message.
@@ -277,10 +358,10 @@ mod tests {
             answer(409, "IDEMPOTENCY_CONFLICT"),
             json!({ "httpStatus": 409, "done": false, "message": "IDEMPOTENCY_CONFLICT" }),
         ] {
-            let starts = open();
-            let (_, said) = start(&starts, &vps("ny"), Ok(changed));
+            let starts = open().await;
+            let (_, said) = start(&starts, &vps("ny"), Ok(changed)).await;
             assert_eq!(said.expect("an answer")["next"], json!(CHANGED));
-            assert!(starts.has(&vps("ny")));
+            assert!(starts.is_empty());
         }
     }
 }

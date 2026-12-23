@@ -221,13 +221,17 @@ fn outcome(reply: &hourly::Reply, done: &str) -> Value {
             "message",
             "code",
             "replayed",
+            "alreadyRunning",
             "provisioningPending",
             "registerWarning",
+            "assignWarning",
+            "partialWarning",
         ],
     );
     if let Some(fields) = body.as_object() {
         for (key, value) in fields {
-            if key.ends_with("Id")
+            // `userGrpcIds`, `userShredsIds`: a bundle of several rows.
+            if (key.ends_with("Id") || key.ends_with("Ids"))
                 && !key.starts_with("stripe")
                 && !key.contains("Subscription")
                 && key != "workflowId"
@@ -261,10 +265,10 @@ fn outcome(reply: &hourly::Reply, done: &str) -> Value {
     out
 }
 
-/// `start_hourly_product`: starts one, after the person says yes, with a
-/// purchase key of its own, or, when `starts` has an earlier request for the
-/// same whose outcome is not known, with that one's. The key is made here
-/// and never comes from `input`, which a model writes.
+/// `start_hourly_product`: starts one, after the person says yes, with the
+/// purchase key `starts` gives: a new one, or that of an earlier request for
+/// the same whose outcome is not known. The key never comes from `input`,
+/// which a model writes.
 ///
 /// # Errors
 ///
@@ -275,19 +279,13 @@ pub async fn start_hourly_product(
     token: &SecretString,
     input: &Value,
     confirm: Option<&dyn Confirm>,
-    starts: Option<&OpenStarts>,
+    starts: &OpenStarts,
 ) -> Result<Value, String> {
-    let Some(starts) = starts else {
-        return start_hourly_product_with_key(client, token, input, confirm, purchase_key)
-            .await
-            .map_err(|e| e.to_string());
-    };
-    let asked = crate::starts::asked(input);
-    let again = starts.has(&asked);
-    let sent =
-        start_hourly_product_with_key(client, token, input, confirm, || starts.key_for(&asked))
-            .await;
-    starts.learn(&asked, again, sent)
+    starts
+        .start(input, async |key| {
+            start_hourly_product_with_key(client, token, input, confirm, key).await
+        })
+        .await
 }
 
 /// [`start_hourly_product`] with the purchase key its caller gives: `key`
@@ -362,22 +360,48 @@ pub async fn start_hourly_product_with_key(
         .await
         .map_err(|e| unanswered(&e))?;
     let mut out = outcome(&reply, &format!("start {product}"));
-    if out["done"] == json!(true) {
-        if family.name == "vps" && out.get("userVpsId").is_some() {
-            out["next"] = json!(
-                "Tell the user it was started and that you are waiting for it to be ready, \
-                 then call wait_until_ready with family vps and this userVpsId."
-            );
-        }
-        if gpu.is_some() && out.get("userGpuInstanceId").is_some() {
-            out["next"] = json!(
-                "Tell the user it was started and that you are waiting for it to be ready (it \
-                 is not charged until it is), then call wait_until_ready with family gpu and \
-                 this userGpuInstanceId."
-            );
-        }
+    if let Some(next) = after_start(family.name, &out) {
+        out["next"] = json!(next);
     }
     Ok(out)
+}
+
+/// What the model does after a start that went through. An answer that is
+/// what an earlier request started is told as that: nothing new was.
+fn after_start(family: &str, out: &Value) -> Option<&'static str> {
+    if out["done"] != json!(true) {
+        return None;
+    }
+    let vps = family == "vps" && out.get("userVpsId").is_some();
+    let gpu = family == "gpu" && out.get("userGpuInstanceId").is_some();
+    if out["alreadyRunning"] == json!(true) {
+        return Some(
+            "The plan was running already: nothing was started or charged now. Tell the user so.",
+        );
+    }
+    if out["replayed"] == json!(true) {
+        return Some(if vps || gpu {
+            "Nothing new was started now: an earlier request for this start had gone through, and \
+             this is what it started. Tell the user so, and call wait_until_ready with its id to \
+             see whether it is ready. If they want one more besides it, call start_hourly_product \
+             again: that is a new purchase."
+        } else {
+            "Nothing new was started now: an earlier request for this start had gone through, and \
+             this is what it started. Tell the user so. If they want one more besides it, call \
+             start_hourly_product again: that is a new purchase."
+        });
+    }
+    if vps {
+        return Some(
+            "Tell the user it was started and that you are waiting for it to be ready, \
+             then call wait_until_ready with family vps and this userVpsId.",
+        );
+    }
+    gpu.then_some(
+        "Tell the user it was started and that you are waiting for it to be ready (it \
+         is not charged until it is), then call wait_until_ready with family gpu and \
+         this userGpuInstanceId.",
+    )
 }
 
 /// The catalogue's plan for a start: the one `fields` name by `productId`,
@@ -1273,6 +1297,7 @@ mod tests {
         cancels_after_unclear_submit, classify_submit, end_question, euros, is_settled, outcome,
         refusal, report,
     };
+    use crate::starts::OpenStarts;
     use erpc_api::hourly::Reply;
     use serde_json::json;
 
@@ -1457,7 +1482,8 @@ mod tests {
         let token = secrecy::SecretString::from("not-sent");
         let start =
             json!({ "family": "vps", "fields": { "productId": "prod_x", "region": "tokyo" } });
-        let refused = super::start_hourly_product(&client, &token, &start, None, None).await;
+        let starts = OpenStarts::new();
+        let refused = super::start_hourly_product(&client, &token, &start, None, &starts).await;
         assert_eq!(refused, Err(super::NO_ONE_TO_ASK.to_owned()));
         let end = json!({ "productType": "vps", "userProductId": 7 });
         let refused = super::end_hourly_product(&client, &token, &end, None).await;
@@ -1465,11 +1491,56 @@ mod tests {
         // A wrong family or a field the route does not take is refused first.
         let bad = json!({ "family": "vps", "fields": { "productId": "prod_x", "region": "tokyo", "price": 0 } });
         assert!(
-            super::start_hourly_product(&client, &token, &bad, None, None)
+            super::start_hourly_product(&client, &token, &bad, None, &starts)
                 .await
                 .unwrap_err()
                 .contains("does not take price")
         );
+    }
+
+    #[test]
+    fn a_start_answered_with_an_earlier_one_is_not_told_as_a_new_one() {
+        let told = |family: &str, body: serde_json::Value| {
+            let out = super::outcome(&Reply { status: 200, body }, "start it");
+            let next = super::after_start(family, &out);
+            (out, next)
+        };
+        let (_, next) = told("vps", json!({ "success": true, "userVpsId": 7 }));
+        assert!(
+            next.is_some_and(|n| n.contains("it was started")),
+            "{next:?}"
+        );
+        for (family, body) in [
+            (
+                "vps",
+                json!({ "success": true, "replayed": true, "userVpsId": 7 }),
+            ),
+            (
+                "gpu",
+                json!({ "success": true, "replayed": true, "userGpuInstanceId": 7 }),
+            ),
+            (
+                "grpc-bundle",
+                json!({ "success": true, "replayed": true, "userGrpcIds": [7, 8] }),
+            ),
+            (
+                "erpc",
+                json!({ "success": true, "alreadyRunning": true, "userErpcPlanHourlyId": 7 }),
+            ),
+        ] {
+            let (_, next) = told(family, body);
+            assert!(
+                next.is_some_and(|n| n.contains("othing new was") || n.contains("nothing was")),
+                "{family}: {next:?}"
+            );
+        }
+        // What user-api warns of, and the rows of a bundle, are passed on.
+        let (out, _) = told(
+            "grpc-bundle",
+            json!({ "success": true, "assignWarning": "no server yet", "userGrpcIds": [7, 8] }),
+        );
+        assert_eq!(out["assignWarning"], json!("no server yet"));
+        assert_eq!(out["userGrpcIds"], json!([7, 8]));
     }
 
     #[tokio::test]
