@@ -196,7 +196,7 @@ pub async fn run(
             crate::ai::conversations::Record::new,
         ) {
             // On stderr, so stdout carries the answer and nothing else.
-            Ok(Some(id)) => eprintln!("{}", t!("ai.to_continue", id)),
+            Ok(Some(id)) => crate::cli::interrupt::say(&t!("ai.to_continue", id)),
             Ok(None) => {}
             Err(e) => return Outcome::Failed(e),
         }

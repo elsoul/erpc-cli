@@ -63,7 +63,9 @@ More about conversations:
   conversation again at the new size once.
 - **Conversations** are saved under `~/.erpc/conversations/`, readable by
   you alone. `erpc ai -c` continues the last one (also with `-m` or a
-  question piped in), and `erpc resume` picks any of them.
+  question piped in), and `erpc resume` picks any of them. A single
+  question (`-m` without `-c`) is not saved, unless it leaves an hourly
+  start whose outcome is not known; then it says how to continue it.
 - **Suggested next message**: after each answer, the box shows dimmed the
   message you are likely to send next, and Tab puts it in the box for you to
   edit or send; nothing is sent until you press Enter. Each suggestion is one

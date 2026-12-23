@@ -342,8 +342,8 @@ async fn run_loop<A: Access + 'static>(
                 app.picker = None;
                 // Saved after every turn, so leaving loses nothing: one
                 // stopped part way keeps the tool calls it made.
-                if let Err(e) = record.keep(&session) {
-                    app.note(Tone::Warn, e);
+                if app.leaves_after(record.keep(&session)) {
+                    return Ok(());
                 }
                 // A guess at what comes next, asked for apart from the
                 // session so the box is never kept waiting for it; only
@@ -370,7 +370,11 @@ async fn run_loop<A: Access + 'static>(
                 guessing = None;
             }
             match action {
-                Action::Quit => return Ok(()),
+                Action::Quit => {
+                    if app.leave() {
+                        return Ok(());
+                    }
+                }
                 Action::Reset => {
                     if let Some(session) = idle.as_mut() {
                         session.reset();
@@ -406,6 +410,9 @@ struct App {
     /// Messages sent while an answer was being written, in order.
     queue: VecDeque<String>,
     busy: Option<Busy>,
+    /// The person asked to leave while a turn ran: the console closes once
+    /// the turn has stopped and is saved.
+    leaving: bool,
     /// The first row shown when scrolled back; `None` follows the end.
     top: Option<usize>,
     /// The last row the conversation can be scrolled to, from the last draw.
@@ -436,6 +443,7 @@ impl App {
             cursor: 0,
             queue: VecDeque::new(),
             busy: None,
+            leaving: false,
             top: None,
             max_top: 0,
             page: 10,
@@ -622,6 +630,33 @@ impl App {
         }
         self.queue.clear();
         true
+    }
+
+    /// Whether the console closes now. While a turn runs it does not: the
+    /// turn is stopped as Ctrl-C stops it, which waits for what the person
+    /// agreed to, such as a start that was sent, and the conversation is
+    /// saved with what came of it. Asked again, it closes at once.
+    fn leave(&mut self) -> bool {
+        if self.leaving || !self.stop() {
+            return true;
+        }
+        self.leaving = true;
+        self.note(Tone::Info, t!("tui.leaving"));
+        false
+    }
+
+    /// Whether the console closes now that a turn has ended and was `saved`.
+    /// One that could not be saved is said in the console, which stays open
+    /// for it.
+    fn leaves_after(&mut self, saved: Result<(), String>) -> bool {
+        match saved {
+            Ok(()) => self.leaving,
+            Err(why) => {
+                self.leaving = false;
+                self.note(Tone::Warn, why);
+                false
+            }
+        }
     }
 
     fn on_session(&mut self, event: SessionEvent) {
@@ -1996,6 +2031,26 @@ mod tests {
             key(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL),
             Some(Action::Quit)
         );
+    }
+
+    #[test]
+    fn leaving_during_a_turn_stops_it_and_waits_for_it() {
+        let mut app = app();
+        assert!(app.leave(), "nothing to wait for");
+        let (abort, mut aborted) = tokio::sync::oneshot::channel();
+        app.busy = Some(super::Busy {
+            started: std::time::Instant::now(),
+            first_word: None,
+            abort: Some(abort),
+        });
+        app.queue.push_back("a queued message".to_owned());
+        assert!(!app.leave(), "the turn is saved first");
+        assert_eq!(aborted.try_recv(), Ok(()));
+        assert!(app.leaving && app.queue.is_empty());
+        assert!(app.leave(), "asked again, it leaves at once");
+        assert!(app.leaves_after(Ok(())), "saved, so it leaves");
+        assert!(!app.leaves_after(Err("disk full".to_owned())));
+        assert!(!app.leaves_after(Ok(())), "it was not asked to since");
     }
 
     #[test]
