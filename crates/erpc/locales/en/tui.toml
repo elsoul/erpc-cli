@@ -5,6 +5,7 @@
 # pickers that answer a tool's question.
 
 wait_first = "Wait for the answer, or stop it with Esc, first."
+leaving = "Leaving once this turn has stopped and is saved. /exit again leaves now, without saving it."
 restarted = "Started a new conversation."
 continuing = "Continuing conversation {id}."
 open_dashboard = "Open the ERPC dashboard to buy a monthly or yearly plan: {url}"
