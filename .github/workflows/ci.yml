@@ -314,7 +314,7 @@ jobs:
       # fallback: none, so that a version install-action does not list fails
       # here instead of being fetched without the listed SHA-256 check.
       - if: runner.os != 'macOS' || runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-nextest@0.9.148
           fallback: none
@@ -404,7 +404,7 @@ jobs:
         with:
           toolchain: 1.98.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-nextest@0.9.148
           fallback: none
@@ -529,14 +529,14 @@ jobs:
       - if: runner.os == 'Windows'
         uses: ./.github/actions/windows-unzip
       - if: runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-zigbuild@0.24.0
       # On the shared self-hosted Mac, HOME under $RUNNER_TEMP puts
       # install-action's output in $HOME/.install-action/bin rather than ~/.cargo/bin.
       - name: install cargo-zigbuild under RUNNER_TEMP (self-hosted macOS)
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         env:
           HOME: ${{ runner.temp }}/tools-home
         with:
@@ -672,7 +672,7 @@ jobs:
       # template is no member of the workspace. Its exceptions, each with
       # its date and reason, are in
       # crates/erpc-worker/template-checks/solana/pumpfun/.
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-audit,cargo-deny
       - name: cargo-audit on the template's lock
@@ -749,7 +749,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.98.0
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-audit
       - run: cargo audit --deny warnings
@@ -927,7 +927,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.98.0
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-dist@0.32.0
       - run: dist plan
