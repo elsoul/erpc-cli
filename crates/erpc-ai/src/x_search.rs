@@ -620,6 +620,12 @@ mod tests {
             let err = project_reply(&suspended).expect_err("403");
             assert!(err.contains(next), "{err}");
         }
+        let unexplained = XSearchReply {
+            status: 403,
+            body: json!({ "error": "ai_suspended" }),
+        };
+        let err = project_reply(&unexplained).expect_err("403");
+        assert!(!err.contains("lift"), "{err}");
 
         let insufficient_no_counts = XSearchReply {
             status: 403,

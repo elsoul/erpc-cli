@@ -820,18 +820,24 @@ pub(crate) fn map_api_err(err: ApiError) -> String {
     }
 }
 
-/// An `ai_suspended` refusal, with what lifts it when the user can.
+/// An `ai_suspended` refusal, with what lifts it when the server says why.
 pub(crate) fn suspended(status: u16, code: &str, body: &Value) -> String {
-    let next = match body.get("suspended_reason").and_then(Value::as_str) {
-        Some("balance" | "canceled" | "plan_ended") => {
-            "the plan is over; buying tokens or starting a plan in the ERPC dashboard lifts it"
-        }
-        Some("payment_failed") => {
-            "a payment for the plan failed; paying it in the ERPC dashboard lifts it"
-        }
-        _ => "only ERPC support can lift it",
+    let next = match body.get("suspended_reason") {
+        None => "",
+        Some(reason) => match reason.as_str() {
+            Some("balance") => {
+                ": its tokens are used up; buying tokens in the ERPC dashboard lifts it"
+            }
+            Some("canceled" | "plan_ended") => {
+                ": the plan is over; buying tokens or starting a plan in the ERPC dashboard lifts it"
+            }
+            Some("payment_failed") => {
+                ": a payment for the plan failed; paying it in the ERPC dashboard lifts it"
+            }
+            _ => ": only ERPC support can lift it",
+        },
     };
-    format!("ERPC AI is suspended for this account: {next} (HTTP {status}, error {code})")
+    format!("ERPC AI is suspended for this account{next} (HTTP {status}, error {code})")
 }
 
 pub(crate) fn account_refusal(tool: &str, status: u16, body: &Value) -> String {
