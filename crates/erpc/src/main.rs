@@ -181,7 +181,7 @@ enum Command {
         #[arg(short = 'c', long = "continue")]
         continue_last: bool,
         /// Put every turn on one model size: small, medium, large or
-        /// xlarge, the most capable, which uses tokens at 2x. Without it,
+        /// xlarge, the most capable, which uses tokens at 3x. Without it,
         /// each turn's words decide.
         #[arg(long, value_name = "SIZE", value_parser = |text: &str| text.parse::<erpc_api::ai::Size>())]
         model: Option<erpc_api::ai::Size>,

@@ -80,9 +80,9 @@ hint_several = " ↑↓ 移動 · space 選択/解除 · enter 決定 · esc 自
 # `/model`: the size every turn goes to.
 [size]
 current = "モデルのサイズ: {size}"
-choices = "small · medium · large · xlarge（いちばん高性能・トークンを 2 倍消費）· auto（あいさつは small、それ以外は large）"
+choices = "small · medium · large（トークンを 1.5 倍消費）· xlarge（いちばん高性能・トークンを 3 倍消費）· auto（あいさつは small、それ以外は large）"
 set = "これからの回答はすべて {size} が答えます。"
-xlarge = "これからの回答はすべて、いちばん高性能な xlarge が答えます。トークンは 2 倍消費します。"
+xlarge = "これからの回答はすべて、いちばん高性能な xlarge が答えます。トークンは 3 倍消費します。"
 auto = "回答ごとにサイズを自動で選ぶ設定に戻しました（あいさつは small、それ以外は large）。"
 unknown = "不明なサイズです: {size} · small、medium、large、xlarge、auto のどれかを指定してください"
 refused = "ERPC AI は今 {size} を提供していません。代わりに既定のサイズが答え、次からはサイズを自動で選びます。"
