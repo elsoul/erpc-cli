@@ -18,6 +18,8 @@ whose version has no entry below.
   the message says what lifts it: buying tokens, starting a plan or paying.
 - `erpc ai`: with no tokens left on the Free plan, the message no longer says to
   wait for a reset, which that plan does not have.
+- The guide to `erpc ai` gives the rates of the model sizes as they are: `large`
+  uses your tokens at 1.5x and `xlarge` at 3x. It still said 2x for `xlarge`.
 
 ## [0.1.2] - 2026-12-23
 
