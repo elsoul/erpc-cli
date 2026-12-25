@@ -5,7 +5,7 @@
 "ai @heading Server Security Check" = "Server Security Check"
 "ai --message" = "Ask one question and print the answer"
 "ai --continue" = "Continue the most recent conversation: in the console, or with `-m` or a question piped in, which is then saved to it"
-"ai --model" = "Put every turn on one model size: small, medium, large or xlarge, the most capable, which uses tokens at 2x. Without it, each turn's words decide"
+"ai --model" = "Put every turn on one model size: small, medium, large or xlarge, the most capable, which uses tokens at 3x. Without it, each turn's words decide"
 "ai --list" = "List eligible server rentals from the signed-in ERPC account"
 "ai --kind" = "Limit the security check to this kind of ERPC rental"
 "ai --id" = "Use the numeric part of the ERPC rental ID shown by --list"
