@@ -100,3 +100,6 @@ holds_hint = "with `account = true` under [env.{env}] in erpc.toml, `erpc worker
 differs_hint = "`erpc worker deploy{scope}` without --region, or with --region {region}, sends the kept start again while the ERPC account lists it, and no other, as open, and the environment's record names no server"
 no_record = "the ERPC account you are signed in to has no record of environment {env} of app {app}, which erpc.toml keeps in the ERPC account; nothing was started"
 no_record_hint = "if it was made in another ERPC account, `erpc login` with that one; `erpc worker deploy --new-server{scope}` starts a new server for it in the account you are signed in to, its price asked first"
+left_question = "The credit covers the start without the data lines an earlier run left ({kinds}). Go on without them? This machine then forgets them."
+left_hint = "`erpc worker deploy{scope}` at a terminal, without --yes, asks whether to go on without the data lines an earlier run left ({kinds})"
+left_needed = "the app needs {setting}, which a data line an earlier run left gives ({kinds}), so the deploy does not go on without it"

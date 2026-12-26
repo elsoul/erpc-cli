@@ -485,6 +485,16 @@ impl Agreed {
     }
 }
 
+/// A data line started after a server, as the server's question shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Priced {
+    pub(crate) kind: LineKind,
+    /// Its plan's price of one hour, in cents.
+    pub(crate) cents: f64,
+    /// Whether an earlier run left it owed, and this one does not name it.
+    pub(crate) left: bool,
+}
+
 /// Lines of a kind each, at their plans.
 pub(crate) type Planned = Vec<(LineKind, Plan)>;
 
@@ -589,13 +599,30 @@ impl Owing {
             .collect()
     }
 
-    /// The lines asked before the server is bought, each with its plan's
-    /// price of one hour, in cents.
-    pub(crate) fn prices(&self) -> Vec<(LineKind, f64)> {
+    /// The lines asked before the server is bought, each with its price.
+    pub(crate) fn prices(&self) -> Vec<Priced> {
         self.asked
             .iter()
-            .map(|(kind, plan, _)| (*kind, plan.cents))
+            .map(|(kind, plan, left)| Priced {
+                kind: *kind,
+                cents: plan.cents,
+                left: left.is_some(),
+            })
             .collect()
+    }
+
+    /// Lets the lines an earlier run left owed go, and says so.
+    pub(crate) fn forget_left(&self) -> Result<(), CliError> {
+        for (kind, ..) in self.asked.iter().filter(|(.., left)| left.is_some()) {
+            drop_owed(&self.store, &self.pin, *kind)
+                .map_err(|error| failed(t!("worker_server.unkept", error)))?;
+            Say { quiet: false }.line(&t!(
+                "worker_first_deploy.line_forgotten",
+                kind = kind.label(),
+                flag = kind.flag()
+            ));
+        }
+        Ok(())
     }
 
     /// Refuses, before a server is bought, a start of a line kept here

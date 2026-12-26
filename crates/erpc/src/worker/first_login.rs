@@ -472,7 +472,7 @@ async fn write_facts(
 /// was never sent. Anything else may have been taken: no answer, one that
 /// could not be read, a 5xx, or a refusal with no code from in front of
 /// the account.
-fn surely_not_written(e: &WorkerError) -> bool {
+pub(crate) fn surely_not_written(e: &WorkerError) -> bool {
     use erpc_api::ApiError;
     match e {
         WorkerError::Refused(r) => r.code.is_some() && (400..500).contains(&r.status),

@@ -27,7 +27,8 @@ whose version has no entry below.
   asked for, you are told the balance, what is needed and where to add credit,
   before the price is asked and anything is bought. Until now you were asked
   first, and then told `HTTP 402, insufficient_credit`; a line could be refused
-  after its server was bought.
+  after its server was bought. When only the lines an earlier run left are too
+  much, you are asked whether to go on without them.
 - The question before that start is one line, with the server, the data lines,
   their prices, your credit and how long it lasts lined up under it. It was one
   long paragraph, without the lines and the credit.

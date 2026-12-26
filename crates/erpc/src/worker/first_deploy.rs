@@ -55,7 +55,7 @@ use crate::node::common::Say;
 use crate::worker::App;
 use crate::worker::account::{self as kept, Account};
 use crate::worker::deploy::{Picked, Where};
-use crate::worker::line_start::{Agreed, Lines, Owing};
+use crate::worker::line_start::{Agreed, Lines, Owing, Priced};
 use crate::worker::server::{Region, Size};
 
 fn failed(message: String) -> CliError {
@@ -269,7 +269,7 @@ pub(crate) trait Reach {
         &self,
         app: &App,
         m: &Manifest,
-        asked: (Region<'_>, bool, Size<'_>, &[(LineKind, f64)]),
+        asked: (Region<'_>, bool, Size<'_>, &[Priced]),
         agreed: impl FnOnce() -> Result<(), CliError>,
     ) -> Result<String, CliError>;
     /// The name of `--plan`'s product and the cores it says
@@ -351,7 +351,7 @@ impl Reach for Live {
         &self,
         app: &App,
         m: &Manifest,
-        asked: (Region<'_>, bool, Size<'_>, &[(LineKind, f64)]),
+        asked: (Region<'_>, bool, Size<'_>, &[Priced]),
         agreed: impl FnOnce() -> Result<(), CliError>,
     ) -> Result<String, CliError> {
         crate::worker::server::for_deploy(self.signed()?, app, m, asked, agreed).await
@@ -584,20 +584,76 @@ async fn resume(
     if json || !terminal {
         return Err(resume_needs_terminal(app));
     }
-    // Every line to be started asked before the server is bought, those
-    // kept here owed too; a line start kept here refuses first.
-    let owing = reach.owing((app, &m.name), &at.lines, false).await?;
-    owing.refuse_kept_starts(&m.name)?;
-    let checked = Where {
-        kept: Some(m.clone()),
-        lines: owing.kinds().into_iter().map(|k| (k, None)).collect(),
-        ..start
-    };
-    let (_, m) = reach.ready(app, &checked)?;
-    crate::worker::deploy_account::deployed_app(&m)?;
     // Nothing on this command line picked a new server: the prices are
     // asked, and --yes takes only the size named.
     let yes_price = yes && at.new_vps;
+    loop {
+        // Every line to be started asked before the server is bought, those
+        // kept here owed too; a line start kept here refuses first.
+        let owing = reach.owing((app, &m.name), &at.lines, false).await?;
+        owing.refuse_kept_starts(&m.name)?;
+        let checked = Where {
+            kept: Some(m.clone()),
+            lines: owing.kinds().into_iter().map(|k| (k, None)).collect(),
+            ..start.clone()
+        };
+        let (_, m) = reach.ready(app, &checked)?;
+        crate::worker::deploy_account::deployed_app(&m)?;
+        match start_owing(reach, app, (at, yes, yes_price), (&m, region), &owing).await {
+            // The credit covers the server, and not what an earlier run
+            // left with it: gone on with without that, when the person says
+            // so.
+            Err(short) if crate::worker::server::covered_without_left(&short) => {
+                let_go_left(reach, app, (&m, yes_price), &owing, short)?;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Asks whether the deploy goes on without the lines an earlier run left,
+/// which the credit does not cover beside the server (`short`): a yes lets
+/// them go here. `short` comes back when the app needs one of them, when
+/// nobody is to be asked (`yes`), and on a no.
+fn let_go_left(
+    reach: &impl Reach,
+    app: &App,
+    (m, yes): (&Manifest, bool),
+    owing: &Owing,
+    short: CliError,
+) -> Result<(), CliError> {
+    let lines = owing.prices();
+    let kinds = crate::worker::server::kinds_said(&lines, true).unwrap_or_default();
+    let named: Vec<&str> = lines
+        .iter()
+        .filter(|line| !line.left)
+        .map(|line| line.kind.setting())
+        .collect();
+    if let Some(setting) = m.missing_besides(&named).first() {
+        let needed = t!("worker_first_deploy.left_needed", kinds, setting);
+        return Err(and_hint(short, needed));
+    }
+    let question = format!(
+        "{}\n{}",
+        short.message,
+        t!("worker_first_deploy.left_question", kinds)
+    );
+    if yes || !reach.confirm(&question).map_err(failed)? {
+        let hint = t!("worker_first_deploy.left_hint", kinds, scope = app.scope());
+        return Err(and_hint(short, hint));
+    }
+    owing.forget_left()
+}
+
+/// The start of the server of an environment kept in the account, with the
+/// lines `owing` has for it.
+async fn start_owing(
+    reach: &impl Reach,
+    app: &App,
+    (at, yes, yes_price): (&Where, bool, bool),
+    (m, region): (&Manifest, Region<'_>),
+    owing: &Owing,
+) -> Result<Next, CliError> {
     let agreed_now = core::cell::Cell::new(Agreed::default());
     let agreed_once = core::cell::Cell::new(false);
     let agreed = || {
@@ -610,7 +666,7 @@ async fn resume(
     let text = sized_start(
         reach,
         app,
-        (&m, at.plan.as_deref()),
+        (m, at.plan.as_deref()),
         (region, yes_price, yes, &owing.prices()),
         &agreed,
     )
@@ -749,13 +805,16 @@ fn resume_needs_terminal(app: &App) -> CliError {
 /// `--plan`'s (`plan`), offered another when it is not free now. `yes`
 /// answers the price; `only_named` (`--yes`) offers no other size or
 /// region; `lines` are the data lines started after it, each with its
-/// price. A stop of `agreed` (a line's price declined, say) stops it,
+/// price. One offered that the credit does not cover is said, and the next
+/// offered: it may cost less. The size named, when it is free, is not
+/// followed by others for that: a bigger one costs more, and another region
+/// the same. A stop of `agreed` (a line's price declined, say) stops it,
 /// whatever size it was for.
 async fn sized_start(
     reach: &impl Reach,
     app: &App,
     (m, plan): (&Manifest, Option<&str>),
-    (region, yes, only_named, lines): (Region<'_>, bool, bool, &[(LineKind, f64)]),
+    (region, yes, only_named, lines): (Region<'_>, bool, bool, &[Priced]),
     agreed: &dyn Fn() -> Result<(), CliError>,
 ) -> Result<String, CliError> {
     let stopped = core::cell::Cell::new(false);
@@ -806,6 +865,8 @@ async fn sized_start(
     if only_named {
         return Err(none_free());
     }
+    // The stop of the start the credit fell least short of.
+    let mut short: Option<(f64, CliError)> = None;
     for (c, r) in others {
         say.line(&t!(
             "worker_first_deploy.plan_instead",
@@ -828,10 +889,27 @@ async fn sized_start(
             Err(e) if crate::worker::server::out_of_stock(&e) => {
                 say.line(&format!("note: {}", e.message));
             }
+            Err(e) => {
+                let Some(needed) = crate::worker::server::needed_credit(&e) else {
+                    return Err(e);
+                };
+                say.line(&format!("note: {}", e.message));
+                if short.as_ref().is_none_or(|(least, _)| needed < *least) {
+                    short = Some((needed, e));
+                }
+            }
             done => return done,
         }
     }
-    Err(none_free())
+    let none_free = none_free();
+    Err(match short {
+        // Its hint is how credit is added.
+        Some((_, mut short)) => {
+            short.message = format!("{}\n{}", none_free.message, short.message);
+            short
+        }
+        None => none_free,
+    })
 }
 
 /// What is free now, as `free` lists it, each once, fewest cores first.
@@ -976,6 +1054,7 @@ mod tests {
     use erpc_worker::manifest::LineKind;
 
     use super::*;
+    use crate::worker::server::{TestAccount, test_credit};
 
     const TOML: &str = "name = \"bot\"\nchain = \"solana\"\n\n[run]\nport = 3000\n";
 
@@ -1016,7 +1095,7 @@ mod tests {
         /// The size and region of each start, in turn.
         sizes: RefCell<Vec<(Option<u16>, String)>>,
         /// The lines each start was given with their prices, in turn.
-        priced_with: RefCell<Vec<Vec<(LineKind, f64)>>>,
+        priced_with: RefCell<Vec<Vec<Priced>>>,
         /// Where the lines asked are kept.
         store: PathBuf,
         /// Whether the hourly catalogue offers the lines' plans.
@@ -1029,6 +1108,11 @@ mod tests {
         ready_lines: RefCell<Vec<Vec<LineKind>>>,
         /// Whether a server start kept here is to be sent again.
         kept_server_start: bool,
+        /// The account the start goes to through the start itself
+        /// ([`crate::worker::server::deploy_with`]); none: `start` answers.
+        account: Option<TestAccount>,
+        /// Each server's question that start asked, in turn.
+        server_asked: RefCell<Vec<String>>,
     }
 
     impl Fake {
@@ -1056,6 +1140,8 @@ mod tests {
                 line_yes: RefCell::new(Vec::new()),
                 ready_lines: RefCell::new(Vec::new()),
                 kept_server_start: false,
+                account: None,
+                server_asked: RefCell::new(Vec::new()),
             }
         }
 
@@ -1145,13 +1231,27 @@ mod tests {
 
         async fn start(
             &self,
-            _: &App,
-            _: &Manifest,
-            (region, yes, size, lines): (Region<'_>, bool, Size<'_>, &[(LineKind, f64)]),
+            app: &App,
+            m: &Manifest,
+            (region, yes, size, lines): (Region<'_>, bool, Size<'_>, &[Priced]),
             agreed: impl FnOnce() -> Result<(), CliError>,
         ) -> Result<String, CliError> {
             self.calls.borrow_mut().push("start");
             self.priced_with.borrow_mut().push(lines.to_vec());
+            if let Some(account) = &self.account {
+                let confirm = |question: &str| {
+                    self.server_asked.borrow_mut().push(question.to_owned());
+                    Ok(true)
+                };
+                return crate::worker::server::deploy_with(
+                    account,
+                    &account.store,
+                    (app, m),
+                    (region, yes, size, lines),
+                    (confirm, agreed),
+                )
+                .await;
+            }
             let region = match region {
                 Region::Asked(r) | Region::Else(r) => r.to_owned(),
             };
@@ -1338,7 +1438,14 @@ mod tests {
             lines: vec![(LineKind::Grpc, None)],
             ..at
         };
-        let with_line = vec![(LineKind::Grpc, 12.5)];
+        let priced = |left| {
+            vec![Priced {
+                kind: LineKind::Grpc,
+                cents: 12.5,
+                left,
+            }]
+        };
+        let with_line = priced(false);
         // A new environment.
         let dir = tempfile::tempdir().expect("a directory");
         let fake = Fake::new(&dir, TOML);
@@ -1370,7 +1477,161 @@ mod tests {
         go(&fake, &Where::default(), false, (false, true))
             .await
             .expect("started");
-        assert_eq!(*fake.priced_with.borrow(), [with_line]);
+        assert_eq!(*fake.priced_with.borrow(), [priced(true)]);
+    }
+
+    /// What is free: not the size `--plan` names where it is asked, but a
+    /// bigger one there (€1.20 an hour) and the same in london (€0.13).
+    fn offering(dir: &tempfile::TempDir, balance_cents: f64) -> Fake {
+        let mut fake = Fake::new(dir, TOML);
+        fake.plan_cores = Some(2);
+        fake.free = Some(vec![(4, "amsterdam"), (2, "london")]);
+        let mut account = TestAccount::new(dir);
+        account.credit = Some(test_credit(balance_cents, 0.0));
+        fake.account = Some(account);
+        fake
+    }
+
+    /// The size and region of each start the account was sent.
+    fn started(fake: &Fake) -> Vec<(u16, String)> {
+        fake.account.as_ref().expect("an account").started()
+    }
+
+    /// A size offered that the credit does not cover is said, as one gone
+    /// out of stock is, and the next is offered: it may cost less.
+    #[tokio::test]
+    async fn an_offer_the_credit_does_not_cover_goes_on_to_the_next() {
+        // Refused here, before its price is asked.
+        let dir = tempfile::tempdir().expect("a directory");
+        let fake = offering(&dir, 50.0);
+        let _ = crate::node::common::heard::take_printed();
+        let first = go(&fake, &planned("amsterdam"), false, (false, true))
+            .await
+            .expect("started");
+        assert_eq!(first, First::Started);
+        assert_eq!(started(&fake), [(2, "london".to_owned())]);
+        assert_eq!(fake.server_asked.borrow().len(), 1);
+        let printed = crate::node::common::heard::take_printed().join("\n");
+        assert!(
+            printed.contains("the balance is €0.50, and €1.20 is needed"),
+            "{printed}"
+        );
+        // Refused by the account, after a yes.
+        let dir = tempfile::tempdir().expect("a directory");
+        let mut fake = offering(&dir, 500.0);
+        if let Some(account) = &mut fake.account {
+            account.credit_short_for = Some(4);
+        }
+        go(&fake, &planned("amsterdam"), false, (false, true))
+            .await
+            .expect("started");
+        assert_eq!(
+            started(&fake),
+            [(4, "amsterdam".to_owned()), (2, "london".to_owned())]
+        );
+    }
+
+    /// None of what is offered covered: the stop says what the least of them
+    /// needs, and how credit is added.
+    #[tokio::test]
+    async fn offers_none_of_which_the_credit_covers_end_with_what_is_needed() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let fake = offering(&dir, 5.0);
+        let e = go(&fake, &planned("amsterdam"), false, (false, true))
+            .await
+            .expect_err("stopped");
+        assert!(started(&fake).is_empty() && fake.server_asked.borrow().is_empty());
+        assert!(
+            e.message.contains("is not free now")
+                && e.message
+                    .contains("the balance is €0.05, and €0.13 is needed"),
+            "{}",
+            e.message
+        );
+        let hint = e.hint.unwrap_or_default();
+        assert!(hint.contains("/user/billing"), "{hint}");
+        assert!(!fake.kept_there());
+    }
+
+    /// An environment kept in the account, with a gRPC line an earlier run
+    /// left (€0.125 an hour) beside a server of €0.07, and €0.15 of credit.
+    fn with_a_line_left(dir: &tempfile::TempDir, toml: &str) -> Fake {
+        let mut fake = Fake::new(dir, toml);
+        fake.record = Some(empty_record());
+        fake.owe(LineKind::Grpc);
+        let mut account = TestAccount::new(dir);
+        account.credit = Some(test_credit(15.0, 0.0));
+        fake.account = Some(account);
+        fake
+    }
+
+    /// The credit covers the server and not a line an earlier run left with
+    /// it: that is said, and the deploy goes on without the line on a yes.
+    #[tokio::test]
+    async fn a_line_left_that_the_credit_does_not_cover_can_be_let_go() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let fake = with_a_line_left(&dir, &kept_toml());
+        let next = go_next(&fake, &Where::default(), false, (false, true))
+            .await
+            .expect("started");
+        assert_eq!(next.first, First::Started);
+        let asked = fake.line_asked.borrow().clone();
+        assert_eq!(asked.len(), 1);
+        assert!(
+            asked[0].contains("the data lines an earlier run left (gRPC)")
+                && asked[0].contains("the balance is €0.15, and €0.195 is needed")
+                && asked[0].contains("Go on without them?"),
+            "{}",
+            asked[0]
+        );
+        // The server alone, and the line no longer kept.
+        assert_eq!(started(&fake), [(1, near())]);
+        assert!(!fake.server_asked.borrow()[0].contains("gRPC"));
+        assert!(fake.lines_kept().is_empty());
+        // A no: nothing started, the line kept, and how to be asked again.
+        let dir = tempfile::tempdir().expect("a directory");
+        let fake = with_a_line_left(&dir, &kept_toml());
+        *fake.line_yes.borrow_mut() = vec![false];
+        let e = go(&fake, &Where::default(), false, (false, true))
+            .await
+            .expect_err("stopped");
+        assert!(started(&fake).is_empty());
+        assert_eq!(fake.lines_kept().len(), 1);
+        let hint = e.hint.unwrap_or_default();
+        assert!(
+            hint.contains("/user/billing")
+                && hint.contains("asks whether to go on without the data lines"),
+            "{hint}"
+        );
+    }
+
+    /// Nobody is asked to let a line go under `--yes`, nor one the app needs.
+    #[tokio::test]
+    async fn a_line_left_is_not_let_go_unasked_or_when_the_app_needs_it() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let fake = with_a_line_left(&dir, &kept_toml());
+        let e = go(&fake, &new_server_at(None), true, (false, true))
+            .await
+            .expect_err("stopped");
+        let hint = e.hint.unwrap_or_default();
+        assert!(hint.contains("without --yes"), "{hint}");
+        assert!(fake.line_asked.borrow().is_empty());
+        assert_eq!(fake.lines_kept().len(), 1);
+        let dir = tempfile::tempdir().expect("a directory");
+        let needs = kept_toml().replace("[run]\n", "[run]\nrequires = [\"GRPC_ENDPOINT\"]\n");
+        let fake = with_a_line_left(&dir, &needs);
+        let e = go(&fake, &Where::default(), false, (false, true))
+            .await
+            .expect_err("stopped");
+        let hint = e.hint.unwrap_or_default();
+        assert!(hint.contains("the app needs GRPC_ENDPOINT"), "{hint}");
+        assert!(fake.line_asked.borrow().is_empty());
+        assert_eq!(fake.lines_kept().len(), 1);
+    }
+
+    /// The region a start goes to when none is named.
+    fn near() -> String {
+        crate::worker::vps::nearest_region().to_owned()
     }
 
     fn planned(region: &str) -> Where {

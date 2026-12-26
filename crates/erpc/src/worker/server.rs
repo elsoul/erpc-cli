@@ -41,7 +41,6 @@ use erpc_api::worker::{
     self as account, Code as AccountCode, EnvDetail, Facts, PutApp, PutEnv, PutWallet, WorkerError,
     Written,
 };
-use erpc_worker::manifest::LineKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -51,6 +50,7 @@ use crate::node::common::Say;
 use crate::worker::App;
 use crate::worker::account as kept;
 use crate::worker::charges::Credit;
+use crate::worker::line_start::Priced;
 
 /// The file the starts are kept in, beside erpc's config.
 const FILE: &str = "worker_starts.json";
@@ -327,9 +327,9 @@ pub(crate) struct Asked<'a> {
     pub(crate) terminal: bool,
     /// The command that starts it.
     pub(crate) by: By,
-    /// The data lines started after it, each with its price of one hour, in
-    /// cents: asked with it, and paid from the same credit.
-    pub(crate) lines: &'a [(LineKind, f64)],
+    /// The data lines started after it: asked with it, and paid from the
+    /// same credit.
+    pub(crate) lines: &'a [Priced],
 }
 
 /// The size a first deploy's start asks for.
@@ -830,10 +830,19 @@ fn asking(
             from_credit(first_hour(price, &[])),
         ),
     ];
-    for (kind, cents) in asked.lines {
+    for line in asked.lines {
+        let price = if line.left {
+            t!(
+                "worker_server.ask.price_left",
+                price = part_euros(line.cents),
+                daily = part_euros(line.cents * 24.0)
+            )
+        } else {
+            from_credit(line.cents)
+        };
         rows.push((
-            t!("worker_server.ask.line", kind = kind.label()),
-            from_credit(*cents),
+            t!("worker_server.ask.line", kind = line.kind.label()),
+            price,
         ));
     }
     if !asked.lines.is_empty() {
@@ -978,7 +987,7 @@ fn read_failed(name: &str, app: &App, e: &WorkerError, what: &str) -> CliError {
 /// said with the server's price alone.
 fn short_of_credit(
     app: &App,
-    (price, lines): (&ServerPrice, &[(LineKind, f64)]),
+    (price, lines): (&ServerPrice, &[Priced]),
     credit: Option<&Credit>,
 ) -> CliError {
     let env = app.env.as_str();
@@ -992,16 +1001,13 @@ fn short_of_credit(
     let message = if let Some((balance, needed, all)) = short {
         details["balanceCents"] = json!(balance);
         details["neededCents"] = json!(needed);
-        let worker = if lines.is_empty() {
-            worker_of(price)
-        } else {
-            let kinds: Vec<&str> = lines.iter().map(|(kind, _)| kind.label()).collect();
-            t!(
-                "worker_server.with_lines",
-                worker = worker_of(price),
-                kinds = kinds.join(", ")
-            )
-        };
+        let mut worker = worker_of(price);
+        if let Some(kinds) = kinds_said(lines, false) {
+            worker = t!("worker_server.with_lines", worker, kinds);
+        }
+        if let Some(kinds) = kinds_said(lines, true) {
+            worker = t!("worker_server.with_left", worker, kinds);
+        }
         let (balance, needed) = (part_euros(balance), part_euros(needed));
         if all {
             t!("worker_server.short", env, worker, balance, needed)
@@ -1021,6 +1027,37 @@ fn short_of_credit(
     error
 }
 
+/// The kinds of the `lines` an earlier run left (`left`), or of those this
+/// one asks for; `None` when there is none.
+pub(crate) fn kinds_said(lines: &[Priced], left: bool) -> Option<String> {
+    let kinds: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.left == left)
+        .map(|line| line.kind.label())
+        .collect();
+    (!kinds.is_empty()).then(|| kinds.join(", "))
+}
+
+/// What a start stopped with `e` needed of the ERPC Credit, in cents, when
+/// it was refused for that ([`short_of_credit`]): infinite when that is not
+/// known.
+pub(crate) fn needed_credit(e: &CliError) -> Option<f64> {
+    let details = e.details.as_ref()?;
+    (details["accountCode"] == AccountCode::InsufficientCredit.as_str())
+        .then(|| details["neededCents"].as_f64().unwrap_or(f64::INFINITY))
+}
+
+/// Whether the start stopped with `e` would not have been refused here
+/// without the lines an earlier run left.
+pub(crate) fn covered_without_left(e: &CliError) -> bool {
+    e.details
+        .as_ref()
+        .is_some_and(|d| d[WITHOUT_LEFT] == Value::Bool(true))
+}
+
+/// The field [`covered_without_left`] reads.
+const WITHOUT_LEFT: &str = "coveredWithoutLinesLeft";
+
 /// How ERPC Credit is added.
 pub(crate) fn add_credit() -> String {
     let lang = crate::cli::i18n::lang().code();
@@ -1030,15 +1067,15 @@ pub(crate) fn add_credit() -> String {
 
 /// What one hour of `price`'s size and of the data `lines` costs, in cents.
 #[allow(clippy::cast_precision_loss, reason = "a price by the hour, in cents")]
-fn first_hour(price: &ServerPrice, lines: &[(LineKind, f64)]) -> f64 {
+fn first_hour(price: &ServerPrice, lines: &[Priced]) -> f64 {
     lines
         .iter()
-        .fold(price.hourly_cents as f64, |sum, (_, cents)| sum + cents)
+        .fold(price.hourly_cents as f64, |sum, line| sum + line.cents)
 }
 
 /// The same with all the account runs by the hour already; `None` when the
 /// account does not say what that costs.
-fn hour_of_all(credit: &Credit, price: &ServerPrice, lines: &[(LineKind, f64)]) -> Option<f64> {
+fn hour_of_all(credit: &Credit, price: &ServerPrice, lines: &[Priced]) -> Option<f64> {
     credit
         .burn_cents
         .map(|burn| burn + first_hour(price, lines))
@@ -1210,14 +1247,31 @@ fn decide(
 struct Made {
     app: Option<String>,
     env: Option<u64>,
+    /// Whether a write that failed may have made one all the same: its
+    /// answer did not come, or could not be read.
+    unsure: bool,
+}
+
+impl Made {
+    const fn anything(&self) -> bool {
+        self.app.is_some() || self.env.is_some() || self.unsure
+    }
+
+    /// Notes a write that failed with `e`.
+    fn failed(&mut self, e: WorkerError) -> WorkerError {
+        self.unsure |= !crate::worker::first_login::surely_not_written(&e);
+        e
+    }
 }
 
 /// Takes what a run made out of the account again: the environment's record
 /// at the revision it was made at, and the app's while it holds nothing, so
 /// that one another run took up meanwhile stays (the account refuses to
 /// delete a record that holds a server, a line or an open start). Said only
-/// when a record may be left.
+/// when a record of this run's may be left.
 async fn unmake(api: &impl Buying, app: &App, name: &str, made: &Made) {
+    let say = Say { quiet: false };
+    // Whether the app's record went, and with it all that was under it.
     let unmade = async {
         if let Some(revision) = made.env {
             api.delete_env(name, &app.env, revision).await?;
@@ -1226,15 +1280,26 @@ async fn unmake(api: &impl Buying, app: &App, name: &str, made: &Made) {
             let now = api.app(name).await?;
             if now.id == *id && now.envs.is_empty() && now.secrets.is_empty() {
                 api.delete_app(name, now.revision).await?;
+                return Ok(true);
             }
         }
-        Ok(())
+        Ok(false)
     };
-    match unmade.await {
-        Ok(()) => {}
+    let gone = match unmade.await {
+        Ok(gone) => gone,
         // Taken up, or taken out, by another run meanwhile.
-        Err(WorkerError::Refused(r)) if r.status == 404 || r.status == 409 => {}
-        Err(_) => Say { quiet: false }.line(&t!("worker_server.not_unmade", app = name)),
+        Err(WorkerError::Refused(r)) if r.status == 404 || r.status == 409 => false,
+        Err(_) => {
+            say.line(&t!("worker_server.not_unmade", app = name));
+            return;
+        }
+    };
+    if made.unsure && !gone {
+        say.line(&t!(
+            "worker_server.maybe_made",
+            app = name,
+            env = app.env.as_str()
+        ));
     }
 }
 
@@ -1260,6 +1325,7 @@ async fn make(
         let written = api
             .put_app(name, &body)
             .await
+            .map_err(|e| made.failed(e))
             .map_err(|e| read_failed(name, app, &e, &t!("worker_server.what_app", app = name)))?;
         // Answered as made before when another run made the same meanwhile.
         if written.created {
@@ -1269,6 +1335,7 @@ async fn make(
     let written = api
         .put_env(name, env, &PutEnv::new(0, Facts::default()))
         .await
+        .map_err(|e| made.failed(e))
         .map_err(|e| read_failed(name, app, &e, &t!("worker_server.what_env", env)))?;
     let revision = written.record.revision;
     if written.created {
@@ -1300,7 +1367,7 @@ pub(crate) async fn run_with(
 ) -> Result<(Value, String), CliError> {
     let mut made = Made::default();
     let out = start_with(api, app, (name, store), how, asks, make_key, &mut made).await;
-    if out.is_err() && (made.app.is_some() || made.env.is_some()) {
+    if out.is_err() && made.anything() {
         unmake(api, app, name, &made).await;
     }
     out
@@ -1403,8 +1470,19 @@ async fn start_with(
         // start is its own to say. One sent again may have bought its
         // server already.
         let first = first_hour(&price, asked.lines);
-        if again.is_none() && credit.is_some_and(|c| c.balance_cents < first) {
-            return Err(short_of_credit(app, (&price, asked.lines), credit.as_ref()));
+        if again.is_none()
+            && let Some(credit) = credit.filter(|c| c.balance_cents < first)
+        {
+            let mut short = short_of_credit(app, (&price, asked.lines), Some(&credit));
+            let (left, named): (Vec<Priced>, Vec<Priced>) =
+                asked.lines.iter().partition(|line| line.left);
+            if !left.is_empty()
+                && credit.balance_cents >= first_hour(&price, &named)
+                && let Some(details) = &mut short.details
+            {
+                details[WITHOUT_LEFT] = json!(true);
+            }
+            return Err(short);
         }
         let (question, note) = asking(
             (app, name),
@@ -1591,10 +1669,26 @@ pub(crate) async fn for_deploy(
     signed: &kept::Signed,
     app: &App,
     m: &erpc_worker::manifest::Manifest,
-    (region, yes, size, lines): (Region<'_>, bool, Size<'_>, &[(LineKind, f64)]),
+    asked: (Region<'_>, bool, Size<'_>, &[Priced]),
     agreed: impl FnOnce() -> Result<(), CliError>,
 ) -> Result<String, CliError> {
     let store = crate::account::session::beside_config(FILE).map_err(failed)?;
+    let asks = (crate::node::common::confirm, agreed);
+    deploy_with(signed, &store, (app, m), asked, asks).await
+}
+
+/// [`for_deploy`] through `api`, its starts kept in `store`, the price asked
+/// with `confirm`.
+pub(crate) async fn deploy_with(
+    api: &impl Buying,
+    store: &Path,
+    (app, m): (&App, &erpc_worker::manifest::Manifest),
+    (region, yes, size, lines): (Region<'_>, bool, Size<'_>, &[Priced]),
+    (confirm, agreed): (
+        impl FnMut(&str) -> Result<bool, String>,
+        impl FnOnce() -> Result<(), CliError>,
+    ),
+) -> Result<String, CliError> {
     let (cores, unread) = match size {
         Size::Cheapest => (None, None),
         Size::Cores(cores) => (Some(cores), None),
@@ -1616,12 +1710,12 @@ pub(crate) async fn for_deploy(
         wallet: crate::worker::move_account::wallet_of(m)?,
     };
     run_with(
-        signed,
+        api,
         app,
         &m.name,
-        &store,
+        store,
         (&making, &asked),
-        (crate::node::common::confirm, agreed),
+        (confirm, agreed),
         new_key,
     )
     .await
@@ -1657,12 +1751,17 @@ pub(crate) async fn start(json: bool, app: &App, cores: u16, region: &str, yes: 
     }
 }
 
+/// The account of this module's tests, for a test that goes through the
+/// start from outside.
+#[cfg(test)]
+pub(crate) use tests::{Fake as TestAccount, credit as test_credit};
+
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::path::PathBuf;
 
-    use erpc_worker::manifest::Manifest;
+    use erpc_worker::manifest::{LineKind, Manifest};
     use serde_json::json;
 
     use super::*;
@@ -1728,7 +1827,7 @@ mod tests {
         clippy::struct_excessive_bools,
         reason = "a stand-in's switches, one for each case it plays"
     )]
-    struct Fake {
+    pub(crate) struct Fake {
         app: RefCell<Option<account::App>>,
         env: RefCell<Option<EnvDetail>>,
         open: RefCell<Vec<Open>>,
@@ -1736,7 +1835,7 @@ mod tests {
         answer: Answer,
         /// The message the account's refusal carries.
         message: Option<&'static str>,
-        store: PathBuf,
+        pub(crate) store: PathBuf,
         /// A start that is open at the first read of the account closes
         /// right after it, its server then on the record.
         closes_after_first_read: bool,
@@ -1756,11 +1855,13 @@ mod tests {
         /// The price by the hour the started server's row says is applied.
         applied: Option<u64>,
         /// The account's credit, when it can be read.
-        credit: Option<Credit>,
+        pub(crate) credit: Option<Credit>,
         /// Another run made the same app's, and environment's, record just
         /// before this one: the account answers that it is there.
         made_before: (bool, bool),
-        /// What the account has of the app by the time the person answers.
+        /// The cores whose start the account refuses for credit.
+        pub(crate) credit_short_for: Option<u16>,
+        /// What the account has of the app from the environment's record on.
         app_meanwhile: RefCell<Option<account::App>>,
         /// What comes meanwhile with a price refusal: a start of another
         /// (`open`) or a server on the record (`server`).
@@ -1785,7 +1886,7 @@ mod tests {
     }
 
     impl Fake {
-        fn new(dir: &tempfile::TempDir) -> Self {
+        pub(crate) fn new(dir: &tempfile::TempDir) -> Self {
             Self {
                 app: RefCell::new(Some(app_record("solana"))),
                 env: RefCell::new(Some(empty())),
@@ -1807,6 +1908,7 @@ mod tests {
                 applied: None,
                 credit: None,
                 made_before: (false, false),
+                credit_short_for: None,
                 app_meanwhile: RefCell::new(None),
                 after_price_refusal: None,
                 revision_moves_while_asked: false,
@@ -1818,6 +1920,12 @@ mod tests {
                 prices_sent: RefCell::new(Vec::new()),
                 price_changes: RefCell::new(Vec::new()),
             }
+        }
+
+        /// The cores and region of each start sent, in turn.
+        pub(crate) fn started(&self) -> Vec<(u16, String)> {
+            let sent = self.sent.borrow();
+            sent.iter().map(|s| (s.1, s.2.clone())).collect()
         }
 
         fn kept(&self) -> Option<Kept> {
@@ -1910,7 +2018,7 @@ mod tests {
         kept::pin_key("user-100001", "bot", "prod")
     }
 
-    fn credit(balance_cents: f64, burn_cents: f64) -> Credit {
+    pub(crate) fn credit(balance_cents: f64, burn_cents: f64) -> Credit {
         Credit {
             balance_cents,
             burn_cents: Some(burn_cents),
@@ -1974,6 +2082,9 @@ mod tests {
             body: &PutEnv,
         ) -> Result<Written<EnvDetail>, WorkerError> {
             self.calls.borrow_mut().push("put_env");
+            if let Some(app) = self.app_meanwhile.borrow_mut().take() {
+                *self.app.borrow_mut() = Some(app);
+            }
             self.refuses("put_env")?;
             assert_eq!(body.expected_revision, 0);
             assert_eq!(body.facts, Facts::default());
@@ -1987,9 +2098,6 @@ mod tests {
             self.calls.borrow_mut().push("prices");
             self.refuses("prices")?;
             self.other_run("prices");
-            if let Some(app) = self.app_meanwhile.borrow_mut().take() {
-                *self.app.borrow_mut() = Some(app);
-            }
             if self.comes_while_asked {
                 *self.env.borrow_mut() = Some(holding());
             }
@@ -2076,6 +2184,9 @@ mod tests {
                 return Err(self.refusal(409, "price_changed", data));
             }
             drop(changes);
+            if self.credit_short_for == Some(body.cores) {
+                return Err(self.refusal(402, "insufficient_credit", Value::Null));
+            }
             match &self.answer {
                 Answer::Started => Ok(Written::new(true, self.holding())),
                 Answer::Refused(status, code, data) => {
@@ -2919,7 +3030,11 @@ mod tests {
     #[tokio::test]
     async fn the_lines_asked_with_a_server_count_in_its_question_and_its_credit() {
         let with_line = Asked {
-            lines: &[(LineKind::Grpc, 34.0)],
+            lines: &[Priced {
+                kind: LineKind::Grpc,
+                cents: 34.0,
+                left: false,
+            }],
             ..by_deploy(Region::Else("tokyo"), false)
         };
         let dir = tempfile::tempdir().expect("a directory");
@@ -3117,6 +3232,42 @@ mod tests {
                 said,
                 "{call} {status}: {printed}"
             );
+        }
+    }
+
+    /// A write whose answer is lost may have made its record: said, unless
+    /// the app's record this run made went with all that was under it.
+    #[tokio::test]
+    async fn a_record_whose_answer_was_lost_is_said() {
+        // (the call, its answer, whether the app was there, what the app
+        // holds after it, whether it is said)
+        for (call, (status, code), had_app, after, said) in [
+            ("put_env", (502, None), true, None, true),
+            ("put_env", (502, None), false, Some("envs"), true),
+            ("put_env", (502, None), false, None, false),
+            ("put_app", (502, None), false, None, true),
+            // Surely not made.
+            ("put_env", (403, Some("forbidden")), true, None, false),
+        ] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let mut fake = Fake::new(&dir);
+            if !had_app {
+                *fake.app.borrow_mut() = None;
+            }
+            *fake.env.borrow_mut() = None;
+            fake.refuse = Some((call, status, code));
+            *fake.app_meanwhile.borrow_mut() = after.map(app_holding);
+            let _ = crate::node::common::heard::take_printed();
+            let (out, _) = go(&fake, &asked(1, false, false, true), &MAKING, true).await;
+            out.expect_err("stopped");
+            let printed = crate::node::common::heard::take_printed().join("\n");
+            let case = format!("{call} {status} {had_app} {after:?}: {printed}");
+            assert_eq!(
+                printed.contains("prod of app bot is not known"),
+                said,
+                "{case}"
+            );
+            assert!(!printed.contains("could not be taken out"), "{case}");
         }
     }
 

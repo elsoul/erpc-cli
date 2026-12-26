@@ -98,3 +98,6 @@ holds_hint = "在 erpc.toml 的 [env.{env}] 下写上 `account = true` 后，`er
 differs_hint = "在 ERPC 账户只将保存的开通列为未结束、且环境的记录中没有服务器期间，不带 --region 或带 --region {region} 运行 `erpc worker deploy{scope}` 会再次发送它"
 no_record = "你登录的 ERPC 账户中没有应用 {app} 的环境 {env} 的记录，而 erpc.toml 将它保存在 ERPC 账户中；未开通任何服务"
 no_record_hint = "如果它是在另一个 ERPC 账户中创建的，请用那个账户 `erpc login`；`erpc worker deploy --new-server{scope}` 会在你登录的账户中为它开通一台新服务器，先询问价格"
+left_question = "若不含上次运行留下的数据线路（{kinds}），余额足以开通。不带这些线路继续吗？继续后本机将不再保留它们。"
+left_hint = "在终端运行 `erpc worker deploy{scope}`（不带 --yes）会询问是否不带上次运行留下的数据线路（{kinds}）继续"
+left_needed = "应用需要 {setting}，它由上次运行留下的数据线路（{kinds}）提供，因此不能不带该线路继续"

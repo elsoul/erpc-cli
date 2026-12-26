@@ -1848,9 +1848,13 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       the region, at a terminal erpc offers in its place, each with its own
       question and price: a bigger size there, fewest cores first, then the
       same size in another region, this machine's nearest and those nearest
-      it first (by the distance between the regions' cities); a no, or a
-      size the account does not start, goes on to the next, and when none
-      is left, it stops, saying what is free.
+      it first (by the distance between the regions' cities); a no, a
+      size the account does not start, or one the ERPC Credit does not
+      cover (said, with what it needs) goes on to the next, and when none
+      is left, it stops, saying what is free and, when credit was short, the
+      least that is needed and where it is added. The size named, when it is
+      free and the credit does not cover it, stops the run: what would be
+      offered costs as much or more.
       A start the account answers out of stock (`OUT_OF_STOCK`), though
       listed free, is offered the next the same way. Under `--yes`, only
       the size named is started, on a run again too: not free, or out of
@@ -1878,7 +1882,8 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       once the price is agreed to. A run that stops before that (a no, an
       error, too little credit; on a first deploy a no to a line's price
       too) takes out what it made itself, unless something was put in it
-      meanwhile; when it cannot, it says so. A run ended by a signal before
+      meanwhile; when it cannot, or when the answer to making a record did
+      not come and one may be there, it says so. A run ended by a signal before
       that (Ctrl-C while the account is read, a closed terminal) leaves the
       records, and the next one uses them; Ctrl-C at the question is a no.
       An app whose `erpc.toml` names a wallet has its record made with the
@@ -1942,6 +1947,13 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       minute old; one that cannot be read is left to the account. A start
       sent again under its key is not refused here: it may have bought its
       server already.
+      On a run again, the lines an earlier run left owed count too, and are
+      said to be left by it. When the credit covers the start without them,
+      the deploy asks whether to go on without them: a yes lets them go from
+      this machine and starts the server without them, a no stops with
+      everything as it was. It is not asked under `--yes` with
+      `--new-server`, which stops and says how to be asked, nor when the app
+      needs a setting such a line gives.
     - The question is one line, with the server, its price, the credit and
       how long it lasts under it (not how long, when the account does not
       say what it spends by the hour); then that `erpc worker deploy` asks

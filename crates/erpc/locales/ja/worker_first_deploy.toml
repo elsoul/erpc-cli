@@ -98,3 +98,6 @@ holds_hint = "erpc.toml の [env.{env}] に `account = true` があれば、`erp
 differs_hint = "`erpc worker deploy{scope}` を --region なしで、または --region {region} を付けて実行すると、ERPC のアカウントが保管した開始だけを未完了として示し、環境の記録にサーバーが無い間、それをもう一度送ります"
 no_record = "サインイン中の ERPC のアカウントには、erpc.toml が ERPC のアカウントに保管しているアプリ {app} の環境 {env} の記録がありません。何も開始していません"
 no_record_hint = "別の ERPC のアカウントで作った場合は、そのアカウントで `erpc login` してください。`erpc worker deploy --new-server{scope}` は、サインイン中のアカウントにこの環境の新しいサーバーを開始します（先に料金を確認します）"
+left_question = "前の実行で残ったデータ回線（{kinds}）がなければ、残高で開始できます。回線なしで進めますか？進めると、このマシンはその回線を忘れます。"
+left_hint = "端末で --yes を付けずに `erpc worker deploy{scope}` を実行すると、前の実行で残ったデータ回線（{kinds}）なしで進めるかどうかを確認します"
+left_needed = "アプリには {setting} が必要で、前の実行で残ったデータ回線（{kinds}）がそれを渡すため、回線なしでは進めません"
