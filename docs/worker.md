@@ -966,9 +966,11 @@ erpc worker run --grpc --shreds --ip "$(curl -4 -s https://api.ipify.org)"
   being bought waits for the purchase to be on record, then ends that line
   with the rest. `--keep-lines` keeps them, still charged; the next run
   with the same `--ip` takes them up. A line not billed by the hour is left
-  as it is. Ended any other way (the terminal closed, a second Ctrl-C), the
-  lines stay and are charged: the next run takes them up, the dashboard
-  ends them.
+  as it is. A second Ctrl-C while the app stops, once erpc has said that it
+  waits, kills the app, and the lines are asked about all the same; at that
+  question Ctrl-C is a no. Ended any other way (the terminal closed, a
+  SIGTERM), the lines stay and are charged: the next run takes them up, the
+  dashboard ends them.
 - **The numbers:** what an app measures here includes the distance from
   this machine to the line, so it is slower than the same app on a server
   near it.
@@ -2922,6 +2924,7 @@ ones a worker meets most:
 | `… cannot be told apart from …, which the keystore holds` | The keystore's directory has the name in another spelling, which is the same file where case is ignored | Remove the file that is not wanted from `entries/<service>/` |
 | `release <id> failed: …; the server went back to <previous>` | The new release did not pass its health check | `erpc worker logs`; the previous release still runs |
 | `… is locked: the trading key has not been handed over` | The server rebooted, the agent failed or was killed and systemd started it again, or `stop --lock` | `erpc worker start` |
+| `port <n> is taken: another program on this machine listens there …` (from `run`) | Something on this machine, often another app made from the same template, has the port this app is to have: its answer would be taken for this app's. The app is not started even where it could listen beside that program, as on macOS next to one that listens on every address (`0.0.0.0`, `[::]`) | Stop it (the hint has the command that names it), or give this app another port: `run.health` and `run.port`, and `API_PORT` in `[vars]` for an app made from a template |
 | `port <n> is taken: <worker> on this server listens there`, `… another program on this server listens there` | Another worker that is kept running has the same health-check port, or another program listens on it | Give the app a port of its own in `erpc.toml` (`port` and the health URL under `[run]`, and the `[vars]` setting the app reads its port from), then deploy again |
 | `release <id> runs, and its WAF did not come up: …` | The proxy did not start listening within 10 seconds. The message says what systemd calls its unit, whether anything accepts on the port, and how its journal ends: most often `Address already in use`, another program on `waf.port` | `erpc worker logs --waf`; free the port or change `waf.port`, and deploy again. The app runs meanwhile, and the WAF's port stays as the firewall step left it: closed if no WAF ran before, else open to those it was open to, under the rules from before, which the server has put back |
 | `waf.<key> …` (from `check`, `deploy`) | A `[waf]` key is outside its bounds, or `waf.port` is below 1024, `run.port`'s, SSH's or the health check's | Fix `erpc.toml`; `erpc worker check` lists every problem at once |

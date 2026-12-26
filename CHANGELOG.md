@@ -14,6 +14,22 @@ whose version has no entry below.
 
 ### Fixed
 
+- `erpc worker run`: a signal sent to erpc alone (`kill`, a supervisor) stops
+  the app too. SIGTERM, SIGHUP and SIGINT are passed on, and erpc ends once the
+  app has. It kills an app that does not stop within 10 seconds. A Ctrl-C typed
+  at the terminal reaches the app without erpc: on Linux and macOS, an app that
+  does not stop within 10 seconds of one is sent a SIGTERM, and killed after 10
+  more. After a second erpc says how long it waits; asked again from then on, it
+  kills the app at once (a further SIGHUP does not count: a terminal that closes
+  sends two). Until now the app ran on after erpc, and kept its port. A SIGKILL
+  still ends erpc alone.
+- `erpc worker run --grpc` and `--shreds`: a second Ctrl-C no longer ends erpc
+  with the hourly lines still charged. It kills an app that is slow to stop, and
+  erpc then asks whether to end the lines, as after the first.
+- `erpc worker run`: when another program listens on the app's port, the app is
+  not started, and the message names the port. Until now that program's answer
+  was taken for the app's: `erpc worker run --check` said the app was healthy,
+  with exit status 0.
 - `erpc ai`: when ERPC AI is paused because the plan ended or a payment failed,
   the message says what lifts it: buying tokens, starting a plan or paying.
 - `erpc ai`: with no tokens left on the Free plan, the message no longer says to

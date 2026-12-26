@@ -31,6 +31,7 @@ pub(crate) mod line_start;
 pub(crate) mod move_account;
 pub(crate) mod remote;
 pub(crate) mod run;
+pub(crate) mod running;
 pub(crate) mod seal;
 pub(crate) mod seal_keys;
 pub(crate) mod secrets;
@@ -3636,6 +3637,7 @@ mod tests {
             ("worker/move_account.rs", include_str!("move_account.rs")),
             ("worker/remote.rs", include_str!("remote.rs")),
             ("worker/run.rs", include_str!("run.rs")),
+            ("worker/running.rs", include_str!("running.rs")),
             ("worker/seal.rs", include_str!("seal.rs")),
             ("worker/seal_keys.rs", include_str!("seal_keys.rs")),
             ("worker/secrets.rs", include_str!("secrets.rs")),

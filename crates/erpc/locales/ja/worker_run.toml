@@ -14,6 +14,9 @@ running = "実行中です。Ctrl-C で停止します"
 healthy = "正常に動作しています。Ctrl-C で停止します"
 stopped = "{name} を停止しました"
 ended = "{name} が終了しました：{status}"
+stopping = "アプリが止まるのを最大 {secs} 秒待っています。もう一度止めると強制終了します"
+port_taken = "ポート {port} は使用中です。このマシンの別のプログラムが使っているため、{name} を起動しませんでした"
+port_taken_hint = "`{who}` でそのプログラムがわかります。止めるか、erpc.toml でこのアプリに別のポートを設定してください（run.health と run.port、テンプレートから作ったアプリは [vars] の API_PORT も）"
 
 [build]
 empty = "build.command が空です"
