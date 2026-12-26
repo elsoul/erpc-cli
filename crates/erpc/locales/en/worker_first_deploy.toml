@@ -5,7 +5,7 @@
 # makes the app an ERPC Worker in the ERPC account.
 question = "Run {app} on a new ERPC Worker in your ERPC account, for environment {env}?"
 note = "Running {app} on a new ERPC Worker in your ERPC account, for environment {env}:"
-then = "After a yes, erpc.toml keeps environment {env} in the ERPC account (`account = true`),\nand erpc waits for the server, asks before it first logs in to it, and deploys."
+then = "erpc.toml then keeps environment {env} in the ERPC account (`account = true`), and erpc\nwaits for the server, asks at this terminal before it first logs in to it, and deploys."
 new_option = "Start a new hourly ERPC Worker in your ERPC account (the cheapest size, near {region}), with its price shown first"
 as_before = "environment {env} is kept in erpc.toml, as before, and not in the ERPC account: {why}"
 why_lines = "a deploy of an environment kept in the ERPC account starts no UDP Forwarding line, and takes no --forget-line, yet"

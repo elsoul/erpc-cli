@@ -49,14 +49,12 @@ impl Confirmation {
     }
 }
 
-/// How long `balance_cents` of credit lasts at `burn_cents` an hour, for the
-/// question before a start: whole hours, or that it does not cover the
-/// first one.
+/// The whole hours `balance_cents` of credit covers at `burn_cents` an hour;
+/// `None` when it does not cover the first one.
 #[must_use]
-pub fn lasts(balance_cents: f64, burn_cents: f64) -> String {
-    let rate = format!("€{:.2}", burn_cents / 100.0);
+pub fn whole_hours(balance_cents: f64, burn_cents: f64) -> Option<u64> {
     if balance_cents < burn_cents {
-        return t!("confirm.start.short", rate);
+        return None;
     }
     let hours = if burn_cents > 0.0 {
         balance_cents / burn_cents
@@ -69,7 +67,17 @@ pub fn lasts(balance_cents: f64, burn_cents: f64) -> String {
         reason = "not negative, and a cast of a larger one gives the largest"
     )]
     let hours = hours as u64;
-    tn!("confirm.start.lasts", hours, rate)
+    Some(hours)
+}
+
+/// How long `balance_cents` of credit lasts at `burn_cents` an hour, for the
+/// question before a start.
+pub(crate) fn lasts(balance_cents: f64, burn_cents: f64) -> String {
+    let rate = format!("€{:.2}", burn_cents / 100.0);
+    match whole_hours(balance_cents, burn_cents) {
+        Some(hours) => tn!("confirm.start.lasts", hours, rate),
+        None => t!("confirm.start.short", rate),
+    }
 }
 
 /// The wallet a top-up pays from: its address, known without the key, and

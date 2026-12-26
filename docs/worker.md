@@ -1710,10 +1710,14 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       catalogue (a plan it does not offer is refused then).
     - Then the start, as `server start` makes it (below): the app's and the
       environment's records made when the account has none (free, and taken
-      out again when the run stops before it goes on to the start: a no, or
-      too little ERPC Credit), the cheapest size the account offers, in `--region` or the
+      out again when the run stops before the price is agreed to, as said
+      below), the cheapest size the account offers, in `--region` or the
       region nearest this machine by its time zone, its price asked at the
-      terminal (`--yes` says it on stderr instead). Right after its yes,
+      terminal (`--yes` says it on stderr instead). The question shows each
+      data line's price beside the server's, the total and how long the
+      ERPC Credit lasts at it; credit that does not cover the first hour of
+      the server and the lines together stops the run there, before the
+      server is bought. Right after its yes,
       each data line's price is asked (said under `--yes`), before anything
       is bought; a no to one buys nothing and leaves `erpc.toml` as it was.
       Then the lines asked are kept on this machine, owed, `erpc.toml` gets
@@ -1871,11 +1875,16 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       they are made first, from `erpc.toml`'s name, chain and template and
       `--env`, the environment with no server and nothing else: the account
       prices a start for a record it has. They cost nothing, and are said
-      once the price is agreed to. A run that stops before that takes out
-      what it made, unless another run took it up meanwhile. An app whose `erpc.toml` names
-      a wallet has its record made with the wallet's public side, as the
-      first deploy makes it; an app of that name in the account on another
-      chain, or with another wallet, is refused.
+      once the price is agreed to. A run that stops before that (a no, an
+      error, too little credit; on a first deploy a no to a line's price
+      too) takes out what it made itself, unless something was put in it
+      meanwhile; when it cannot, it says so. A run ended by a signal before
+      that (Ctrl-C while the account is read, a closed terminal) leaves the
+      records, and the next one uses them; Ctrl-C at the question is a no.
+      An app whose `erpc.toml` names a wallet has its record made with the
+      wallet's public side, as the first deploy makes it; an app of that
+      name in the account on another chain, or with another wallet, is
+      refused.
     - The start's key is kept on this machine (`worker_starts.json`, beside
       erpc's config) before it is sent. Each run reads the account first
       (when it has the app: the environment's open starts, then its record)
@@ -1925,20 +1934,23 @@ encrypted by restic. A storage plan is needed (`erpc storage buy 5`).
       hint, and an app or environment the account does not have, by its
       name.
     - A new start is refused before its price is asked when the account's
-      ERPC Credit does not cover its first hour: the balance, what is needed
-      (one hour of it and of all the account runs by the hour already) and
-      where credit is added are said. With its own first hour covered, the
-      account decides, and its refusal says the same. The balance read can
-      be a minute old; one that cannot be read is left to the account. A
-      start sent again under its key is not refused here: it may have bought
-      its server already.
+      ERPC Credit does not cover its first hour (on a first deploy, with
+      that of the data lines asked): the balance, what is needed (one hour
+      of that and of all the account runs by the hour already) and where
+      credit is added are said. With that first hour covered, the account
+      decides, and its refusal says the same. The balance read can be a
+      minute old; one that cannot be read is left to the account. A start
+      sent again under its key is not refused here: it may have bought its
+      server already.
     - The question is one line, with the server, its price, the credit and
-      how long it lasts under it; then that `erpc worker deploy` asks before
-      it first logs in to the server, and deploys to it (**The first login**
-      below); and how to end it from erpc: `erpc worker delete
-      --release-server`, at a terminal, which deletes the environment's
-      record with it (under `--yes` that delete is refused while the server
-      has no address on record to tell what else may be on it).
+      how long it lasts under it (not how long, when the account does not
+      say what it spends by the hour); then that `erpc worker deploy` asks
+      at a terminal before it first logs in to the server, and deploys to it
+      (**The first login** below); and how to end it from erpc: `erpc worker
+      delete --release-server`, at a terminal, which deletes the
+      environment's record with it, and the app's with its last environment
+      (under `--yes` that delete is refused while the server has no address
+      on record to tell what else may be on it).
   - **The first login:** `erpc worker deploy` to such an environment whose
     server in use has no host key on record, and no address on record but
     its own (one `server start` started), logs in to it before the deploy

@@ -3,7 +3,7 @@
 
 question = "{app} を、ERPC のアカウントの新しい ERPC Worker で動かしますか？（環境 {env}）"
 note = "{app} を、ERPC のアカウントの新しい ERPC Worker で動かします（環境 {env}）："
-then = "yes のあと、erpc.toml は環境 {env} を ERPC のアカウントに保管します（`account = true`）。\nerpc はサーバーの準備を待ち、最初のログインの前にもう一度確認して、デプロイします。"
+then = "このあと erpc.toml は環境 {env} を ERPC のアカウントに保管します（`account = true`）。\nerpc はサーバーの準備を待ち、最初のログインの前にこの端末で確認して、デプロイします。"
 new_option = "ERPC のアカウントで時間課金の ERPC Worker を新しく開始する（最安のサイズ、{region} の近く）。先に価格を表示します"
 as_before = "環境 {env} は、これまでどおり erpc.toml に保管し、ERPC のアカウントには保管しません: {why}"
 why_lines = "ERPC のアカウントに保管された環境のデプロイは、UDP Forwarding の回線をまだ開始せず、--forget-line もまだ受けません"

@@ -21,16 +21,19 @@ whose version has no entry below.
 - `erpc ai`: `/model`, `--help` and the guide give the rates of the model sizes
   as they are: `large` uses your tokens at 1.5x and `xlarge` at 3x. They still
   said 2x for `xlarge`.
-- `erpc worker deploy --new-server` and `erpc worker server start`: when your
-  ERPC Credit does not cover the first hour, you are told the balance, what the
-  start needs and where to add credit, before the price is asked. Until now you
-  were asked first, and then told `HTTP 402, insufficient_credit`.
-- The question before the start is one line, with the server, the price, your
-  credit and how long it lasts lined up under it. It was one long paragraph,
-  without the credit.
-- `erpc worker deploy --new-server`: a no to the price leaves nothing in your
-  ERPC account. Until now the free records of the app and the environment
-  stayed there, and no command removed them.
+- The first deploy to an ERPC Worker in your account (`erpc worker deploy
+  --new-server` without `--inline` or `--vault`) and `erpc worker server start`:
+  when your ERPC Credit does not cover the first hour, with the data lines you
+  asked for, you are told the balance, what is needed and where to add credit,
+  before the price is asked and anything is bought. Until now you were asked
+  first, and then told `HTTP 402, insufficient_credit`; a line could be refused
+  after its server was bought.
+- The question before that start is one line, with the server, the data lines,
+  their prices, your credit and how long it lasts lined up under it. It was one
+  long paragraph, without the lines and the credit.
+- A no to that question leaves nothing in your ERPC account. Until now the free
+  records of the app and the environment stayed there, and no command removed
+  them.
 - `erpc ai`: a start your credit does not cover for one hour says so. Until now
   it said the credit lasts "about 1 hours".
 

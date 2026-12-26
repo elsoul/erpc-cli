@@ -262,13 +262,14 @@ pub(crate) trait Reach {
     async fn pick(&self, offer: String) -> Result<Picked, CliError>;
     /// Starts its server of `size` in `region`
     /// ([`crate::worker::server::for_deploy`]), `yes` answering the price,
-    /// `agreed` run after the yes and before the start is sent; what the
-    /// account then keeps, said.
+    /// with the data lines started after it and their prices, `agreed` run
+    /// after the yes and before the start is sent; what the account then
+    /// keeps, said.
     async fn start(
         &self,
         app: &App,
         m: &Manifest,
-        asked: (Region<'_>, bool, Size<'_>),
+        asked: (Region<'_>, bool, Size<'_>, &[(LineKind, f64)]),
         agreed: impl FnOnce() -> Result<(), CliError>,
     ) -> Result<String, CliError>;
     /// The name of `--plan`'s product and the cores it says
@@ -350,7 +351,7 @@ impl Reach for Live {
         &self,
         app: &App,
         m: &Manifest,
-        asked: (Region<'_>, bool, Size<'_>),
+        asked: (Region<'_>, bool, Size<'_>, &[(LineKind, f64)]),
         agreed: impl FnOnce() -> Result<(), CliError>,
     ) -> Result<String, CliError> {
         crate::worker::server::for_deploy(self.signed()?, app, m, asked, agreed).await
@@ -481,7 +482,7 @@ async fn new_server(
         reach,
         app,
         (&m, at.plan.as_deref()),
-        (region, yes, yes),
+        (region, yes, yes, &owing.prices()),
         &agreed,
     )
     .await;
@@ -610,7 +611,7 @@ async fn resume(
         reach,
         app,
         (&m, at.plan.as_deref()),
-        (region, yes_price, yes),
+        (region, yes_price, yes, &owing.prices()),
         &agreed,
     )
     .await?;
@@ -747,20 +748,21 @@ fn resume_needs_terminal(app: &App) -> CliError {
 /// The start of the first deploy's server: of the cheapest size, or of
 /// `--plan`'s (`plan`), offered another when it is not free now. `yes`
 /// answers the price; `only_named` (`--yes`) offers no other size or
-/// region. A stop of `agreed` (a line's price declined, say) stops it,
+/// region; `lines` are the data lines started after it, each with its
+/// price. A stop of `agreed` (a line's price declined, say) stops it,
 /// whatever size it was for.
 async fn sized_start(
     reach: &impl Reach,
     app: &App,
     (m, plan): (&Manifest, Option<&str>),
-    (region, yes, only_named): (Region<'_>, bool, bool),
+    (region, yes, only_named, lines): (Region<'_>, bool, bool, &[(LineKind, f64)]),
     agreed: &dyn Fn() -> Result<(), CliError>,
 ) -> Result<String, CliError> {
     let stopped = core::cell::Cell::new(false);
     let agreed = || agreed().inspect_err(|_| stopped.set(true));
     let Some(plan) = plan else {
         return reach
-            .start(app, m, (region, yes, Size::Cheapest), agreed)
+            .start(app, m, (region, yes, Size::Cheapest, lines), agreed)
             .await;
     };
     let (_, cores) = reach.plan_cores(plan).await?;
@@ -768,7 +770,7 @@ async fn sized_start(
     // once read, before anything is bought.
     let Some(cores) = cores else {
         return reach
-            .start(app, m, (region, yes, Size::Unread(plan)), agreed)
+            .start(app, m, (region, yes, Size::Unread(plan), lines), agreed)
             .await;
     };
     // A start kept here to send again skips the stock read and what is
@@ -776,7 +778,7 @@ async fn sized_start(
     // lists it open, else makes a new start of the size named, asked.
     if reach.kept_server(app, &m.name).await? {
         return reach
-            .start(app, m, (region, yes, Size::Cores(cores)), agreed)
+            .start(app, m, (region, yes, Size::Cores(cores), lines), agreed)
             .await;
     }
     let here = match region {
@@ -790,7 +792,7 @@ async fn sized_start(
     let say = Say { quiet: false };
     if named_free {
         match reach
-            .start(app, m, (region, yes, Size::Cores(cores)), agreed)
+            .start(app, m, (region, yes, Size::Cores(cores), lines), agreed)
             .await
         {
             // Out of stock though listed free: said, then the next.
@@ -813,7 +815,12 @@ async fn sized_start(
             other_region = r
         ));
         match reach
-            .start(app, m, (Region::Asked(r), false, Size::Cores(c)), agreed)
+            .start(
+                app,
+                m,
+                (Region::Asked(r), false, Size::Cores(c), lines),
+                agreed,
+            )
             .await
         {
             // Declined, or a size the account does not start: the next.
@@ -1008,6 +1015,8 @@ mod tests {
         answers_yes: RefCell<Vec<bool>>,
         /// The size and region of each start, in turn.
         sizes: RefCell<Vec<(Option<u16>, String)>>,
+        /// The lines each start was given with their prices, in turn.
+        priced_with: RefCell<Vec<Vec<(LineKind, f64)>>>,
         /// Where the lines asked are kept.
         store: PathBuf,
         /// Whether the hourly catalogue offers the lines' plans.
@@ -1040,6 +1049,7 @@ mod tests {
                 out_of_stock: RefCell::new(Vec::new()),
                 answers_yes: RefCell::new(Vec::new()),
                 sizes: RefCell::new(Vec::new()),
+                priced_with: RefCell::new(Vec::new()),
                 store: dir.path().join("worker_line_starts.json"),
                 plans_offered: true,
                 line_asked: RefCell::new(Vec::new()),
@@ -1137,10 +1147,11 @@ mod tests {
             &self,
             _: &App,
             _: &Manifest,
-            (region, yes, size): (Region<'_>, bool, Size<'_>),
+            (region, yes, size, lines): (Region<'_>, bool, Size<'_>, &[(LineKind, f64)]),
             agreed: impl FnOnce() -> Result<(), CliError>,
         ) -> Result<String, CliError> {
             self.calls.borrow_mut().push("start");
+            self.priced_with.borrow_mut().push(lines.to_vec());
             let region = match region {
                 Region::Asked(r) | Region::Else(r) => r.to_owned(),
             };
@@ -1316,6 +1327,47 @@ mod tests {
             "erpc.toml said account = true as the start was sent"
         );
         assert!(fake.kept_there());
+    }
+
+    /// The server's question, and what is refused for credit, take in the
+    /// lines started after it: those asked, and one an earlier run left
+    /// owed, whatever size of server is asked.
+    #[tokio::test]
+    async fn a_server_is_priced_with_the_lines_started_after_it() {
+        let grpc = |at: Where| Where {
+            lines: vec![(LineKind::Grpc, None)],
+            ..at
+        };
+        let with_line = vec![(LineKind::Grpc, 12.5)];
+        // A new environment.
+        let dir = tempfile::tempdir().expect("a directory");
+        let fake = Fake::new(&dir, TOML);
+        go(&fake, &grpc(new_server_at(None)), true, (false, true))
+            .await
+            .expect("started");
+        assert_eq!(*fake.priced_with.borrow(), [with_line.clone()]);
+        // At the size `--plan` names, then at the one offered in its place.
+        let dir = tempfile::tempdir().expect("a directory");
+        let mut fake = Fake::new(&dir, TOML);
+        fake.plan_cores = Some(2);
+        fake.free = Some(vec![(2, "amsterdam"), (4, "amsterdam")]);
+        *fake.out_of_stock.borrow_mut() = vec![true];
+        go(&fake, &grpc(planned("amsterdam")), false, (false, true))
+            .await
+            .expect("started");
+        assert_eq!(
+            *fake.priced_with.borrow(),
+            [with_line.clone(), with_line.clone()]
+        );
+        // A run again, the line owed from the one that stopped.
+        let dir = tempfile::tempdir().expect("a directory");
+        let mut fake = Fake::new(&dir, &format!("{TOML}\n[env.prod]\naccount = true\n"));
+        fake.record = Some(empty_record());
+        fake.owe(LineKind::Grpc);
+        go(&fake, &Where::default(), false, (false, true))
+            .await
+            .expect("started");
+        assert_eq!(*fake.priced_with.borrow(), [with_line]);
     }
 
     fn planned(region: &str) -> Where {

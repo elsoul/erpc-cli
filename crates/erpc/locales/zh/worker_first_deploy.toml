@@ -3,7 +3,7 @@
 
 question = "在你的 ERPC 账户中用一台新 ERPC Worker 运行 {app}（环境 {env}）？"
 note = "正在你的 ERPC 账户中用一台新 ERPC Worker 运行 {app}（环境 {env}）："
-then = "确认后，erpc.toml 会将环境 {env} 保存在 ERPC 账户中（`account = true`），\nerpc 会等待服务器就绪，首次登录前再次确认，然后部署。"
+then = "之后 erpc.toml 会将环境 {env} 保存在 ERPC 账户中（`account = true`），\nerpc 会等待服务器就绪，首次登录前在此终端确认，然后部署。"
 new_option = "在你的 ERPC 账户中新开通一台按小时计费的 ERPC Worker（最便宜的规格，靠近 {region}），先显示价格"
 as_before = "环境 {env} 仍像以前一样保存在 erpc.toml 中，而不保存在 ERPC 账户中：{why}"
 why_lines = "部署保存在 ERPC 账户中的环境时，暂不开通 UDP Forwarding 线路，也暂不接受 --forget-line"

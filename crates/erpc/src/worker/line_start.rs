@@ -589,6 +589,15 @@ impl Owing {
             .collect()
     }
 
+    /// The lines asked before the server is bought, each with its plan's
+    /// price of one hour, in cents.
+    pub(crate) fn prices(&self) -> Vec<(LineKind, f64)> {
+        self.asked
+            .iter()
+            .map(|(kind, plan, _)| (*kind, plan.cents))
+            .collect()
+    }
+
     /// Refuses, before a server is bought, a start of a line kept here
     /// under a key for the app `name` and the environment: one kept from an
     /// earlier environment, or server, of those names, whose outcome is not
