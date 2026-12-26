@@ -1345,7 +1345,10 @@ mod tests {
         go(&fake, &grpc(new_server_at(None)), true, (false, true))
             .await
             .expect("started");
-        assert_eq!(*fake.priced_with.borrow(), [with_line.clone()]);
+        assert_eq!(
+            *fake.priced_with.borrow(),
+            core::slice::from_ref(&with_line)
+        );
         // At the size `--plan` names, then at the one offered in its place.
         let dir = tempfile::tempdir().expect("a directory");
         let mut fake = Fake::new(&dir, TOML);
