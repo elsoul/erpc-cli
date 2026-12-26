@@ -45,6 +45,6 @@
 "storage buy --annual" = "毎月ではなく、1 年分をまとめて支払う"
 "storage buy --region" = "ファイルの既定の保存先になるリージョン"
 "storage buy --yes" = "確認せずに購入する"
-"storage resize" = "プランの容量を変える。変えられるのはカードで支払っているプランだけ"
+"storage resize" = "プランの容量を変更する。変更できるのはカードで支払っているプランだけ"
 "storage resize <gb>" = "新しい容量（GB）。5、10、15 … と 5000 まで"
-"storage resize --yes" = "確認せずに変える"
+"storage resize --yes" = "確認せずに変更する"

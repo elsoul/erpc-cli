@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 # SPDX-License-Identifier: Apache-2.0
 
-"config" = "Читать и менять ~/.erpc/config.toml (только открытые настройки)"
+"config" = "Читать и менять ~/.erpc/config.toml (только несекретные настройки)"
 "config get" = "Показать одну настройку, а без ключа — все"
 "config get <key>" = "Какую настройку показать"
 "config set" = "Изменить настройку, проверив значение"

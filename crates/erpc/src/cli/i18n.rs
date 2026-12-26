@@ -421,8 +421,10 @@ impl Words {
         let mut c = std::mem::take(command)
             .help_template(template)
             .subcommand_help_heading(self.commands.clone());
+        // The tree's own name where the path is empty: a chain's tree
+        // (`crate::node::tree`) is not `erpc`, and keeps its own about.
         let about_key = if name.is_empty() {
-            "erpc".to_owned()
+            c.get_name().to_owned()
         } else {
             name.clone()
         };

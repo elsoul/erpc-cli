@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 # SPDX-License-Identifier: Apache-2.0
 
-"logout" = "Выйти и удалить сохранённый сеанс"
-"logout --store" = "Удалить сеанс из этого хранилища, а не из выбранного в `erpc login`"
+"logout" = "Выйти и удалить сохранённую сессию"
+"logout --store" = "Удалить сессию из этого хранилища, а не из выбранного в `erpc login`"
