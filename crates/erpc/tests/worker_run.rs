@@ -6,11 +6,13 @@
 #![cfg(unix)]
 #![allow(clippy::expect_used)]
 
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 /// An app named `bot` whose binary is the shell script `script`; it is
@@ -82,6 +84,21 @@ fn ended(erpc: &mut Child) -> ExitStatus {
     panic!("erpc did not end");
 }
 
+/// Hears erpc, whose standard error is piped, say that it waits for the app
+/// and that asking again kills it.
+fn waiting(erpc: &mut Child) -> Receiver<()> {
+    let stderr = BufReader::new(erpc.stderr.take().expect("stderr"));
+    let (says, said) = channel();
+    std::thread::spawn(move || {
+        for line in stderr.lines().map_while(Result::ok) {
+            if line.contains("for the app to stop") {
+                let _ = says.send(());
+            }
+        }
+    });
+    said
+}
+
 /// The app's process, killed when the test is over whatever became of it.
 struct App(String);
 
@@ -126,16 +143,8 @@ fn an_app_that_does_not_stop_is_killed_when_erpc_is_asked_again() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("erpc");
+    let said = waiting(&mut erpc);
     let app = App(line_of(&dir.path().join("pid")));
-    let stderr = BufReader::new(erpc.stderr.take().expect("stderr"));
-    let (says, said) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in stderr.lines().map_while(Result::ok) {
-            if line.contains("for the app to stop") {
-                let _ = says.send(());
-            }
-        }
-    });
     let pid = erpc.id().to_string();
     assert!(kill("TERM", &pid));
     assert!(
@@ -148,17 +157,96 @@ fn an_app_that_does_not_stop_is_killed_when_erpc_is_asked_again() {
     assert!(!app.runs());
 }
 
-/// What answers on the app's port may be another program: an app that
-/// could not listen there was called healthy on that program's word.
+/// A terminal that closes sends SIGHUP twice, from its shell and from the
+/// system. The second was taken for a person asking again, and the app was
+/// killed while it wound down.
 #[test]
-fn a_check_refuses_a_port_another_program_answers_on() {
-    let other = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = other.local_addr().expect("its address").port();
+fn a_further_sighup_leaves_the_app_its_time_to_wind_down() {
+    let dir = app(
+        "trap 'echo HUP > asked; sleep 2; echo done > wound_down; exit 0' HUP\n\
+         echo $$ > pid\n\
+         while :; do sleep 0.05; done",
+        "",
+    );
+    let mut erpc = erpc_run(dir.path(), &[])
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("erpc");
+    let said = waiting(&mut erpc);
+    let _app = App(line_of(&dir.path().join("pid")));
+    let pid = erpc.id().to_string();
+    assert!(kill("HUP", &pid));
+    // The app has it from erpc, which has thus taken the first.
+    line_of(&dir.path().join("asked"));
+    assert!(kill("HUP", &pid));
+    // And one from a shell that took its time to leave.
+    assert!(said.recv_timeout(Duration::from_secs(10)).is_ok());
+    assert!(kill("HUP", &pid));
+    assert_eq!(ended(&mut erpc).signal(), Some(1));
+    assert!(dir.path().join("wound_down").exists(), "it was killed");
+}
+
+/// `erpc worker run --check && next`: a check that is asked to stop while
+/// the app winds down has found nothing out, however long the app stays up
+/// or whatever its health URL answers. It said healthy, with exit status 0.
+fn a_check_asked_to_stop(script: &str, run: &str, signal: (&str, i32), meanwhile: impl FnOnce()) {
+    let dir = app(
+        &format!(
+            "trap 'echo {0} > asked; {script}; echo done > wound_down; exit 0' {0}\n\
+             echo $$ > pid\n\
+             while :; do sleep 0.05; done",
+            signal.0
+        ),
+        run,
+    );
+    let mut erpc = erpc_run(dir.path(), &["--check"]).spawn().expect("erpc");
+    let _app = App(line_of(&dir.path().join("pid")));
+    assert!(kill(signal.0, &erpc.id().to_string()));
+    line_of(&dir.path().join("asked"));
+    meanwhile();
+    let status = ended(&mut erpc);
+    assert_eq!(status.signal(), Some(signal.1), "{status}");
+    assert!(dir.path().join("wound_down").exists(), "it was killed");
+}
+
+#[test]
+fn a_check_asked_to_stop_does_not_count_the_time_the_app_winds_down() {
+    // Without a health URL an app that is up for 5 seconds is healthy.
+    a_check_asked_to_stop("sleep 6", "", ("INT", 2), || {});
+}
+
+#[test]
+fn a_check_asked_to_stop_does_not_ask_the_health_url_any_more() {
+    let at = TcpListener::bind("127.0.0.1:0")
+        .and_then(|free| free.local_addr())
+        .expect("a free port");
+    let port = at.port();
+    let run =
+        format!("health = {{ http = \"http://127.0.0.1:{port}/healthz\", timeout_secs = 20 }}");
+    a_check_asked_to_stop("sleep 2", &run, ("TERM", 15), || {
+        healthy_on(at);
+    });
+}
+
+/// Answers every request on `at` as a healthy app does, and says where that
+/// is when the system picks the port.
+fn healthy_on(at: SocketAddr) -> SocketAddr {
+    let listener = TcpListener::bind(at).expect("the port");
+    let at = listener.local_addr().expect("its address");
     std::thread::spawn(move || {
-        for stream in other.incoming() {
-            let _ = stream.and_then(|mut s| s.write_all(b"HTTP/1.0 200 OK\r\n\r\n"));
+        for mut stream in listener.incoming().map_while(Result::ok) {
+            let _ = stream.read(&mut [0; 512]);
+            let _ = stream.write_all(b"HTTP/1.0 200 OK\r\n\r\n");
         }
     });
+    at
+}
+
+/// What answers on the app's port may be another program, whose word was
+/// taken for the health of an app that had failed to listen there.
+#[test]
+fn a_check_refuses_a_port_another_program_answers_on() {
+    let port = healthy_on(SocketAddr::from(([127, 0, 0, 1], 0))).port();
     let dir = app(
         "echo $$ > pid\nsleep 5\nexit 1",
         &format!("health = {{ http = \"http://127.0.0.1:{port}/healthz\", timeout_secs = 5 }}"),

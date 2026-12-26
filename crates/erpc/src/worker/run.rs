@@ -25,7 +25,8 @@
 //! them for the next run. Ctrl-C is taken for that from before the first
 //! line is asked for until the last is ended ([`Hold`]): one that comes
 //! while a line is being bought waits for the purchase to be on record,
-//! and the line is then ended with the rest.
+//! and the line is then ended with the rest. A further one, while the app
+//! stops, kills the app and not erpc, which has the lines to end.
 
 use std::io::Write as _;
 use std::net::Ipv4Addr;
@@ -41,10 +42,10 @@ use zeroize::Zeroizing;
 
 use crate::account::commands::Outcome;
 use crate::cli::error::{CliError, Code};
-use crate::cli::interrupt::{Asked, Hold};
+use crate::cli::interrupt::{Claim, Hold};
 use crate::node::common::Say;
 use crate::worker::deploy::said_in;
-use crate::worker::running::Running;
+use crate::worker::running::{Running, unless_ending};
 use crate::worker::secrets;
 use crate::worker::vps::{self, Api, LineTarget};
 use crate::worker::{Dir, load};
@@ -72,17 +73,19 @@ fn failed(message: impl Into<String>) -> CliError {
 
 /// `erpc worker run` and `erpc worker run --check`.
 pub(crate) async fn run(json: bool, dir: &Dir, check: bool, lines: &Lines) -> Outcome {
-    match start_and_watch(json, dir, check, lines).await {
+    match start_and_watch(json, dir, check, lines, Api::open).await {
         Ok(outcome) => outcome,
         Err(e) => e.into(),
     }
 }
 
+/// `account` opens the session with user-api, for a run that holds lines.
 async fn start_and_watch(
     json: bool,
     dir: &Dir,
     check: bool,
     lines: &Lines,
+    account: impl AsyncFnOnce() -> Result<Api, CliError>,
 ) -> Result<Outcome, CliError> {
     let say = Say { quiet: json };
     let (path, m) = load(dir)?;
@@ -141,23 +144,27 @@ async fn start_and_watch(
         None
     };
     let Some(ip) = lines.ip.filter(|_| !lines.kinds.is_empty()) else {
-        let app = spawn(json, &m, &bin, command, key, &say)?;
+        let app = spawn(json, &m, &bin, command, key, &say).await?;
         if check {
             return Ok(check_and_stop(json, &m, app, None).await);
         }
         return watch(&m, app, &say, None, &dir.scope()).await;
     };
-    let api = Api::open().await?;
+    let api = account().await?;
     // From here until the lines are let go, Ctrl-C stops the run and not
-    // erpc, whatever erpc is in the middle of.
+    // erpc, whatever erpc is in the middle of. Nor does a further one end
+    // erpc, which would leave them charged: it kills an app that is slow to
+    // stop ([`Running::stop`]), and is a no to the question whether to end a
+    // line.
     let mut interrupt = Hold::new();
+    let _kept = Claim::new();
     let mut held = Vec::new();
     let ran = match take_lines(&api, lines, ip, &mut held, &say, &mut interrupt).await {
         Ok(()) => {
             for line in &held {
                 command.env(line.kind.setting(), &line.endpoint);
             }
-            match spawn(json, &m, &bin, command, key, &say) {
+            match spawn(json, &m, &bin, command, key, &say).await {
                 Ok(app) if check => Ok(check_and_stop(json, &m, app, Some(&mut interrupt)).await),
                 Ok(app) => watch(&m, app, &say, Some(&mut interrupt), &dir.scope()).await,
                 Err(e) => Err(e),
@@ -404,9 +411,12 @@ async fn let_go(api: &Api, held: &[Line], keep: bool, ip: Ipv4Addr, dir_scope: &
     }
 }
 
-/// Refuses a run while another program listens on the port the app is to
-/// have: the app could not listen there, and the health check would take
-/// the other program's answer for the app's.
+/// Refuses a run while another program answers on the port the app is to
+/// have: the health check would take that program's answer for the app's.
+/// Mostly the app could not listen there. It may be able to, as on macOS
+/// beside a program that listens on every address (`0.0.0.0`, `[::]`), and
+/// is refused all the same: until it listens, or when it fails to, the
+/// answer is the other program's, and nothing in it says so.
 fn port_free(m: &Manifest) -> Result<(), CliError> {
     let health = m.run.health.as_ref().and_then(|h| h.http.clone());
     let own = m.run.port.map(|port| format!("http://127.0.0.1:{port}/"));
@@ -426,8 +436,9 @@ fn port_free(m: &Manifest) -> Result<(), CliError> {
         .hint(t!("worker_run.port_taken_hint", who)))
 }
 
-/// Starts the app and hands it its key.
-fn spawn(
+/// Starts the app and hands it its key. An app that could not be started,
+/// or did not take its key, because erpc is ending is nothing to report.
+async fn spawn(
     json: bool,
     m: &Manifest,
     bin: &Path,
@@ -446,10 +457,14 @@ fn spawn(
         // stdout is erpc's result; the app's output goes beside erpc's progress.
         command.stdout(Stdio::from(std::io::stderr()));
     }
-    let app = Running::start(&mut command).map_err(|e| {
-        let bin = bin.display();
-        failed(t!("worker_run.could_not_start", bin, error = e))
-    })?;
+    let app = match Running::start(&mut command) {
+        Ok(app) => app,
+        Err(e) => {
+            unless_ending().await;
+            let bin = bin.display();
+            return Err(failed(t!("worker_run.could_not_start", bin, error = e)));
+        }
+    };
     if let Some(key) = key {
         let handed = app
             .stdin()
@@ -460,7 +475,7 @@ fn spawn(
             });
         drop(key);
         if let Err(e) = handed {
-            app.kill();
+            app.done().await;
             return Err(e);
         }
     }
@@ -553,7 +568,7 @@ async fn watch(
         }
         tokio::select! {
             () = &mut ctrl_c => {
-                app.stop(Asked::Interrupt).await;
+                app.stop().await;
                 return Ok(stopped(m, dir_scope));
             }
             () = tokio::time::sleep(Duration::from_millis(500)) => {}
@@ -617,7 +632,7 @@ async fn check_and_stop(
             () = tokio::time::sleep(Duration::from_millis(250)) => {}
         }
     };
-    app.kill();
+    app.done().await;
     let after = started.elapsed();
     if json {
         crate::print_json(&json!({
@@ -652,6 +667,10 @@ async fn check_and_stop(
         }
     }
 }
+
+#[cfg(test)]
+#[cfg(unix)]
+pub(crate) use tests::with_a_line;
 
 #[cfg(test)]
 mod tests {
@@ -712,7 +731,8 @@ mod tests {
             );
             std::fs::write(home.path().join("erpc.toml"), text).expect("erpc.toml");
             // Refused before anything is built, started or waited for.
-            let refused = super::start_and_watch(true, &dir, true, &lines).now_or_never();
+            let refused =
+                super::start_and_watch(true, &dir, true, &lines, super::Api::open).now_or_never();
             let e = refused.expect("refused at once").expect_err("missing");
             assert!(e.message.contains("bot"), "{}", e.message);
             e.hint.expect("a hint")
@@ -765,6 +785,45 @@ mod tests {
             let _ = pressed.await;
         });
         (press, interrupt)
+    }
+
+    /// `erpc worker run --grpc` in `dir`, on an hourly line the account has
+    /// already (77), of an app that ignores Ctrl-C and SIGTERM and says which
+    /// process it is in the file `pid`. For a child of the tests of
+    /// [`crate::cli::interrupt`], which are sent signals.
+    #[cfg(unix)]
+    pub(crate) async fn with_a_line(dir: &std::path::Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let bin = dir.join("target/release/bot");
+        std::fs::create_dir_all(bin.parent().expect("a parent")).expect("target/release");
+        let script = "#!/bin/sh\ntrap '' INT TERM\necho $$ > pid\nwhile :; do sleep 0.05; done\n";
+        std::fs::write(&bin, script).expect("the app");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("its mode");
+        std::fs::write(
+            dir.join("erpc.toml"),
+            "name = \"bot\"\nchain = \"solana\"\n[build]\ncommand = [\"true\"]\n",
+        )
+        .expect("erpc.toml");
+        let ip = std::net::Ipv4Addr::new(203, 0, 113, 7);
+        let stub = crate::worker::vps::stub::Stub::serve(move |_| {
+            // Built, not written out: the endpoint gate reads literals.
+            let endpoint = ["https", "grpc.example.net"].join("://");
+            let line = serde_json::json!({ "id": 77, "status": "active",
+                "whiteListIp": ip.to_string(), "endpoint": endpoint });
+            let charged = serde_json::json!({ "productType": "grpc", "userProductId": 77 });
+            let reply = serde_json::json!({
+                "data": [line], "message": { "hourlyResources": [charged] } });
+            (200, reply)
+        })
+        .await;
+        let lines = super::Lines {
+            kinds: vec![(LineKind::Grpc, None)],
+            ip: Some(ip),
+            keep: false,
+        };
+        let dir = crate::worker::Dir::at(dir);
+        let ran = super::start_and_watch(false, &dir, false, &lines, async || Ok(stub.api())).await;
+        assert!(ran.is_ok(), "{:?}", ran.err().map(|e| e.message));
     }
 
     /// What left a line charged with nothing said: Ctrl-C while the line
@@ -1042,6 +1101,7 @@ mod tests {
                 ip: None,
                 keep: false,
             },
+            super::Api::open,
         )
         .await
         .expect_err("refused locally");

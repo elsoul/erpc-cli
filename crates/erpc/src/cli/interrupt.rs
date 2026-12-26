@@ -33,7 +33,9 @@
 //! turn the terminal's echo back on where a passphrase prompt holds it off
 //! ([`crate::cli::echo::restore`]), and stop the app `erpc worker run`
 //! started ([`crate::worker::running`]): a signal passes on to it and waits
-//! for it to end, a panic kills it.
+//! for it to end, a panic kills it. A Ctrl-C while that run holds hourly lines
+//! goes to the run, which stops the app and ends the lines ([`Hold`],
+//! [`Claim`]).
 
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -146,7 +148,7 @@ pub async fn ctrl_c() {
 /// default, and erpc then ends in the middle with the lines still charged.
 ///
 /// It keeps one Ctrl-C. A second one, once the first has come, ends erpc
-/// as it would without a hold.
+/// as it would without a hold, unless there is a [`Claim`] beside it.
 pub struct Hold {
     wait: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
     came: bool,
@@ -195,10 +197,13 @@ impl Default for Hold {
 }
 
 /// One wait on [`ctrl_c`], counted in [`CLAIMS`] for as long as it lives.
-struct Claim;
+///
+/// On its own it keeps Ctrl-C from ending erpc: one that comes while nothing
+/// waits on [`ctrl_c`] is dropped.
+pub(crate) struct Claim;
 
 impl Claim {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         CLAIMS.fetch_add(1, Ordering::SeqCst);
         Self
     }
@@ -231,7 +236,10 @@ async fn leave(signals: &mut Signals, asked: Asked, grace: Duration) {
     // From here no rotation starts, and no app. One that runs is asked to
     // stop now, and waited for once the session is saved.
     let leaving = Leaving::start();
-    let app = running::ending().map(|app| (app.pass_on(asked), app));
+    let app = running::ending();
+    if let Some(app) = &app {
+        app.ask(asked);
+    }
     if leaving.rotating() {
         say(
             "erpc: saving the refreshed session before leaving (ask again to leave now; the next command saves it)",
@@ -258,11 +266,12 @@ async fn leave(signals: &mut Signals, asked: Asked, grace: Duration) {
             }
         }
     }
-    if let Some((passed, app)) = app {
-        tokio::select! {
-            () = app.finish(passed) => {}
-            _ = signals.next() => app.kill(),
-        }
+    if let Some(app) = app {
+        app.finish(async || match signals.next().await {
+            Some(asked) => asked,
+            None => core::future::pending().await,
+        })
+        .await;
     }
     // Ending by the signal runs no destructors: the signer files a command
     // has on disk go first, a command the assistant is running is stopped
@@ -575,6 +584,11 @@ mod tests {
                     });
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     println!("ready");
+                }
+                "a run with a line" => {
+                    crate::worker::run::with_a_line(&dir).await;
+                    // On the pipe of what the run says, so after it.
+                    eprintln!("run over");
                 }
                 "hold" => {
                     // A run that has bought a line and is in the middle of
@@ -1099,6 +1113,36 @@ mod tests {
         // The hold keeps one: the next ends erpc, by the signal.
         child.signal("INT");
         assert_eq!(child.ended().signal(), Some(SIGINT));
+    }
+
+    /// What left an hourly line charged with nothing said: erpc says that
+    /// asking again kills an app that does not stop, and the Ctrl-C that did
+    /// ended erpc as well, before it came to the line. Nor does one that
+    /// comes before erpc has said so, and that one leaves the app its time.
+    #[test]
+    fn a_second_ctrl_c_kills_the_app_of_a_run_and_leaves_erpc_to_end_its_line() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut child = Child::spawn(&Setup::new("a run with a line", dir.path()));
+        child.expect("running; Ctrl-C stops it");
+        let until = Instant::now() + Duration::from_secs(10);
+        while !dir.path().join("pid").exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let app = command_of(dir.path());
+        child.signal("INT");
+        std::thread::sleep(Duration::from_millis(200));
+        child.signal("INT");
+        child.expect("ask again to kill it");
+        assert!(alive(&app), "the app has its time");
+        child.signal("INT");
+        // Nobody is there to say yes to its end, which is said.
+        child.expect("line 77 was not ended");
+        child.expect("run over");
+        assert!(!alive(&app), "killed");
+        assert!(child.running_after(Duration::ZERO));
+        child.signal("KILL");
+        assert_eq!(child.ended().signal(), Some(SIGKILL));
     }
 
     #[test]
