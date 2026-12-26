@@ -14,6 +14,9 @@ running = "running; Ctrl-C stops it"
 healthy = "healthy; Ctrl-C stops it"
 stopped = "{name} stopped"
 ended = "{name} ended: {status}"
+stopping = "waiting up to {secs} s for the app to stop; ask again to kill it"
+port_taken = "port {port} is taken: another program on this machine listens there, so {name} was not started"
+port_taken_hint = "`{who}` names it: stop it, or give this app another port in erpc.toml (run.health, run.port, and API_PORT in [vars] for an app made from a template)"
 
 [build]
 empty = "build.command is empty"

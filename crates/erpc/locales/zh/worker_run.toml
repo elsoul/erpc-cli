@@ -14,6 +14,9 @@ running = "运行中；按 Ctrl-C 停止"
 healthy = "状态健康；按 Ctrl-C 停止"
 stopped = "{name} 已停止"
 ended = "{name} 已退出：{status}"
+stopping = "正在等待应用停止，最多 {secs} 秒；再次停止会强制结束它"
+port_taken = "端口 {port} 已被占用：本机的另一个程序正在使用它，因此没有启动 {name}"
+port_taken_hint = "`{who}` 可查出该程序：停止它，或在 erpc.toml 中为此应用设置其他端口（run.health 和 run.port；由模板创建的应用还有 [vars] 中的 API_PORT）"
 
 [build]
 empty = "build.command 为空"

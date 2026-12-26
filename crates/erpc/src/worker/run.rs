@@ -30,20 +30,21 @@
 use std::io::Write as _;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use erpc_core::i18n::Lang;
 use erpc_worker::manifest::{Line, LineKind, Manifest};
-use erpc_worker::server::probe;
+use erpc_worker::server::{listened_on, probe};
 use serde_json::json;
 use zeroize::Zeroizing;
 
 use crate::account::commands::Outcome;
 use crate::cli::error::{CliError, Code};
-use crate::cli::interrupt::Hold;
+use crate::cli::interrupt::{Asked, Hold};
 use crate::node::common::Say;
 use crate::worker::deploy::said_in;
+use crate::worker::running::Running;
 use crate::worker::secrets;
 use crate::worker::vps::{self, Api, LineTarget};
 use crate::worker::{Dir, load};
@@ -54,10 +55,6 @@ const PASSED: [&str; 7] = ["PATH", "HOME", "TERM", "LANG", "LC_ALL", "TZ", "TMPD
 
 /// How long a start without a health URL must stay up to count as healthy.
 const SETTLE: Duration = Duration::from_secs(5);
-
-/// How long the app is given to stop on its own after Ctrl-C, before it is
-/// killed.
-const STOP_GRACE: Duration = Duration::from_secs(10);
 
 /// The data lines a run was asked for.
 pub(crate) struct Lines {
@@ -107,6 +104,7 @@ async fn start_and_watch(
     }
     // What is kept in the keystore is opened now, not after the build.
     secrets::ready_for(&m).map_err(failed)?;
+    port_free(&m)?;
     let bin = build(&m, &root, &say)?;
     let mut command = Command::new(&bin);
     command
@@ -143,11 +141,11 @@ async fn start_and_watch(
         None
     };
     let Some(ip) = lines.ip.filter(|_| !lines.kinds.is_empty()) else {
-        let child = spawn(json, &m, &bin, command, key, &say)?;
+        let app = spawn(json, &m, &bin, command, key, &say)?;
         if check {
-            return Ok(check_and_stop(json, &m, child, None).await);
+            return Ok(check_and_stop(json, &m, app, None).await);
         }
-        return watch(&m, child, &say, None, &dir.scope()).await;
+        return watch(&m, app, &say, None, &dir.scope()).await;
     };
     let api = Api::open().await?;
     // From here until the lines are let go, Ctrl-C stops the run and not
@@ -160,10 +158,8 @@ async fn start_and_watch(
                 command.env(line.kind.setting(), &line.endpoint);
             }
             match spawn(json, &m, &bin, command, key, &say) {
-                Ok(child) if check => {
-                    Ok(check_and_stop(json, &m, child, Some(&mut interrupt)).await)
-                }
-                Ok(child) => watch(&m, child, &say, Some(&mut interrupt), &dir.scope()).await,
+                Ok(app) if check => Ok(check_and_stop(json, &m, app, Some(&mut interrupt)).await),
+                Ok(app) => watch(&m, app, &say, Some(&mut interrupt), &dir.scope()).await,
                 Err(e) => Err(e),
             }
         }
@@ -408,6 +404,28 @@ async fn let_go(api: &Api, held: &[Line], keep: bool, ip: Ipv4Addr, dir_scope: &
     }
 }
 
+/// Refuses a run while another program listens on the port the app is to
+/// have: the app could not listen there, and the health check would take
+/// the other program's answer for the app's.
+fn port_free(m: &Manifest) -> Result<(), CliError> {
+    let health = m.run.health.as_ref().and_then(|h| h.http.clone());
+    let own = m.run.port.map(|port| format!("http://127.0.0.1:{port}/"));
+    let taken = [health, own]
+        .into_iter()
+        .flatten()
+        .find_map(|url| listened_on(&url));
+    let Some(port) = taken else {
+        return Ok(());
+    };
+    let who = if cfg!(windows) {
+        format!("netstat -ano | findstr :{port}")
+    } else {
+        format!("lsof -nP -iTCP:{port} -sTCP:LISTEN")
+    };
+    Err(failed(t!("worker_run.port_taken", name = m.name, port))
+        .hint(t!("worker_run.port_taken_hint", who)))
+}
+
 /// Starts the app and hands it its key.
 fn spawn(
     json: bool,
@@ -416,7 +434,9 @@ fn spawn(
     mut command: Command,
     key: Option<Zeroizing<[u8; 64]>>,
     say: &Say,
-) -> Result<Child, CliError> {
+) -> Result<Running, CliError> {
+    // Again: a build, or a wait for a line, may have taken a while.
+    port_free(m)?;
     command.stdin(if key.is_some() {
         Stdio::piped()
     } else {
@@ -426,14 +446,13 @@ fn spawn(
         // stdout is erpc's result; the app's output goes beside erpc's progress.
         command.stdout(Stdio::from(std::io::stderr()));
     }
-    let mut child = command.spawn().map_err(|e| {
+    let app = Running::start(&mut command).map_err(|e| {
         let bin = bin.display();
         failed(t!("worker_run.could_not_start", bin, error = e))
     })?;
     if let Some(key) = key {
-        let handed = child
-            .stdin
-            .take()
+        let handed = app
+            .stdin()
             .ok_or_else(|| failed(t!("worker_run.no_stdin")))
             .and_then(|mut pipe| {
                 pipe.write_all(&key[..])
@@ -441,37 +460,23 @@ fn spawn(
             });
         drop(key);
         if let Err(e) = handed {
-            let _ = child.kill();
-            let _ = child.wait();
+            app.kill();
             return Err(e);
         }
     }
-    say.line(&t!("worker_run.started", name = m.name, pid = child.id()));
-    Ok(child)
+    say.line(&t!("worker_run.started", name = m.name, pid = app.id()));
+    Ok(app)
 }
 
-/// Resolves on Ctrl-C when lines are held (erpc then stays to end them;
-/// the app, in the same process group, has the signal too), at once when
-/// it came before the app was started. Without lines, never: Ctrl-C then
-/// ends erpc with the app, as it always has.
+/// Resolves on Ctrl-C when lines are held (erpc then stays to end them),
+/// at once when it came before the app was started. Without lines, never:
+/// Ctrl-C then ends erpc, which stops the app first
+/// ([`crate::cli::interrupt`]).
 async fn stopped_by_ctrl_c(interrupt: Option<&mut Hold>) {
     match interrupt {
         Some(interrupt) => interrupt.wait().await,
         None => core::future::pending::<()>().await,
     }
-}
-
-/// Gives the app [`STOP_GRACE`] to end on its own, then kills it.
-async fn stop(child: &mut Child) {
-    let started = Instant::now();
-    while started.elapsed() < STOP_GRACE {
-        if let Ok(Some(_)) = child.try_wait() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 /// Builds the app for this machine and returns its binary.
@@ -520,7 +525,7 @@ fn build(m: &Manifest, root: &Path, say: &Say) -> Result<PathBuf, CliError> {
 /// when it is healthy.
 async fn watch(
     m: &Manifest,
-    mut child: Child,
+    app: Running,
     say: &Say,
     interrupt: Option<&mut Hold>,
     dir_scope: &str,
@@ -532,20 +537,23 @@ async fn watch(
     }
     let mut ctrl_c = std::pin::pin!(stopped_by_ctrl_c(interrupt));
     loop {
-        if let Some(status) = child.try_wait().map_err(|e| failed(e.to_string()))? {
+        // Asked before the app is looked at: an answer counts only while the
+        // app still runs.
+        let answered = !healthy && health.as_deref().is_some_and(probe);
+        if let Some(status) = app.ended().await.map_err(|e| failed(e.to_string()))? {
             return if status.success() {
                 Ok(stopped(m, dir_scope))
             } else {
                 Err(failed(t!("worker_run.ended", name = m.name, status)))
             };
         }
-        if !healthy && health.as_deref().is_some_and(probe) {
+        if answered {
             healthy = true;
             say.line(&t!("worker_run.healthy"));
         }
         tokio::select! {
             () = &mut ctrl_c => {
-                stop(&mut child).await;
+                app.stop(Asked::Interrupt).await;
                 return Ok(stopped(m, dir_scope));
             }
             () = tokio::time::sleep(Duration::from_millis(500)) => {}
@@ -572,7 +580,7 @@ fn stopped(m: &Manifest, dir_scope: &str) -> Outcome {
 async fn check_and_stop(
     json: bool,
     m: &Manifest,
-    mut child: Child,
+    app: Running,
     interrupt: Option<&mut Hold>,
 ) -> Outcome {
     // The reason is English in `--json` output, which scripts read.
@@ -587,13 +595,14 @@ async fn check_and_stop(
     let url = health.and_then(|h| h.http.as_deref());
     let mut ctrl_c = std::pin::pin!(stopped_by_ctrl_c(interrupt));
     let verdict = loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            break Err(said_in!(lang, t!("worker_run.check.ended", status)));
-        }
+        // Asked before the app is looked at, as in `watch`.
         let up = match url {
             Some(url) => probe(url),
             None => started.elapsed() >= SETTLE,
         };
+        if let Ok(Some(status)) = app.ended().await {
+            break Err(said_in!(lang, t!("worker_run.check.ended", status)));
+        }
         if up {
             break Ok(());
         }
@@ -608,8 +617,7 @@ async fn check_and_stop(
             () = tokio::time::sleep(Duration::from_millis(250)) => {}
         }
     };
-    let _ = child.kill();
-    let _ = child.wait();
+    app.kill();
     let after = started.elapsed();
     if json {
         crate::print_json(&json!({

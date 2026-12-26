@@ -29,9 +29,11 @@
 //! Neither way out runs destructors, so both also wipe the Solana signer
 //! files a command has on disk ([`erpc_chain_solana::cli::wipe_live`]),
 //! stop a command the assistant is running, which would otherwise run on
-//! with nobody reading it ([`erpc_ai::commands::stop_live`], on Unix), and
+//! with nobody reading it ([`erpc_ai::commands::stop_live`], on Unix),
 //! turn the terminal's echo back on where a passphrase prompt holds it off
-//! ([`crate::cli::echo::restore`]).
+//! ([`crate::cli::echo::restore`]), and stop the app `erpc worker run`
+//! started ([`crate::worker::running`]): a signal passes on to it and waits
+//! for it to end, a panic kills it.
 
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -39,6 +41,8 @@ use std::time::Duration;
 
 use erpc_auth::session::Leaving;
 use tokio::sync::Notify;
+
+use crate::worker::running;
 
 /// How long a rotation's save is waited for once erpc is asked to stop.
 pub const SAVE_GRACE: Duration = Duration::from_secs(10);
@@ -78,6 +82,7 @@ fn park_on_panic(fatal: bool) {
     std::panic::set_hook(Box::new(move |info| {
         erpc_chain_solana::cli::wipe_live();
         erpc_ai::commands::stop_live();
+        running::kill_now();
         crate::cli::echo::restore();
         let _ = Leaving::start().park();
         previous(info);
@@ -223,8 +228,10 @@ async fn answer(mut signals: Signals, grace: Duration) {
 
 /// Ends the process as `asked` asked, once that loses no session.
 async fn leave(signals: &mut Signals, asked: Asked, grace: Duration) {
-    // From here no rotation starts.
+    // From here no rotation starts, and no app. One that runs is asked to
+    // stop now, and waited for once the session is saved.
     let leaving = Leaving::start();
+    let app = running::ending().map(|app| (app.pass_on(asked), app));
     if leaving.rotating() {
         say(
             "erpc: saving the refreshed session before leaving (ask again to leave now; the next command saves it)",
@@ -249,6 +256,12 @@ async fn leave(signals: &mut Signals, asked: Asked, grace: Duration) {
                     Err(e) => say(&format!("erpc: could not park the refreshed session: {e}")),
                 }
             }
+        }
+    }
+    if let Some((passed, app)) = app {
+        tokio::select! {
+            () = app.finish(passed) => {}
+            _ = signals.next() => app.kill(),
         }
     }
     // Ending by the signal runs no destructors: the signer files a command
@@ -283,7 +296,7 @@ fn end(_asked: Asked) -> ! {
 /// A request to stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(unix), allow(dead_code))]
-enum Asked {
+pub(crate) enum Asked {
     /// Ctrl-C.
     Interrupt,
     /// SIGTERM.
