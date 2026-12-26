@@ -56,7 +56,10 @@ ends_at = "结束时间"
 [start]
 title = "以按小时计费方式开通 {product}？在终止之前会一直计费。"
 price = "每小时 {hourly}（每天 {daily}），从 ERPC 积分扣除"
-lasts = "按全部服务运行时每小时 {rate} 计算，约可用 {hours} 小时"
+short = "不足一小时（全部服务运行时每小时 {rate}）"
+
+[start.lasts]
+other = "按全部服务运行时每小时 {rate} 计算，约可用 {n} 小时"
 
 [end]
 title = "终止 {product}？它将停止运行并停止计费；此操作无法撤销。"

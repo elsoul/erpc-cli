@@ -485,6 +485,16 @@ impl Agreed {
     }
 }
 
+/// A data line started after a server, as the server's question shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Priced {
+    pub(crate) kind: LineKind,
+    /// Its plan's price of one hour, in cents.
+    pub(crate) cents: f64,
+    /// Whether an earlier run left it owed, and this one does not name it.
+    pub(crate) left: bool,
+}
+
 /// Lines of a kind each, at their plans.
 pub(crate) type Planned = Vec<(LineKind, Plan)>;
 
@@ -587,6 +597,32 @@ impl Owing {
             .into_iter()
             .filter(|kind| self.asked.iter().any(|(a, ..)| a == kind) || self.kept.contains(kind))
             .collect()
+    }
+
+    /// The lines asked before the server is bought, each with its price.
+    pub(crate) fn prices(&self) -> Vec<Priced> {
+        self.asked
+            .iter()
+            .map(|(kind, plan, left)| Priced {
+                kind: *kind,
+                cents: plan.cents,
+                left: left.is_some(),
+            })
+            .collect()
+    }
+
+    /// Lets the lines an earlier run left owed go, and says so.
+    pub(crate) fn forget_left(&self) -> Result<(), CliError> {
+        for (kind, ..) in self.asked.iter().filter(|(.., left)| left.is_some()) {
+            drop_owed(&self.store, &self.pin, *kind)
+                .map_err(|error| failed(t!("worker_server.unkept", error)))?;
+            Say { quiet: false }.line(&t!(
+                "worker_first_deploy.line_forgotten",
+                kind = kind.label(),
+                flag = kind.flag()
+            ));
+        }
+        Ok(())
     }
 
     /// Refuses, before a server is bought, a start of a line kept here
@@ -1596,7 +1632,14 @@ fn answer_hint(
             start = start.unwrap_or_default(),
             scope
         ),
-        After::Gone => t!("worker_first_deploy.line_asked_again_hint", kind, scope),
+        After::Gone => {
+            let again = t!("worker_first_deploy.line_asked_again_hint", kind, scope);
+            if code == Some(&AccountCode::InsufficientCredit) {
+                format!("{}; {again}", crate::worker::server::add_credit())
+            } else {
+                again
+            }
+        }
         // The mark to send it again could not be kept: the next run does
         // not send it again.
         After::Again | After::Busy if unkept => {
@@ -2474,6 +2517,11 @@ mod tests {
             );
             let hint = e.hint.clone().unwrap_or_default();
             assert!(!hint.contains("buys no second line"), "{code}: {hint}");
+            assert_eq!(
+                hint.contains("/user/billing"),
+                code == "insufficient_credit",
+                "{code}: {hint}"
+            );
             // The next run asks again, and starts it under a new key.
             go(&fake, LineKind::Grpc, false).await.expect("started");
             assert_eq!(fake.asked.borrow().len(), 2, "{code}");

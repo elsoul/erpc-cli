@@ -57,7 +57,10 @@ ends_at = "終了予定"
 [start]
 title = "{product} を時間課金で開始しますか？終了するまで課金されます。"
 price = "1 時間あたり {hourly}（1 日 {daily}）、ERPC クレジットから支払い"
-lasts = "すべて稼働したまま 1 時間あたり {rate} の場合、約 {hours} 時間"
+short = "1 時間分に足りません（すべて稼働したまま 1 時間あたり {rate}）"
+
+[start.lasts]
+other = "すべて稼働したまま 1 時間あたり {rate} の場合、約 {n} 時間"
 
 [end]
 title = "{product} を終了しますか？停止し、課金も止まります。この操作は元に戻せません。"

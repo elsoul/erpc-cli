@@ -107,7 +107,7 @@ fn charge_of(rows: &[Value], id: &str, is_ours: impl Fn(&str) -> bool) -> Charge
 
 /// The account's credit as the snapshot's `message` gives it. Hours are
 /// said only while something is spent by the hour.
-fn credit_of(message: &Value) -> Option<Credit> {
+pub(crate) fn credit_of(message: &Value) -> Option<Credit> {
     let balance_cents = message["balance"]["balanceCents"].as_f64()?;
     let burn_cents = message["burnRateCentsPerHour"]
         .as_f64()

@@ -449,11 +449,6 @@ fn start_question(
     credit: &Credit,
 ) -> Confirmation {
     let burn_after = credit.burn_cents_per_hour + hourly_cents;
-    let hours = if burn_after > 0.0 {
-        credit.balance_cents / burn_after
-    } else {
-        0.0
-    };
     let mut lines = vec![(t!("confirm.label.product"), product.to_owned())];
     if let Some(start) = gpu {
         lines.extend(start.lines());
@@ -478,11 +473,7 @@ fn start_question(
     lines.push((t!("confirm.label.credit"), euros(credit.balance_cents)));
     lines.push((
         t!("confirm.label.lasts"),
-        t!(
-            "confirm.start.lasts",
-            hours = format!("{hours:.0}"),
-            rate = euros(burn_after)
-        ),
+        crate::confirm::lasts(credit.balance_cents, burn_after),
     ));
     Confirmation {
         title: match gpu {

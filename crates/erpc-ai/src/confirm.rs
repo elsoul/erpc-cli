@@ -17,6 +17,8 @@ use core::pin::Pin;
 
 use unicode_width::UnicodeWidthStr as _;
 
+use crate::i18n::{t, tn};
+
 /// What the person is asked: a title and lines of label and value, in the
 /// language of the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +46,37 @@ impl Confirmation {
             let _ = write!(out, "\n  {label}{}  {value}", " ".repeat(pad));
         }
         out
+    }
+}
+
+/// The whole hours `balance_cents` of credit covers at `burn_cents` an hour;
+/// `None` when it does not cover the first one.
+#[must_use]
+pub fn whole_hours(balance_cents: f64, burn_cents: f64) -> Option<u64> {
+    if balance_cents < burn_cents {
+        return None;
+    }
+    let hours = if burn_cents > 0.0 {
+        balance_cents / burn_cents
+    } else {
+        0.0
+    };
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "not negative, and a cast of a larger one gives the largest"
+    )]
+    let hours = hours as u64;
+    Some(hours)
+}
+
+/// How long `balance_cents` of credit lasts at `burn_cents` an hour, for the
+/// question before a start.
+pub(crate) fn lasts(balance_cents: f64, burn_cents: f64) -> String {
+    let rate = format!("€{:.2}", burn_cents / 100.0);
+    match whole_hours(balance_cents, burn_cents) {
+        Some(hours) => tn!("confirm.start.lasts", hours, rate),
+        None => t!("confirm.start.short", rate),
     }
 }
 
@@ -203,7 +236,24 @@ pub trait Confirm {
 
 #[cfg(test)]
 mod tests {
-    use super::Confirmation;
+    use super::{Confirmation, lasts};
+
+    /// A balance below one hour's price was rounded up to "about 1 hours".
+    #[test]
+    fn credit_is_said_to_last_whole_hours_or_less_than_the_first() {
+        assert_eq!(
+            lasts(6.0, 7.0),
+            "less than one hour at €0.07 per hour with everything running"
+        );
+        assert_eq!(
+            lasts(13.9, 7.0),
+            "about 1 hour at €0.07 per hour with everything running"
+        );
+        assert_eq!(
+            lasts(500.0, 7.0),
+            "about 71 hours at €0.07 per hour with everything running"
+        );
+    }
 
     #[test]
     fn the_text_lines_up_the_values() {
