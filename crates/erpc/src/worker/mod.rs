@@ -275,7 +275,9 @@ pub(crate) enum Action {
         #[arg(long, short = 't')]
         template: Option<String>,
         /// The app's name, and its directory's (default: the choice's own,
-        /// such as hello-world, with -2, -3… when that directory is taken).
+        /// such as hello-world). When that directory is taken, the default
+        /// gets -2, -3… at a terminal; with --yes, --json or no terminal,
+        /// init stops and writes nothing.
         #[arg(long, short = 'n')]
         name: Option<String>,
         /// Where to make the app's directory (default: the current directory).

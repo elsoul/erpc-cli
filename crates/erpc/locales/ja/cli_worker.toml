@@ -5,7 +5,7 @@
 "worker init" = "テンプレートから新しいアプリを erpc.toml とともに作る"
 "worker init --chain" = "アプリが対象とするチェーン"
 "worker init --template" = "何を作るかを聞かずに指定：helloworld、hft、pumpfun-bot、または pumpfun などのテンプレート ID（既定：矢印キーで選ぶ。スクリプトでは helloworld）"
-"worker init --name" = "アプリ名とそのディレクトリ名（既定：選んだものの名前。例 hello-world。そのディレクトリがあれば -2、-3…）"
+"worker init --name" = "アプリ名とそのディレクトリ名（既定：選んだものの名前。例 hello-world）。そのディレクトリがすでにある場合、端末では -2、-3… を付ける。--yes、--json、または端末がないときは、何も書かずに止まる"
 "worker init --into" = "アプリのディレクトリを作る場所（既定：カレントディレクトリ）"
 "worker init --no-git" = "git リポジトリにしない"
 "worker init --yes" = "何も確認せずに作る"

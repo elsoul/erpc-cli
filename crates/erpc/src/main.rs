@@ -50,7 +50,7 @@ mod exit {
 )]
 struct Cli {
     /// Emit machine-readable JSON instead of human-readable text.
-    #[arg(long, global = true, env = "ERPC_JSON")]
+    #[arg(long, global = true, env = "ERPC_JSON", value_parser = on_or_off)]
     json: bool,
 
     /// The language erpc speaks: en, ja, zh or ru (default: the `locale`
@@ -810,14 +810,23 @@ fn finish(outcome: account::commands::Outcome) -> ExitCode {
     }
 }
 
+/// What `ERPC_JSON` says: the usual words for on and off, in any case.
+fn on_or_off(text: &str) -> Result<bool, String> {
+    match text.to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => Err(
+            "the variable ERPC_JSON takes 1, true, yes or on, and 0, false, no or off".to_owned(),
+        ),
+    }
+}
+
 /// Whether output is JSON: `--json` or `ERPC_JSON`, read as clap reads
 /// them, for the failures reported before or outside a command.
 fn json_mode() -> bool {
     *JSON.get_or_init(|| {
         std::env::args_os().skip(1).any(|a| a == "--json")
-            || std::env::var("ERPC_JSON").is_ok_and(|v| {
-                matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
-            })
+            || std::env::var("ERPC_JSON").is_ok_and(|v| on_or_off(&v) == Ok(true))
     })
 }
 

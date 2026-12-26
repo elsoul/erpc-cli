@@ -34,6 +34,12 @@ whose version has no entry below.
   the message says what lifts it: buying tokens, starting a plan or paying.
 - `erpc ai`: with no tokens left on the Free plan, the message no longer says to
   wait for a reset, which that plan does not have.
+- `ERPC_JSON=1` turns JSON output on, as `ERPC_JSON=true` does; `0`, `yes`,
+  `no`, `on` and `off` are read too. They were a usage error, which now names
+  the variable and what it takes.
+- `erpc worker init --help` says that a taken name gets -2, -3 and so on only at
+  a terminal: with `--yes`, `--json` or no terminal, `init` stops and writes
+  nothing, as before.
 - `erpc ai`: `/model`, `--help` and the guide give the rates of the model sizes
   as they are: `large` uses your tokens at 1.5x and `xlarge` at 3x. They still
   said 2x for `xlarge`.

@@ -208,9 +208,10 @@ What it does and does not protect:
   now; each will have its own.
 - **Stablecoin** is coming soon.
 - The app is named after the choice (`hello-world`, `hft-bot`,
-  `pumpfun-bot`). When a directory of that name is there already, a person
-  picking gets -2, -3 and so on; a script (`--yes`, `--json`, no terminal)
-  gets an error, as before, rather than another app.
+  `pumpfun-bot`). When a directory of that name is there already, only a
+  person at a terminal gets -2, -3 and so on; with `--yes`, `--json` or no
+  terminal, `init` stops and writes nothing, rather than make another app
+  that the next commands would not be meant for. `--name` gives another name.
 - `--template hft` (or `helloworld`, `pumpfun-bot`, or a template id) skips
   the picker, and `--name` names the app. With nobody to ask and no
   `--template`, HelloWorld is what is made.

@@ -5,7 +5,7 @@
 "worker init" = "从模板创建新应用，并生成其 erpc.toml"
 "worker init --chain" = "应用所面向的链"
 "worker init --template" = "不询问，直接指定要创建的内容：helloworld、hft、pumpfun-bot，或 pumpfun 这样的模板 ID（默认：用方向键选择；脚本中为 helloworld）"
-"worker init --name" = "应用及其目录的名称（默认：所选项自己的名称，例如 hello-world；该目录已存在时为 -2、-3…）"
+"worker init --name" = "应用及其目录的名称（默认：所选项自己的名称，例如 hello-world）。若该目录已存在，在终端中会加上 -2、-3…；使用 --yes、--json 或没有终端时，init 会停止且不写入任何内容"
 "worker init --into" = "在何处创建应用目录（默认：当前目录）"
 "worker init --no-git" = "不初始化为 git 仓库"
 "worker init --yes" = "直接创建，不询问任何问题"

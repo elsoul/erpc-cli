@@ -46,7 +46,7 @@ A result that is a state rather than a failure is not an error at all:
 `erpc worker key new` on an app that has a wallet already says so and exits 0
 (`"already": true` in JSON; a key made or imported says `"already": false`).
 
-With `--json` (or `ERPC_JSON=true`), on standard output, so a script reads one
+With `--json` (or `ERPC_JSON=1`), on standard output, so a script reads one
 stream:
 
 ```json
@@ -59,6 +59,9 @@ stream:
   }
 }
 ```
+
+`ERPC_JSON` takes `1`, `true`, `yes` or `on`, and `0`, `false`, `no` or
+`off`, in any case; any other value is a usage error that says so.
 
 `hint` is left out when there is none. `details` is there only when a
 command has more to say to a script about what it did before it failed: an
