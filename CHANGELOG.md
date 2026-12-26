@@ -12,12 +12,21 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Changed
+
+- `erpc worker init` with `--yes`, `--json` or no terminal names the app
+  `hello-world-2`, `-3` and so on when `hello-world` is there already, as it
+  does at a terminal and as its help says. It was an error. With `--name`, a
+  name that is taken is still one.
+
 ### Fixed
 
 - `erpc ai`: when ERPC AI is paused because the plan ended or a payment failed,
   the message says what lifts it: buying tokens, starting a plan or paying.
 - `erpc ai`: with no tokens left on the Free plan, the message no longer says to
   wait for a reset, which that plan does not have.
+- `ERPC_JSON=1` turns JSON output on, as `ERPC_JSON=true` does; `0`, `yes`,
+  `no`, `on` and `off` are read too. They were a usage error.
 - `erpc ai`: `/model`, `--help` and the guide give the rates of the model sizes
   as they are: `large` uses your tokens at 1.5x and `xlarge` at 3x. They still
   said 2x for `xlarge`.

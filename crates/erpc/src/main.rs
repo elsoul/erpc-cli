@@ -50,7 +50,7 @@ mod exit {
 )]
 struct Cli {
     /// Emit machine-readable JSON instead of human-readable text.
-    #[arg(long, global = true, env = "ERPC_JSON")]
+    #[arg(long, global = true, env = "ERPC_JSON", value_parser = clap::builder::BoolishValueParser::new())]
     json: bool,
 
     /// The language erpc speaks: en, ja, zh or ru (default: the `locale`
@@ -816,7 +816,10 @@ fn json_mode() -> bool {
     *JSON.get_or_init(|| {
         std::env::args_os().skip(1).any(|a| a == "--json")
             || std::env::var("ERPC_JSON").is_ok_and(|v| {
-                matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+                matches!(
+                    v.to_ascii_lowercase().as_str(),
+                    "1" | "true" | "t" | "yes" | "y" | "on"
+                )
             })
     })
 }

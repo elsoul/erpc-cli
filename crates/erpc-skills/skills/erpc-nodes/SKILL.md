@@ -80,7 +80,7 @@ is given and keeps the others.
   question, for scripts.
 - `plan --change deploy|update|update-config` (with the same flags) says what would change and
   changes nothing.
-- `erpc --json …` (or `ERPC_JSON=true`) prints JSON. A failure is
+- `erpc --json …` (or `ERPC_JSON=1`) prints JSON. A failure is
   `{"error":{"code","exit","message","hint"}}` on stdout; branch on `code` (see "Exit codes").
 
 ## Repeating, and reading a failure

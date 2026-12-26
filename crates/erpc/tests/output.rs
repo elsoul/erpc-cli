@@ -864,6 +864,32 @@ fn help_needs_no_chain_and_a_chain_where_the_verb_goes_runs_nothing() {
     );
 }
 
+/// `ERPC_JSON=1`, the usual way to turn a variable on, was a usage error.
+#[test]
+fn the_json_variable_takes_the_usual_words_for_on_and_off() {
+    let home = tempfile::tempdir().expect("isolated configuration");
+    for (value, json) in [
+        ("1", true),
+        ("true", true),
+        ("yes", true),
+        ("on", true),
+        ("0", false),
+        ("false", false),
+        ("no", false),
+        ("off", false),
+    ] {
+        let output = isolated_with(home.path(), &["version"], &[("ERPC_JSON", value)])
+            .expect("isolated route");
+        let said = String::from_utf8(output.stdout).expect("UTF-8");
+        assert_eq!(output.status.code(), Some(0), "{value}: {said}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&said).is_ok(),
+            json,
+            "{value}: {said}"
+        );
+    }
+}
+
 /// The overview is plain for a script (`--json`, `ERPC_JSON`), even when
 /// colour is forced; and help never asks which chain nor fails for want
 /// of one: an empty `--chain` names none, `help` where clap reads it as a

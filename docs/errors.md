@@ -46,7 +46,7 @@ A result that is a state rather than a failure is not an error at all:
 `erpc worker key new` on an app that has a wallet already says so and exits 0
 (`"already": true` in JSON; a key made or imported says `"already": false`).
 
-With `--json` (or `ERPC_JSON=true`), on standard output, so a script reads one
+With `--json` (or `ERPC_JSON=1`), on standard output, so a script reads one
 stream:
 
 ```json
