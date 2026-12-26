@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"skills" = "助手的技能：列出，或写入本机"
+"skills list" = "列出每项技能及其内容"
+"skills install" = "将技能写入 ~/.erpc/skills 以及代理的技能目录"
+"skills install --agent" = "同时写入此代理读取技能的位置。可重复指定"

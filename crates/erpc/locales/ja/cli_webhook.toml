@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"webhook" = "ローカルの RPC 購読を管理し、イベントを HTTP コールバックに届ける"
+"webhook create" = "有効な購読をローカルに保存する。配信は `webhook run ID` で始める"
+"webhook create --name" = "購読の名前（人が読むためのもの）"
+"webhook create --url" = "HTTP コールバック。HTTPS、またはループバックの HTTP"
+"webhook create --method" = "WebSocket RPC のメソッド（例：logsSubscribe、`eth_subscribe`）"
+"webhook create --params" = "--method に渡す引数の JSON 配列"
+"webhook create --template" = "用意されたフィルターで、ウォレットかコントラクトの動きを購読する"
+"webhook create --address" = "選んだテンプレートの対象にするウォレットかコントラクトのアドレス"
+"webhook list" = "保存した購読を一覧する"
+"webhook show" = "購読を 1 つ表示する（コールバックの認証情報は省く）"
+"webhook enabled-count" = "ローカルで有効な購読の数を表示する"
+"webhook pause" = "配信を無効にする。動いている実行は終了する"
+"webhook pause --yes" = "対話せずに、この変更を承認する"
+"webhook activate" = "保存した購読を有効にし、新しく実行できるようにする"
+"webhook activate --yes" = "対話せずに、この変更を承認する"
+"webhook delete" = "保存した購読を削除する"
+"webhook delete --yes" = "対話せずに、この変更を承認する"
+"webhook run" = "購読し、中断、一時停止、切断のいずれかまで通知を POST する"
+"webhook run --endpoint-url" = "自分で用意した WebSocket RPC の URL。既定はアカウントの共有エンドポイント"
+"webhook run --once" = "最初の配信が成功したら止まる"

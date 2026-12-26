@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"skills" = "The assistant's skills: list them, or write them to this machine"
+"skills list" = "Name every skill, with what it is about"
+"skills install" = "Write the skills to ~/.erpc/skills, and to an agent's skills directory"
+"skills install --agent" = "Also write them where this agent reads skills. Repeat for more"

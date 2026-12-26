@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"whoami" = "Show who the stored session belongs to"
+"whoami --store" = "Look in this store instead of the one `erpc login` chose"

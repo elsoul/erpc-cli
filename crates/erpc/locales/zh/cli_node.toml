@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"node" = "节点命令（Avalanche 和 Sui RPC 的兼容别名）"

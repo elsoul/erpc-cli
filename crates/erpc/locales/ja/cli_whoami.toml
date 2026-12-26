@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"whoami" = "保管したセッションが誰のものかを表示する"
+"whoami --store" = "`erpc login` で選んだ保管先ではなく、この保管先を見る"

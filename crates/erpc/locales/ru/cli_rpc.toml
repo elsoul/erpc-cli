@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"rpc" = "Отправлять запросы JSON-RPC или управлять узлами RPC через --chain"
+"rpc call" = "Отправить один запрос JSON-RPC на общий, собственный или x402-адрес"
+"rpc call <method>" = "Метод JSON-RPC, например getSlot или `eth_blockNumber`"
+"rpc call <params>" = "Массив или объект JSON либо - для стандартного ввода. По умолчанию []"
+"rpc call --params-file" = "Прочитать параметры из файла или, если указан -, из стандартного ввода"
+"rpc call --network" = "Основная сеть ERPC (если не указана, определяется по методу)"
+"rpc call --endpoint-url" = "Ваш собственный адрес RPC. Используются только учётные данные из этого URL"
+"rpc call --x402" = "Запросить цену и подтвердить разовый платёж в EURC в сети Base из кошелька ERPC"
+"rpc call --quote" = "Показать цену x402, не читая кошелёк и ничего не оплачивая"
+"rpc list-networks" = "Показать сети, где есть общий RPC и x402 RPC от ERPC"

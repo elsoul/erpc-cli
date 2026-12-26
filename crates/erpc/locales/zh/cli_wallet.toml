@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"wallet" = "用 EURC 购买 ERPC 积分的 Base 钱包，保存在 1Password 中"
+"wallet create" = "设置你唯一的 Base 钱包：若 1Password 中已有 ERPC 钱包则使用它，否则新建一个，其密钥只保存到 1Password。向它转入 EURC 即可购买 ERPC 积分"
+"wallet create --vault" = "存放新钱包的 1Password 保险库，ID 或名称（默认：`erpc login` 保存会话的保险库）"
+"wallet create --no-ai" = "不允许 erpc ai 请求用它付款。不指定时它可以请求，但每次付款仍需你确认"
+"wallet show" = "显示 erpc 用来购买积分的钱包（若已设置）"

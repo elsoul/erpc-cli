@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"webhook" = "管理本地 RPC 订阅，并将事件投递到 HTTP 回调"
+"webhook create" = "在本地保存一个已启用的订阅。用 webhook run ID 开始投递"
+"webhook create --name" = "便于识别的订阅名称"
+"webhook create --url" = "HTTP 回调地址：HTTPS，或本机回环 HTTP"
+"webhook create --method" = "WebSocket RPC 方法，例如 logsSubscribe 或 `eth_subscribe`"
+"webhook create --params" = "传给 --method 的参数，JSON 数组"
+"webhook create --template" = "用内置过滤器订阅钱包或合约的活动"
+"webhook create --address" = "所选模板针对的钱包或合约地址"
+"webhook list" = "列出已保存的订阅"
+"webhook show" = "显示一个订阅（不显示回调凭据）"
+"webhook enabled-count" = "统计本地已启用的订阅数量"
+"webhook pause" = "停用投递。正在运行的进程会退出"
+"webhook pause --yes" = "以非交互方式确认此更改"
+"webhook activate" = "启用已保存的订阅，以便重新运行"
+"webhook activate --yes" = "以非交互方式确认此更改"
+"webhook delete" = "删除已保存的订阅"
+"webhook delete --yes" = "以非交互方式确认此更改"
+"webhook run" = "订阅并以 POST 发送通知，直到被中断、暂停或断开"
+"webhook run --endpoint-url" = "你提供的 WebSocket RPC 网址。默认为账户的共享端点"
+"webhook run --once" = "首次投递成功后停止"

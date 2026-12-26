@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"wallet" = "The Base wallet that buys ERPC Credit in EURC, kept in 1Password"
+"wallet create" = "Set up your one Base wallet: the ERPC wallet already in 1Password if there is one, else a new one whose key goes only to 1Password. Fund it with EURC to buy ERPC Credit"
+"wallet create --vault" = "The 1Password vault a new wallet goes in, by id or name (default: the one `erpc login` keeps the session in)"
+"wallet create --no-ai" = "Do not let erpc ai ask to pay from it. Without this it may ask, and every payment still waits for your yes"
+"wallet show" = "The wallet erpc buys credit from, if one is set up"

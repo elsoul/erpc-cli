@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"whoami" = "Показать, кому принадлежит сохранённый сеанс"
+"whoami --store" = "Искать в этом хранилище, а не в выбранном в `erpc login`"

@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"wallet" = "EURC で ERPC クレジットを購入する Base のウォレット。1Password に保管する"
+"wallet create" = "ただ 1 つの Base ウォレットを用意する。ERPC のウォレットが 1Password にあればそれを使い、なければ新しく作って鍵を 1Password にだけ保管する。EURC を入金すると ERPC クレジットを購入できる"
+"wallet create --vault" = "新しいウォレットを入れる 1Password の保管庫。ID または名前（既定：`erpc login` がセッションを保管している保管庫）"
+"wallet create --no-ai" = "erpc ai がこのウォレットからの支払いを求めることを許可しない。指定しない場合は求めることがあるが、支払いは毎回あなたの yes を待つ"
+"wallet show" = "erpc がクレジットの購入に使うウォレットを表示する（用意してある場合）"

@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"config" = "读写 ~/.erpc/config.toml（仅限可公开的设置）"
+"config get" = "显示一项设置；不指定键时显示全部设置"
+"config get <key>" = "要显示的设置"
+"config set" = "检查值之后更改设置"
+"config set <key>" = "要更改的设置"
+"config set <value>" = "新的值"
+"config path" = "显示配置文件的位置"
+"config init" = "若还没有配置文件，则写入带注释的初始文件"

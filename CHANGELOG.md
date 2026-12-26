@@ -16,6 +16,10 @@ whose version has no entry below.
 
 - `erpc ai`: when ERPC AI is paused because the plan ended or a payment failed,
   the message says what lifts it: buying tokens, starting a plan or paying.
+- `erpc --help` and the help of `login`, `logout`, `whoami`, `doctor`, `signup`,
+  `version`, `completions`, `config`, `wallet`, `skills`, `storage`, `backup`,
+  `webhook` and `rpc` speak Japanese, Chinese and Russian too (`--lang`, or the
+  system's language). They were in English; `federation` still is.
 - `erpc ai`: with no tokens left on the Free plan, the message no longer says to
   wait for a reset, which that plan does not have.
 - `erpc ai`: `/model`, `--help` and the guide give the rates of the model sizes

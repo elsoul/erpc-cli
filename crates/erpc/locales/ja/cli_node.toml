@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"node" = "ノードのコマンド（Avalanche と Sui の RPC 用の互換の別名）"

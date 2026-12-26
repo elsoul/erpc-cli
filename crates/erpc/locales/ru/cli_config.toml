@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"config" = "Читать и менять ~/.erpc/config.toml (только открытые настройки)"
+"config get" = "Показать одну настройку, а без ключа — все"
+"config get <key>" = "Какую настройку показать"
+"config set" = "Изменить настройку, проверив значение"
+"config set <key>" = "Какую настройку изменить"
+"config set <value>" = "Её новое значение"
+"config path" = "Показать, где находится файл настроек"
+"config init" = "Записать начальный файл с пояснениями, если файла ещё нет"

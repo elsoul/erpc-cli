@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"signup" = "打开 ERPC 控制面板的注册页面"
+"signup --no-browser" = "显示网址，不打开浏览器"

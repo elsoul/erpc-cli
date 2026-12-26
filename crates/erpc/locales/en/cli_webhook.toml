@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"webhook" = "Manage local RPC subscriptions and deliver events to an HTTP callback"
+"webhook create" = "Save an enabled subscription locally. Start delivery with webhook run ID"
+"webhook create --name" = "Human-readable subscription name"
+"webhook create --url" = "HTTP callback, HTTPS or loopback HTTP"
+"webhook create --method" = "WebSocket RPC method, e.g. logsSubscribe or `eth_subscribe`"
+"webhook create --params" = "JSON array of arguments for --method"
+"webhook create --template" = "Subscribe to wallet or contract activity using a built-in filter"
+"webhook create --address" = "Wallet or contract address for the chosen template"
+"webhook list" = "List saved subscriptions"
+"webhook show" = "Show a subscription (callback credentials are omitted)"
+"webhook enabled-count" = "Count locally enabled subscriptions"
+"webhook pause" = "Disable delivery. An existing runner exits"
+"webhook pause --yes" = "Confirm this change non-interactively"
+"webhook activate" = "Enable a saved subscription for a new runner"
+"webhook activate --yes" = "Confirm this change non-interactively"
+"webhook delete" = "Remove a saved subscription"
+"webhook delete --yes" = "Confirm this change non-interactively"
+"webhook run" = "Subscribe and POST notifications until interrupted, paused or disconnected"
+"webhook run --endpoint-url" = "Operator-supplied WebSocket RPC URL. Defaults to the shared account endpoint"
+"webhook run --once" = "Stop after the first successful delivery"

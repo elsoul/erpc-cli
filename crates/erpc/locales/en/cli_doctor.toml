@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"doctor" = "Report what this machine is doing with your session"
+"doctor --store" = "Report on this store instead of the one `erpc login` chose"

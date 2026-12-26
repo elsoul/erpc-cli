@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"completions" = "将 shell 补全脚本输出到标准输出"
