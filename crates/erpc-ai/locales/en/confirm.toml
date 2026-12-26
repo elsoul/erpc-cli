@@ -57,7 +57,11 @@ ends_at = "Ends"
 [start]
 title = "Start {product} hourly? It is charged until it is ended."
 price = "{hourly} per hour ({daily} a day), from ERPC Credit"
-lasts = "about {hours} hours at {rate} per hour with everything running"
+short = "less than one hour at {rate} per hour with everything running"
+
+[start.lasts]
+one = "about {n} hour at {rate} per hour with everything running"
+other = "about {n} hours at {rate} per hour with everything running"
 
 [end]
 title = "End {product}? It stops, and stops being charged; this cannot be undone."

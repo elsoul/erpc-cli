@@ -1074,6 +1074,28 @@ impl Signed {
         account::money::server_prices(&self.client, &self.token().await?, name, env, adopt).await
     }
 
+    /// The account's credit and what spends it, when they can be read. The
+    /// answer can be a minute old.
+    pub(crate) async fn credit(&self) -> Option<crate::worker::charges::Credit> {
+        let token = self.token().await.ok()?;
+        let snapshot =
+            erpc_api::account::read(&self.client, &token, erpc_api::account::CREDIT_SNAPSHOT_URL)
+                .await
+                .ok()?;
+        crate::worker::charges::credit_of(&snapshot["message"])
+    }
+
+    /// Deletes the record of environment `env` of app `name`, at
+    /// `revision`: refused while it holds a server, a line or an open start.
+    pub(crate) async fn delete_env(
+        &self,
+        name: &str,
+        env: &str,
+        revision: u64,
+    ) -> Result<account::Deleted, WorkerError> {
+        account::delete_env(&self.client, &self.token().await?, name, env, revision).await
+    }
+
     /// The first login of server `server` of environment `env` of app
     /// `name`: read once, for that login.
     pub(crate) async fn server_first_login(

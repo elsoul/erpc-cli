@@ -1596,7 +1596,14 @@ fn answer_hint(
             start = start.unwrap_or_default(),
             scope
         ),
-        After::Gone => t!("worker_first_deploy.line_asked_again_hint", kind, scope),
+        After::Gone => {
+            let again = t!("worker_first_deploy.line_asked_again_hint", kind, scope);
+            if code == Some(&AccountCode::InsufficientCredit) {
+                format!("{}; {again}", crate::worker::server::add_credit())
+            } else {
+                again
+            }
+        }
         // The mark to send it again could not be kept: the next run does
         // not send it again.
         After::Again | After::Busy if unkept => {
@@ -2474,6 +2481,11 @@ mod tests {
             );
             let hint = e.hint.clone().unwrap_or_default();
             assert!(!hint.contains("buys no second line"), "{code}: {hint}");
+            assert_eq!(
+                hint.contains("/user/billing"),
+                code == "insufficient_credit",
+                "{code}: {hint}"
+            );
             // The next run asks again, and starts it under a new key.
             go(&fake, LineKind::Grpc, false).await.expect("started");
             assert_eq!(fake.asked.borrow().len(), 2, "{code}");
