@@ -274,7 +274,9 @@ pub(crate) enum Action {
         #[arg(long, short = 't')]
         template: Option<String>,
         /// The app's name, and its directory's (default: the choice's own,
-        /// such as hello-world, with -2, -3… when that directory is taken).
+        /// such as hello-world). When that directory is taken, the default
+        /// gets -2, -3… at a terminal; with --yes, --json or no terminal,
+        /// init stops and writes nothing.
         #[arg(long, short = 'n')]
         name: Option<String>,
         /// Where to make the app's directory (default: the current directory).
@@ -2627,15 +2629,17 @@ fn draw_made(git: &Repository, indexed: Option<&CliError>, next: &[String], clos
     prompt::outro(&t!("worker.init.done"));
 }
 
-/// The app's name and directory: `--name`'s, or the choice's own, with -2,
-/// -3… when a directory of that name is there already. Nothing is asked for
-/// it, so a script gets the name a person would. One that must not make
-/// another app when it runs again gives `--name`, which fails when taken.
+/// The app's name and directory: `--name`'s, or the choice's own. For a
+/// person picking, -2, -3… when a directory of that name is there already;
+/// nothing else is asked, the picker is the one question. With nobody to
+/// ask, the name is the choice's own, and one that is taken fails as it
+/// did, so that a script running init again does not make another app.
 fn app_name(req: &InitRequest<'_>, default_name: &str) -> Result<(String, PathBuf), CliError> {
     let parent = parent_dir(req)?;
     let name = match req.name {
         Some(name) => name.to_owned(),
-        None => free_name(default_name, |n| parent.join(n).exists()),
+        None if req.ask => free_name(default_name, |n| parent.join(n).exists()),
+        None => default_name.to_owned(),
     };
     if manifest::is_slug(&name, 32) {
         let dest = parent.join(&name);
@@ -4291,19 +4295,20 @@ mod tests {
     }
 
     #[test]
-    fn an_app_not_named_gets_a_numbered_name_when_its_own_is_taken() {
+    fn only_a_person_picking_gets_a_numbered_name() {
         use super::app_name;
         let into = std::env::temp_dir().join(format!("erpc-w-names-{}", std::process::id()));
         std::fs::create_dir_all(into.join("hft-bot")).expect("dirs");
         let mut req = request(None);
         req.into = Some(&into);
-        // For a script and for a person at the picker: the next free one.
-        for ask in [false, true] {
-            req.ask = ask;
-            let (name, dest) = app_name(&req, "hft-bot").expect("named");
-            assert_eq!(name, "hft-bot-2");
-            assert_eq!(dest, into.join("hft-bot-2"));
-        }
+        // A script: the choice's own name, which then fails as taken.
+        let (name, _) = app_name(&req, "hft-bot").expect("named");
+        assert_eq!(name, "hft-bot");
+        // A person at the picker: the next free one.
+        req.ask = true;
+        let (name, dest) = app_name(&req, "hft-bot").expect("named");
+        assert_eq!(name, "hft-bot-2");
+        assert_eq!(dest, into.join("hft-bot-2"));
         // --name is kept as given, taken or not.
         req.name = Some("hft-bot");
         assert_eq!(app_name(&req, "hft-bot").expect("named").0, "hft-bot");

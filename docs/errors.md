@@ -60,6 +60,9 @@ stream:
 }
 ```
 
+`ERPC_JSON` takes `1`, `true`, `yes` or `on`, and `0`, `false`, `no` or
+`off`, in any case; any other value is a usage error that says so.
+
 `hint` is left out when there is none. `details` is there only when a
 command has more to say to a script about what it did before it failed: an
 object whose fields are the command's own (`erpc worker delete`'s says what

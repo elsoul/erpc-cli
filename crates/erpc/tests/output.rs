@@ -872,7 +872,7 @@ fn the_json_variable_takes_the_usual_words_for_on_and_off() {
         ("1", true),
         ("true", true),
         ("yes", true),
-        ("on", true),
+        ("ON", true),
         ("0", false),
         ("false", false),
         ("no", false),
@@ -888,6 +888,15 @@ fn the_json_variable_takes_the_usual_words_for_on_and_off() {
             "{value}: {said}"
         );
     }
+    // Anything else is refused, naming the variable and what it takes.
+    let output = isolated_with(home.path(), &["version"], &[("ERPC_JSON", "maybe")])
+        .expect("isolated route");
+    let said = String::from_utf8(output.stderr).expect("UTF-8");
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(
+        said.contains("ERPC_JSON takes 1, true, yes or on, and 0, false, no or off"),
+        "{said}"
+    );
 }
 
 /// The overview is plain for a script (`--json`, `ERPC_JSON`), even when

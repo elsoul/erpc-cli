@@ -5,7 +5,7 @@
 "worker init" = "Make a new app from a template, with its erpc.toml"
 "worker init --chain" = "The chain the app is for"
 "worker init --template" = "What to make, without asking: helloworld, hft or pumpfun-bot, or a template id such as pumpfun (default: pick with the arrow keys; in a script, helloworld)"
-"worker init --name" = "The app's name, and its directory's (default: the choice's own, such as hello-world, with -2, -3… when that directory is taken)"
+"worker init --name" = "The app's name, and its directory's (default: the choice's own, such as hello-world). When that directory is taken, the default gets -2, -3… at a terminal; with --yes, --json or no terminal, init stops and writes nothing"
 "worker init --into" = "Where to make the app's directory (default: the current directory)"
 "worker init --no-git" = "Do not make it a git repository"
 "worker init --yes" = "Make it without asking anything"
