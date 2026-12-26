@@ -11,7 +11,10 @@ term here and in every file at once.
 
 Never translated: command names, flags, `erpc.toml` keys, env names,
 paths, ERPC, VPS, ERPC Worker, Unlimited RPC, Shreds, gRPC, ERPC Global
-Storage, 1Password, restic, systemd, Solana, EURC.
+Storage, 1Password, restic, systemd, Solana, EURC, mainnet, URL.
+
+A new text that says the same in English as one here takes its translation:
+`rpc call` in `cli_rpc.toml` reads as it does in `node_help.toml`.
 
 **ERPC Worker** is what `erpc worker` calls an ERPC server it shows a person,
 followed by its spec (`ERPC Worker (1 vCPU, 4 GB memory, 10 GB NVMe)`) or its
@@ -65,6 +68,18 @@ server of your own stays a server (サーバー, 服务器, сервер).
 | snapshot / backup | スナップショット / バックアップ | 快照 / 备份 | снимок / резервная копия |
 | default (in help) | 既定 | 默认 | по умолчанию |
 | sign in | サインイン | 登录 | войти |
+| session | セッション | 会话 | сессия |
+| one-time code | ワンタイムコード | 一次性验证码 | одноразовый код |
+| chain | チェーン | 链 | блокчейн |
+| validator | バリデーター | 验证者 | валидатор |
+| endpoint | エンドポイント | 端点 | эндпоинт |
+| agent (an AI that reads skills) | エージェント | 智能体 | агент |
+| agent (erpc's own, on a server) | エージェント | 代理 | агент |
+| subscription (webhook) | 購読 | 订阅 | подписка |
+| delivery (webhook) | 配信 | 投递 | доставка |
+| repository (restic) | リポジトリ | 仓库 | репозиторий |
+| encrypt / decrypt | 暗号化 / 復号 | 加密 / 解密 | шифровать / расшифровать |
+| compatibility alias | 互換用エイリアス | 兼容别名 | совместимый псевдоним |
 
 Style: Japanese help in the dictionary form (〜する), messages in the polite
 form (〜しました); Chinese and Japanese full-width punctuation except the

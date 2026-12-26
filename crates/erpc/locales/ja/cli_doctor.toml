@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"doctor" = "このマシンがセッションをどう扱っているかを報告する"
+"doctor --store" = "`erpc login` で選んだ保管先ではなく、この保管先について報告する"

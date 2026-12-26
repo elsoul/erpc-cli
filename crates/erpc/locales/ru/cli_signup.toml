@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"signup" = "Открыть страницу регистрации в панели управления ERPC"
+"signup --no-browser" = "Показать URL, не открывая браузер"

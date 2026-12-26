@@ -404,10 +404,11 @@ fn examples(role: Role, chain: Chain) -> Vec<Row> {
 
 #[cfg(test)]
 mod tests {
+    use clap::Command;
     use erpc_core::chain::{COMMON_VERBS, Chain, Role};
     use erpc_core::i18n::Lang;
 
-    use super::{Asked, chains_of, examples, overview_styled, verb_about};
+    use super::{Asked, chains_of, examples, overview_styled, tree, verb_about};
     use crate::cli::i18n::speaking;
 
     fn plain(role: Role) -> String {
@@ -530,6 +531,53 @@ mod tests {
         assert!(text.contains("使い方: erpc validator --chain"), "{text}");
         assert!(text.contains("オプション:"), "{text}");
         assert!(!text.contains("Record the node"), "{text}");
+    }
+
+    /// What `command` and everything under it say of themselves, but for
+    /// what every command has (`--json`, `--lang`, `--help`).
+    fn own_words(command: &Command, path: &str, out: &mut Vec<(String, String)>) {
+        let path = format!("{path} {}", command.get_name());
+        let said = [command.get_about(), command.get_long_about()];
+        out.extend(
+            said.into_iter()
+                .flatten()
+                .map(|s| (path.clone(), s.to_string())),
+        );
+        for arg in command.get_arguments() {
+            let id = arg.get_id().as_str();
+            if !matches!(id, "help" | "version" | "json" | "lang") {
+                let said = [arg.get_help(), arg.get_long_help()];
+                out.extend(
+                    said.into_iter()
+                        .flatten()
+                        .map(|s| (format!("{path} {id}"), s.to_string())),
+                );
+            }
+        }
+        for sub in command.get_subcommands().filter(|s| s.get_name() != "help") {
+            own_words(sub, &path, out);
+        }
+    }
+
+    /// A chain's tree keeps its own words in every language: a catalog key
+    /// is a command's path, and what `erpc`, or a command of the same name
+    /// elsewhere, says of itself is not what the chain's says. Arc's names
+    /// a condition of activation, and Robinhood's the default mode.
+    #[test]
+    fn a_chains_tree_keeps_its_own_words_in_every_language() {
+        for role in [Role::Validator, Role::Rpc, Role::Node] {
+            for chain in chains_of(role) {
+                let mut own = Vec::new();
+                let mut command = crate::node::tree::command(role, chain);
+                command.build();
+                own_words(&command, "", &mut own);
+                for lang in [Lang::Ja, Lang::Zh, Lang::Ru] {
+                    let mut said = Vec::new();
+                    own_words(&speaking(lang, || tree(role, chain)), "", &mut said);
+                    assert_eq!(said, own, "{lang:?} {role} on {chain}");
+                }
+            }
+        }
     }
 
     /// A command asked about is said where it is: on every chain, on some

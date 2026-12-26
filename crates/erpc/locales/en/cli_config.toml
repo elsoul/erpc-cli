@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"config" = "Read and write ~/.erpc/config.toml (public settings only)"
+"config get" = "Show one setting, or every setting without a key"
+"config get <key>" = "The setting to show"
+"config set" = "Change a setting, after checking the value"
+"config set <key>" = "The setting to change"
+"config set <value>" = "Its new value"
+"config path" = "Print where the configuration file is"
+"config init" = "Write a commented starting file, unless there is one"

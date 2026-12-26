@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"login" = "ERPC のアカウントにサインインする"
+"login --store" = "セッションをこの保管先に保管する（確認はしない）。指定しない場合、端末では erpc が確認し、それ以外ではキーチェーンを使う"
+"login --vault" = "セッションを保管する 1Password の保管庫の ID（確認はしない）"
+"login --no-browser" = "ブラウザを開かず、URL とワンタイムコードを表示する"

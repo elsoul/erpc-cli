@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"node" = "Команды узлов (совместимые псевдонимы для RPC Avalanche и Sui)"

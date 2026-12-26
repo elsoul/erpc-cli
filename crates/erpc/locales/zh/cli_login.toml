@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"login" = "登录你的 ERPC 账户"
+"login --store" = "将会话保存在此位置，不再询问。不指定时，erpc 在终端中会询问，其他情况下使用钥匙串"
+"login --vault" = "保存会话的 1Password 保险库 ID，不再询问"
+"login --no-browser" = "显示 URL 和一次性验证码，不打开浏览器"

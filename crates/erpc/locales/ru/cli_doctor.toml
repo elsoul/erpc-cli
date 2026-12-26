@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"doctor" = "Сообщить, как эта машина обращается с вашей сессией"
+"doctor --store" = "Сообщить об этом хранилище, а не о выбранном в `erpc login`"

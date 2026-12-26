@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"skills" = "アシスタントのスキルを一覧するか、このマシンに書き出す"
+"skills list" = "すべてのスキルの名前と内容を表示する"
+"skills install" = "スキルを ~/.erpc/skills と、エージェントのスキル用ディレクトリに書き出す"
+"skills install --agent" = "このエージェントがスキルを読む場所にも書き出す。繰り返し指定できる"

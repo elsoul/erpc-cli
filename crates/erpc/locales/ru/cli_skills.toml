@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"skills" = "Навыки ассистента: показать список или записать их на эту машину"
+"skills list" = "Назвать каждый навык и то, о чём он"
+"skills install" = "Записать навыки в ~/.erpc/skills и в каталог навыков агента"
+"skills install --agent" = "Записать и туда, где навыки читает этот агент. Можно указать несколько раз"

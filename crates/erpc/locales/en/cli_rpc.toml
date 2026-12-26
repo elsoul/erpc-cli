@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"rpc" = "Send JSON-RPC requests or manage RPC nodes with --chain"
+"rpc call" = "Send one JSON-RPC request to a shared, custom or x402 endpoint"
+"rpc call <method>" = "JSON-RPC method, e.g. getSlot or `eth_blockNumber`"
+"rpc call <params>" = "JSON array or object, or - for stdin. Defaults to []"
+"rpc call --params-file" = "Read params from a file, or - for stdin"
+"rpc call --network" = "ERPC mainnet (inferred from the method when omitted)"
+"rpc call --endpoint-url" = "Operator-supplied RPC endpoint. Uses only the credentials in this URL"
+"rpc call --x402" = "Request a quote and confirm a one-time Base EURC payment from the ERPC wallet"
+"rpc call --quote" = "Print the x402 quote without reading a wallet or making a payment"
+"rpc list-networks" = "List the networks with ERPC shared and x402 RPC"

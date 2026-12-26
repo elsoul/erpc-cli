@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"doctor" = "报告本机如何处理你的会话"
+"doctor --store" = "报告此保存位置，而不是 `erpc login` 所选的位置"

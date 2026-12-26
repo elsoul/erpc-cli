@@ -12,6 +12,16 @@ whose version has no entry below.
 
 ## [Unreleased]
 
+### Added
+
+- `erpc --help` and the help of `login`, `logout`, `whoami`, `doctor`, `signup`,
+  `version`, `completions`, `config`, `wallet`, `skills`, `storage`, `backup`,
+  `webhook` and `rpc` speak Japanese, Chinese and Russian (`--lang`, or the
+  system's language). Still in English there: `federation`, what a chain's own
+  commands say (`--chain <chain> --help`), and the descriptions of the values an
+  option takes, such as those of `login --store`, `storage keys create
+  --permission`, `backup schedule` and `webhook create --template`.
+
 ### Fixed
 
 - `erpc worker run`: a signal sent to erpc alone (`kill`, a supervisor) stops

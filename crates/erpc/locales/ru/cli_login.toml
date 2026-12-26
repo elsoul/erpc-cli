@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"login" = "Войти в аккаунт ERPC"
+"login --store" = "Хранить сессию в этом хранилище, не спрашивая. Без этого erpc спрашивает в терминале, а в остальных случаях использует связку ключей"
+"login --vault" = "ID хранилища 1Password, где держать сессию; вопрос не задаётся"
+"login --no-browser" = "Показать URL и одноразовый код, не открывая браузер"

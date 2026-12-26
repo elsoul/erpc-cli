@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"webhook" = "Управлять локальными подписками RPC и доставлять события на HTTP-адрес"
+"webhook create" = "Сохранить включённую подписку локально. Доставку запускает webhook run ID"
+"webhook create --name" = "Понятное человеку имя подписки"
+"webhook create --url" = "HTTP-адрес для событий: HTTPS или HTTP на локальной петле"
+"webhook create --method" = "Метод WebSocket RPC, например logsSubscribe или `eth_subscribe`"
+"webhook create --params" = "Массив JSON с аргументами для --method"
+"webhook create --template" = "Подписаться на активность кошелька или контракта с помощью готового фильтра"
+"webhook create --address" = "Адрес кошелька или контракта для выбранного шаблона"
+"webhook list" = "Показать сохранённые подписки"
+"webhook show" = "Показать подписку (без учётных данных адреса доставки)"
+"webhook enabled-count" = "Посчитать подписки, включённые локально"
+"webhook pause" = "Отключить доставку. Работающий процесс доставки завершится"
+"webhook pause --yes" = "Подтвердить это изменение без вопроса"
+"webhook activate" = "Включить сохранённую подписку для нового запуска"
+"webhook activate --yes" = "Подтвердить это изменение без вопроса"
+"webhook delete" = "Удалить сохранённую подписку"
+"webhook delete --yes" = "Подтвердить это изменение без вопроса"
+"webhook run" = "Подписаться и отправлять уведомления через POST до прерывания, паузы или разрыва связи"
+"webhook run --endpoint-url" = "Ваш собственный URL WebSocket RPC. По умолчанию общий эндпоинт аккаунта"
+"webhook run --once" = "Остановиться после первой успешной доставки"

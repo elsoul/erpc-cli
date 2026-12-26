@@ -421,8 +421,10 @@ impl Words {
         let mut c = std::mem::take(command)
             .help_template(template)
             .subcommand_help_heading(self.commands.clone());
+        // The tree's own name where the path is empty: a chain's tree
+        // (`crate::node::tree`) is not `erpc`, and keeps its own about.
         let about_key = if name.is_empty() {
-            "erpc".to_owned()
+            c.get_name().to_owned()
         } else {
             name.clone()
         };
@@ -495,7 +497,47 @@ mod tests {
 
     /// The top commands whose help is translated. One joins the list when
     /// its `cli_<name>.toml` is written in every language.
-    const TRANSLATED: &[&str] = &["worker", "ai", "resume", "memory", "gpu", "runner"];
+    const TRANSLATED: &[&str] = &[
+        "worker",
+        "ai",
+        "resume",
+        "memory",
+        "gpu",
+        "runner",
+        "version",
+        "login",
+        "logout",
+        "whoami",
+        "doctor",
+        "signup",
+        "completions",
+        "config",
+        "wallet",
+        "skills",
+        "storage",
+        "backup",
+        "webhook",
+        "validator",
+        "rpc",
+        "node",
+    ];
+
+    /// The top commands whose help is still English in every language.
+    const ENGLISH_ONLY: &[&str] = &["federation"];
+
+    /// `erpc --help` lists every top command: one is translated, or said
+    /// here not to be, so that a new one is not left English unseen.
+    #[test]
+    fn every_top_command_is_translated_or_listed_as_english() {
+        let root = <crate::Cli as clap::CommandFactory>::command();
+        let mut commands: Vec<&str> = root.get_subcommands().map(Command::get_name).collect();
+        let mut listed = [TRANSLATED, ENGLISH_ONLY].concat();
+        commands.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(commands, listed);
+        let about = root.get_about().map(ToString::to_string);
+        assert_eq!(CATALOG.get(Lang::En, "cli.erpc", &[]), about);
+    }
 
     #[test]
     fn the_catalogs_read_and_every_language_says_everything() {

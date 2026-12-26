@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"rpc" = "JSON-RPC リクエストを送る。--chain を付けると RPC ノードを管理する"
+"rpc call" = "共有、独自、または x402 のエンドポイントに JSON-RPC リクエストを 1 回送る"
+"rpc call <method>" = "JSON-RPC のメソッド（例：getSlot、`eth_blockNumber`）"
+"rpc call <params>" = "JSON の配列かオブジェクト。- で標準入力から読む。既定は []"
+"rpc call --params-file" = "パラメーターをファイルから読む。- で標準入力から読む"
+"rpc call --network" = "ERPC の mainnet（省くとメソッドから判断する）"
+"rpc call --endpoint-url" = "自分で用意した RPC エンドポイント。この URL に含まれる認証情報だけを使う"
+"rpc call --x402" = "見積もりを取り、確認のうえ、ERPC のウォレットから Base の EURC で 1 回だけ支払う"
+"rpc call --quote" = "ウォレットを読まず、支払いもせずに、x402 の見積もりを表示する"
+"rpc list-networks" = "ERPC の共有 RPC と x402 RPC があるネットワークを一覧表示する"

@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 # SPDX-License-Identifier: Apache-2.0
 
+"erpc" = "ノード運用者と ERPC のアカウントを持つ人のための ERPC のコマンドライン"
 "--json" = "人が読むテキストの代わりに、機械が読める JSON を出力する"
 "--lang" = "erpc が話す言語：en、ja、zh、ru のいずれか（既定：`locale` 設定、なければシステムの言語）"

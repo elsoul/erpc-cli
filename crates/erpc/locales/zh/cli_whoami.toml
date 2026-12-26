@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"whoami" = "显示已保存的会话属于谁"
+"whoami --store" = "查看此保存位置，而不是 `erpc login` 所选的位置"

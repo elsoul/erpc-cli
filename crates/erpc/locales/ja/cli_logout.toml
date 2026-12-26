@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"logout" = "サインアウトし、保管したセッションを削除する"
+"logout --store" = "`erpc login` で選んだ保管先ではなく、この保管先からセッションを削除する"

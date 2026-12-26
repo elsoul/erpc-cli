@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+
+"login" = "Sign in to your ERPC account"
+"login --store" = "Keep the session in this store, without asking. Without it, erpc asks at a terminal and otherwise uses the keychain"
+"login --vault" = "The 1Password vault id to keep the session in, without asking"
+"login --no-browser" = "Print the URL and code instead of opening a browser"
