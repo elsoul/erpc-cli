@@ -12,3 +12,4 @@ pub(crate) mod credit_wallet;
 pub(crate) mod doctor;
 pub(crate) mod keyless;
 pub(crate) mod session;
+pub(crate) mod store;
