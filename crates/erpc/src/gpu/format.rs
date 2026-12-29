@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 // SPDX-License-Identifier: Apache-2.0
 
-#[cfg(doc)]
-use super::GpuBackend;
 use super::{
     ApiError, CliError, Code, MAX_MINUTES, MIN_MINUTES, Map, PUBLIC_INSTANCE_FIELDS, Reply, Value,
     clean, json,

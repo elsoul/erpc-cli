@@ -218,9 +218,11 @@ pub(crate) fn launchd_plist(plan: &Plan, log: &Path) -> String {
 }
 
 mod apply;
-pub(crate) use apply::{apply, record, status};
 #[cfg(test)]
-use apply::{root_only, root_paths, utc};
+use apply::utc;
+pub(crate) use apply::{apply, record, status};
+#[cfg(all(test, unix))]
+use apply::{root_only, root_paths};
 
 #[cfg(test)]
 mod tests;

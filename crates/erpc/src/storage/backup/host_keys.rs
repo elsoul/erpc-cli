@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::account::commands::Outcome;
 use crate::storage::restic::{self, Credentials};
 
+/// Removes a restic key. Callers cleaning up after a failure ignore the
 /// error: a key left over there is harmless, since its password is gone.
 ///
 /// # Errors
