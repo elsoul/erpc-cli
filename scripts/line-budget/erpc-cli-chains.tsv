@@ -26,7 +26,7 @@ crates/erpc/src/chains/nitro/rpc.rs	ratchet	626	0
 crates/erpc/src/chains/polygon/rpc.rs	ratchet	1065	0
 crates/erpc/src/chains/robinhood/validator.rs	ratchet	781	0
 crates/erpc/src/chains/rollup/ops.rs	ratchet	572	0
-crates/erpc/src/chains/solana/migration/execute.rs	ratchet	415	0
+crates/erpc/src/chains/solana/migration/execute.rs	ratchet	412	0
 crates/erpc/src/chains/solana/migration/mod.rs	ratchet	622	0
 crates/erpc/src/chains/solana/native/deploy.rs	ratchet	501	0
 crates/erpc/src/chains/solana/native/mod.rs	ratchet	873	1

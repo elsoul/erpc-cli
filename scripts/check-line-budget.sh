@@ -11,29 +11,31 @@
 # `crates/*/templates/`, `crates/*/tests/`, `crates/*/examples/` and
 # `crates/*/benches/`) to two rules:
 #
-#   1. At most 400 non-`#[cfg(test)]` lines.
-#   2. Zero non-`#[cfg(test)]` `clippy::too_many_lines` allow attributes.
+#   1. At most 400 non-test lines.
+#   2. Zero non-test `clippy::too_many_lines` `allow` / `expect` attributes.
 #
 # Pre-existing files above 400 production lines or still carrying a
-# `clippy::too_many_lines` allow are recorded in per-subsystem shards under
-# `scripts/line-budget/<shard>.tsv` so parallel refactoring pull requests in
-# different subsystems do not contend on one shared baseline file. Each row
-# caps that file at its current production line count and allow count:
+# `clippy::too_many_lines` suppression are recorded in per-subsystem shards
+# under `scripts/line-budget/<shard>.tsv` so parallel refactoring pull requests
+# in different subsystems do not contend on one shared baseline file. Each row
+# caps that file at its current production line count and suppression count:
 #
-#   - growing a listed file by even one production line or one allow fails;
+#   - growing a listed file by even one production line or one suppression fails;
 #   - once a listed `ratchet` file drops to <= 400 production lines with 0
-#     allows (or is deleted/moved), keeping its stale row in `.tsv` fails, so
-#     graduated files cannot regress above 400 lines later;
+#     suppressions (or is deleted/moved), keeping its stale row in `.tsv` fails,
+#     so graduated files cannot regress above 400 lines later;
 #   - `data-table` rows mark pure static lookup tables that are intentionally
-#     kept in one file, still capped at their recorded ceiling and 0 allows.
+#     kept in one file, still capped at their recorded ceiling and 0 suppressions.
 #
 # Test code is identified syntactically with a Rust token lexer (comments,
-# nested block comments, normal/raw/byte strings and char literals ignored),
-# not by filename suffix: `#![cfg(test)]` files, `#[cfg(test)]` items (both
-# `;`-terminated declarations and balanced `{ ... }` blocks) and child modules
-# declared exclusively under `#[cfg(test)] mod ...;` are excluded from
-# production line and allow counts, while production code before and after an
-# inline `#[cfg(test)]` item is still counted.
+# nested block comments, normal/raw/byte/C strings and char literals ignored),
+# not by filename suffix: `#![cfg(test)]` (and compound `cfg(...)` predicates
+# such as `cfg(all(test, unix))` that are false whenever `test` is false),
+# outer test-only `#[cfg(...)]` items/fields/arms/expressions and child modules
+# reachable exclusively under test-only `mod ...;` declarations (excluding Cargo
+# crate roots and binary/build entrypoints) are excluded from production line
+# and suppression counts, while production code before, after, or on the same
+# line as an inline test-only construct is still counted.
 set -uo pipefail
 export LC_ALL=C
 
@@ -52,7 +54,10 @@ elif [ "$#" -ne 0 ]; then
 fi
 
 python3 -I -B - "$PWD" "$mode" <<'PY'
+from __future__ import annotations
+
 from pathlib import Path
+import os
 import re
 import subprocess
 import sys
@@ -103,7 +108,7 @@ def shard_for(path: str) -> str:
 
 
 def list_tracked_rs() -> list[str]:
-    clean_env = {k: v for k, v in __import__("os").environ.items() if not k.startswith("GIT_")}
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     proc = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "-z", "--", "crates"],
         capture_output=True,
@@ -123,6 +128,51 @@ def list_tracked_rs() -> list[str]:
             continue
         out.append(path)
     return sorted(out)
+
+
+def cargo_entrypoints(files_set: set[str]) -> set[str]:
+    roots = set()
+    for f in files_set:
+        parts = f.split("/")
+        if len(parts) == 3 and parts[0] == "crates" and parts[2] == "build.rs":
+            roots.add(f)
+        elif len(parts) == 4 and parts[0] == "crates" and parts[2] == "src" and parts[3] in ("lib.rs", "main.rs"):
+            roots.add(f)
+        elif len(parts) == 5 and parts[0] == "crates" and parts[2] == "src" and parts[3] == "bin":
+            roots.add(f)
+        elif len(parts) == 6 and parts[0] == "crates" and parts[2] == "src" and parts[3] == "bin" and parts[5] == "main.rs":
+            roots.add(f)
+    crates_dir = ROOT / "crates"
+    if crates_dir.is_dir():
+        for manifest in crates_dir.glob("*/Cargo.toml"):
+            if manifest.is_symlink() or not manifest.is_file():
+                continue
+            crate_dir = manifest.parent
+            text = manifest.read_text(encoding="utf-8", errors="replace")
+            for m in re.finditer(r'(?m)^\s*(?:path|build)\s*=\s*"([^"]+)"', text):
+                try:
+                    rel = (crate_dir / m.group(1)).resolve().relative_to(ROOT).as_posix()
+                    if rel in files_set:
+                        roots.add(rel)
+                except ValueError:
+                    pass
+    return roots
+
+
+def scan_char_or_lifetime(src: str, i: int, n: int) -> tuple[str, int] | None:
+    # Assumes src[i] == "'" (or called after leading 'b' for byte char).
+    if i + 2 < n and src[i + 1] == "\\":
+        if src[i + 2] == "\n":
+            return None
+        j = i + 3
+        while j < n and src[j] not in ("'", "\n"):
+            j += 1
+        if j < n and src[j] == "'":
+            return ("LIT", j + 1)
+        return None
+    if i + 2 < n and src[i + 1] not in ("'", "\n") and src[i + 2] == "'":
+        return ("LIT", i + 3)
+    return None
 
 
 def lex_rust(src: str):
@@ -194,24 +244,16 @@ def lex_rust(src: str):
                 i += 1
             yield ("LIT", "", sline, line)
             continue
-        if c == "'" or (c == "b" and i + 1 < n and src[i + 1] == "'"):
-            if c == "b":
-                i += 2
-                while i < n and src[i] != "'":
-                    i += 2 if src[i] == "\\" else 1
-                i += 1
+        if c == "b" and i + 1 < n and src[i + 1] == "'":
+            ch_res = scan_char_or_lifetime(src, i + 1, n)
+            if ch_res is not None:
+                _, i = ch_res
                 yield ("LIT", "", line, line)
                 continue
-            if i + 2 < n and src[i + 1] == "\\":
-                j = i + 2
-                while j < n and src[j] not in ("'", "\n"):
-                    j += 1
-                if j < n and src[j] == "'":
-                    i = j + 1
-                    yield ("LIT", "", line, line)
-                    continue
-            elif i + 2 < n and src[i + 1] != "'" and src[i + 2] == "'":
-                i += 3
+        if c == "'":
+            ch_res = scan_char_or_lifetime(src, i, n)
+            if ch_res is not None:
+                _, i = ch_res
                 yield ("LIT", "", line, line)
                 continue
             j = i + 1
@@ -228,8 +270,41 @@ def lex_rust(src: str):
             buf = []
             while j < n and depth > 0:
                 ch = src[j]
-                if ch == "\n":
-                    line += 1
+                if src.startswith("//", j):
+                    nl = src.find("\n", j)
+                    j = n if nl == -1 else nl
+                    continue
+                if src.startswith("/*", j):
+                    cdepth = 1
+                    j += 2
+                    while j < n and cdepth > 0:
+                        if src.startswith("/*", j):
+                            cdepth += 1
+                            j += 2
+                        elif src.startswith("*/", j):
+                            cdepth -= 1
+                            j += 2
+                        else:
+                            if src[j] == "\n":
+                                line += 1
+                            j += 1
+                    buf.append(" ")
+                    continue
+                if ch in ("r", "b", "c"):
+                    rj = j + (2 if src[j:j + 2] in ("br", "cr") else (1 if ch == "r" else 0))
+                    if rj > j:
+                        hashes = 0
+                        while rj < n and src[rj] == "#":
+                            hashes += 1
+                            rj += 1
+                        if rj < n and src[rj] == '"':
+                            close = '"' + ("#" * hashes)
+                            end = src.find(close, rj + 1)
+                            seg = src[j:] if end == -1 else src[j:end + len(close)]
+                            line += seg.count("\n")
+                            buf.append(seg)
+                            j = n if end == -1 else end + len(close)
+                            continue
                 if ch == '"':
                     buf.append(ch)
                     j += 1
@@ -250,6 +325,15 @@ def lex_rust(src: str):
                             continue
                         j += 1
                     continue
+                if ch == "'":
+                    ch_res = scan_char_or_lifetime(src, j, n)
+                    if ch_res is not None:
+                        _, nxt = ch_res
+                        buf.append(src[j:nxt])
+                        j = nxt
+                        continue
+                if ch == "\n":
+                    line += 1
                 if ch == "[":
                     depth += 1
                 elif ch == "]":
@@ -273,13 +357,112 @@ def lex_rust(src: str):
         i += 1
 
 
+def split_top_level_csv(text: str) -> list[str]:
+    parts = []
+    cur = []
+    depth = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            cur.append(ch)
+            i += 1
+            while i < n:
+                cur.append(text[i])
+                if text[i] == "\\" and i + 1 < n:
+                    i += 1
+                    cur.append(text[i])
+                elif text[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            item = "".join(cur).strip()
+            if item:
+                parts.append(item)
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def unwrap_call(expr: str, fn_name: str) -> str | None:
+    m = re.match(rf"^\s*{re.escape(fn_name)}\s*\((.*)\)\s*$", expr, re.DOTALL)
+    if not m:
+        return None
+    inner = m.group(1)
+    # Verify the outer parens match each other rather than `all(a), any(b)`.
+    depth = 0
+    i = 0
+    n = len(inner)
+    while i < n:
+        ch = inner[i]
+        if ch == '"':
+            i += 1
+            while i < n:
+                if inner[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if inner[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        i += 1
+    return inner if depth == 0 else None
+
+
+def cfg_pred_requires_test(pred: str) -> bool:
+    s = pred.strip()
+    if s == "test":
+        return True
+    all_inner = unwrap_call(s, "all")
+    if all_inner is not None:
+        return any(cfg_pred_requires_test(p) for p in split_top_level_csv(all_inner))
+    any_inner = unwrap_call(s, "any")
+    if any_inner is not None:
+        args = split_top_level_csv(any_inner)
+        return len(args) > 0 and all(cfg_pred_requires_test(p) for p in args)
+    return False
+
+
 def is_cfg_test(body: str) -> bool:
-    return "".join(body.split()) == "cfg(test)"
+    inner = unwrap_call(body, "cfg")
+    return inner is not None and cfg_pred_requires_test(inner)
+
+
+SUPPRESSION_RE = re.compile(r"\b(?:allow|expect)\s*\([^)]*\bclippy\s*::\s*too_many_lines\b")
 
 
 def has_too_many_lines_allow(body: str) -> bool:
+    cfg_attr_inner = unwrap_call(body, "cfg_attr")
+    if cfg_attr_inner is not None:
+        parts = split_top_level_csv(cfg_attr_inner)
+        if parts and cfg_pred_requires_test(parts[0]):
+            return False
+        rest = ", ".join(parts[1:])
+        return any(has_too_many_lines_allow(p) for p in parts[1:]) or bool(
+            SUPPRESSION_RE.search(" ".join(rest.split()))
+        )
     compact = " ".join(body.split())
-    return bool(re.search(r"\ballow\s*\([^)]*\bclippy\s*::\s*too_many_lines\b", compact))
+    return bool(SUPPRESSION_RE.search(compact))
 
 
 def resolve_child_mod(declaring_file: str, mod_name: str, path_attr: str | None, files_set: set[str]) -> list[str]:
@@ -290,25 +473,110 @@ def resolve_child_mod(declaring_file: str, mod_name: str, path_attr: str | None,
     if path_attr is not None:
         for d in (parent, base_dir):
             try:
-                rel = str((ROOT / d / path_attr).resolve().relative_to(ROOT))
-                if rel in files_set:
+                rel = (ROOT / d / path_attr).resolve().relative_to(ROOT).as_posix()
+                if rel in files_set and rel not in cands:
                     cands.append(rel)
             except ValueError:
                 pass
     else:
         for rel_p in (base_dir / f"{mod_name}.rs", base_dir / mod_name / "mod.rs"):
             rel = rel_p.as_posix()
-            if rel in files_set:
+            if rel in files_set and rel not in cands:
                 cands.append(rel)
     return cands
 
 
+def iter_external_mod_decls(toks: list[tuple[str, str, int, int]]):
+    idx = 0
+    n = len(toks)
+    while idx < n:
+        attrs = []
+        while idx < n and toks[idx][0] == "ATTR":
+            attrs.append(toks[idx])
+            idx += 1
+        j = idx
+        if j < n and toks[j][0] == "IDENT" and toks[j][1] == "pub":
+            j += 1
+            if j < n and toks[j][0] == "PUNCT" and toks[j][1] == "(":
+                pd = 1
+                j += 1
+                while j < n and pd > 0:
+                    if toks[j][0] == "PUNCT" and toks[j][1] == "(":
+                        pd += 1
+                    elif toks[j][0] == "PUNCT" and toks[j][1] == ")":
+                        pd -= 1
+                    j += 1
+        if (
+            j + 2 < n
+            and toks[j][0] == "IDENT"
+            and toks[j][1] == "mod"
+            and toks[j + 1][0] == "IDENT"
+            and toks[j + 2][0] == "PUNCT"
+            and toks[j + 2][1] == ";"
+        ):
+            mod_name = toks[j + 1][1]
+            path_attr = None
+            cfg_t = False
+            for _, body, _, _ in attrs:
+                if is_cfg_test(body):
+                    cfg_t = True
+                m = re.match(r'^\s*path\s*=\s*"([^"]+)"\s*$', body)
+                if m:
+                    path_attr = m.group(1)
+            yield (mod_name, path_attr, cfg_t)
+            idx = j + 3
+        else:
+            idx = (idx + 1) if idx == j else j
+
+
+def scan_cfg_test_item_end(toks: list[tuple[str, str, int, int]], start: int) -> int:
+    # `start` points to the first token after the contiguous outer `ATTR` block.
+    n = len(toks)
+    j = start
+    bdepth = 0
+    pdepth = 0
+    while j < n:
+        tk, tb, _, _ = toks[j]
+        if tk == "PUNCT":
+            if tb in ("(", "["):
+                pdepth += 1
+            elif tb in (")", "]"):
+                if pdepth == 0 and bdepth == 0:
+                    # Enclosing tuple/call/slice delimiter closed before `;`/`,`.
+                    return j
+                pdepth = max(0, pdepth - 1)
+            elif tb == "{" and pdepth == 0:
+                bdepth += 1
+            elif tb == "}" and pdepth == 0:
+                if bdepth == 0:
+                    # Enclosing struct/enum/match/block closed without trailing `;`/`,`.
+                    return j
+                bdepth -= 1
+                if bdepth == 0:
+                    nxt = j + 1
+                    if nxt < n and toks[nxt][0] == "PUNCT" and toks[nxt][1] in (",", ";"):
+                        return nxt + 1
+                    if nxt < n and (
+                        (toks[nxt][0] == "IDENT" and toks[nxt][1] in ("else", "if"))
+                        or (toks[nxt][0] == "PUNCT" and toks[nxt][1] in ("=", "|", ".", "?"))
+                    ):
+                        j += 1
+                        continue
+                    return nxt
+            elif tb in (";", ",") and bdepth == 0 and pdepth == 0:
+                return j + 1
+        j += 1
+    return n
+
+
 def measure_files(rs_files: list[str]):
     files_set = set(rs_files)
+    entrypoints = cargo_entrypoints(files_set)
     parsed = {}
-    test_mod_refs = set()
-    prod_mod_refs = set()
-    inner_cfg_test = set()
+    prod_edges: dict[str, set[str]] = {f: set() for f in rs_files}
+    test_edges: dict[str, set[str]] = {f: set() for f in rs_files}
+    all_children: set[str] = set()
+    inner_cfg_test: set[str] = set()
     errors = []
 
     for f in rs_files:
@@ -331,116 +599,78 @@ def measure_files(rs_files: list[str]):
         if any(k == "INNER_ATTR" and is_cfg_test(b) for k, b, _, _ in toks):
             inner_cfg_test.add(f)
 
-        idx = 0
-        while idx < len(toks):
-            # Collect contiguous outer attributes on an item
-            attrs = []
-            while idx < len(toks) and toks[idx][0] == "ATTR":
-                attrs.append(toks[idx])
-                idx += 1
-            j = idx
-            if j < len(toks) and toks[j][0] == "IDENT" and toks[j][1] == "pub":
-                j += 1
-                if j < len(toks) and toks[j][0] == "PUNCT" and toks[j][1] == "(":
-                    pd = 1
-                    j += 1
-                    while j < len(toks) and pd > 0:
-                        if toks[j][0] == "PUNCT" and toks[j][1] == "(":
-                            pd += 1
-                        elif toks[j][0] == "PUNCT" and toks[j][1] == ")":
-                            pd -= 1
-                        j += 1
-            if (
-                j + 2 < len(toks)
-                and toks[j][0] == "IDENT"
-                and toks[j][1] == "mod"
-                and toks[j + 1][0] == "IDENT"
-                and toks[j + 2][0] == "PUNCT"
-                and toks[j + 2][1] == ";"
-            ):
-                mod_name = toks[j + 1][1]
-                path_attr = None
-                cfg_t = False
-                for _, body, _, _ in attrs:
-                    if is_cfg_test(body):
-                        cfg_t = True
-                    m = re.match(r'^\s*path\s*=\s*"([^"]+)"\s*$', body)
-                    if m:
-                        path_attr = m.group(1)
-                targets = resolve_child_mod(f, mod_name, path_attr, files_set)
-                if cfg_t:
-                    test_mod_refs.update(targets)
-                else:
-                    prod_mod_refs.update(targets)
-                idx = j + 3
+        for mod_name, path_attr, cfg_t in iter_external_mod_decls(toks):
+            targets = resolve_child_mod(f, mod_name, path_attr, files_set)
+            all_children.update(targets)
+            if cfg_t:
+                test_edges[f].update(targets)
             else:
-                if idx == j and not attrs:
-                    idx += 1
-                elif idx == j and attrs:
-                    idx += 1
-                else:
-                    idx = j
+                prod_edges[f].update(targets)
 
-    # Expand transitive child modules inside test-only modules
-    pure_test_files = set(inner_cfg_test) | (test_mod_refs - prod_mod_refs)
-    changed = True
-    while changed:
-        changed = False
-        for tf in list(pure_test_files):
-            if tf not in parsed:
-                continue
-            _, toks = parsed[tf]
-            for idx, (k, b, _, _) in enumerate(toks):
-                if k == "IDENT" and b == "mod" and idx + 2 < len(toks) and toks[idx + 1][0] == "IDENT" and toks[idx + 2] == ("PUNCT", ";", toks[idx + 2][2], toks[idx + 2][3]):
-                    for child in resolve_child_mod(tf, toks[idx + 1][1], None, files_set):
-                        if child not in prod_mod_refs and child not in pure_test_files:
-                            pure_test_files.add(child)
-                            changed = True
+    # Production roots: Cargo targets (lib/main/build/bin) plus standalone files with no incoming `mod` edge.
+    prod_roots = (entrypoints | (set(parsed.keys()) - all_children)) - inner_cfg_test
+    prod_reachable = set(prod_roots)
+    stack = list(prod_roots)
+    while stack:
+        cur = stack.pop()
+        for nxt in prod_edges.get(cur, ()):
+            if nxt not in inner_cfg_test and nxt not in prod_reachable:
+                prod_reachable.add(nxt)
+                stack.append(nxt)
+
+    test_seeds = set(inner_cfg_test)
+    for f in parsed:
+        test_seeds.update(test_edges[f])
+    test_reachable = set(test_seeds)
+    stack = list(test_seeds)
+    while stack:
+        cur = stack.pop()
+        for nxt in prod_edges.get(cur, ()) | test_edges.get(cur, ()):
+            if nxt not in test_reachable:
+                test_reachable.add(nxt)
+                stack.append(nxt)
+
+    pure_test_files = inner_cfg_test | (test_reachable - prod_reachable)
 
     measured = {}
     for f, (total_lines, toks) in sorted(parsed.items()):
         if f in pure_test_files:
             continue
-        test_lines = set()
+        in_test_span_lines = set()
+        prod_token_lines = set()
         prod_allows = 0
         idx = 0
-        while idx < len(toks):
-            k, b, sl, el = toks[idx]
-            if k == "ATTR" and is_cfg_test(b):
-                start_line = sl
-                j = idx + 1
-                while j < len(toks) and toks[j][0] == "ATTR":
-                    j += 1
-                bdepth = 0
-                pdepth = 0
-                end_line = el
-                while j < len(toks):
-                    tk, tb, _, tel = toks[j]
-                    end_line = tel
-                    if tk == "PUNCT":
-                        if tb in ("(", "["):
-                            pdepth += 1
-                        elif tb in (")", "]"):
-                            pdepth = max(0, pdepth - 1)
-                        elif tb == "{" and pdepth == 0:
-                            bdepth += 1
-                        elif tb == "}" and pdepth == 0:
-                            bdepth -= 1
-                            if bdepth == 0:
-                                j += 1
-                                break
-                        elif tb == ";" and bdepth == 0 and pdepth == 0:
-                            j += 1
-                            break
-                    j += 1
-                for ln in range(start_line, end_line + 1):
-                    test_lines.add(ln)
-                idx = j
+        n = len(toks)
+        while idx < n:
+            if toks[idx][0] == "ATTR":
+                attr_start = idx
+                while idx < n and toks[idx][0] == "ATTR":
+                    idx += 1
+                attrs = toks[attr_start:idx]
+                if any(is_cfg_test(b) for _, b, _, _ in attrs):
+                    end_idx = scan_cfg_test_item_end(toks, idx)
+                    start_line = toks[attr_start][2]
+                    end_line = toks[end_idx - 1][3]
+                    for ln in range(start_line, end_line + 1):
+                        in_test_span_lines.add(ln)
+                    idx = end_idx
+                    continue
+                for _, b, sl, el in attrs:
+                    if has_too_many_lines_allow(b):
+                        prod_allows += 1
+                    for ln in range(sl, el + 1):
+                        prod_token_lines.add(ln)
                 continue
-            if k in ("ATTR", "INNER_ATTR") and has_too_many_lines_allow(b):
+
+            k, b, sl, el = toks[idx]
+            if k == "INNER_ATTR" and has_too_many_lines_allow(b):
                 prod_allows += 1
+            for ln in range(sl, el + 1):
+                prod_token_lines.add(ln)
             idx += 1
-        prod_lines = total_lines - len(test_lines)
+
+        excluded_lines = in_test_span_lines - prod_token_lines
+        prod_lines = total_lines - len(excluded_lines)
         measured[f] = (prod_lines, prod_allows)
 
     return measured, errors
@@ -464,6 +694,10 @@ def write_baseline(measured: dict[str, tuple[int, int]]):
         for f, kind, pl, al in rows:
             lines.append(f"{f}\t{kind}\t{pl}\t{al}")
         (BUDGET_DIR / f"{shard}.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def is_ascii_uint(s: str) -> bool:
+    return len(s) > 0 and s.isascii() and s.isdigit()
 
 
 def load_baseline():
@@ -491,8 +725,8 @@ def load_baseline():
             if kind not in ("ratchet", "data-table"):
                 errors.append(f"scripts/line-budget/{entry.name}:{lineno}: invalid kind {kind!r}")
                 continue
-            if not max_l_s.isdigit() or not max_a_s.isdigit():
-                errors.append(f"scripts/line-budget/{entry.name}:{lineno}: non-integer ceiling")
+            if not is_ascii_uint(max_l_s) or not is_ascii_uint(max_a_s):
+                errors.append(f"scripts/line-budget/{entry.name}:{lineno}: non-ASCII-integer ceiling")
                 continue
             max_l, max_a = int(max_l_s), int(max_a_s)
             if shard_for(path) != shard:
@@ -547,7 +781,7 @@ for path, (shard, kind, max_l, max_a) in sorted(baseline.items()):
         )
     if allows > max_a:
         errors.append(
-            f"{path}: {allows} clippy::too_many_lines allow(s) exceeds its ceiling of {max_a} "
+            f"{path}: {allows} clippy::too_many_lines suppression(s) exceeds its ceiling of {max_a} "
             f"(scripts/line-budget/{shard}.tsv)"
         )
 
@@ -560,7 +794,7 @@ for path, (prod_l, allows) in sorted(measured.items()):
         )
     if allows > 0:
         errors.append(
-            f"{path}: {allows} clippy::too_many_lines allow(s) in production code; decompose the function instead of suppressing the lint"
+            f"{path}: {allows} clippy::too_many_lines suppression(s) in production code; decompose the function instead of suppressing the lint"
         )
 
 if errors:

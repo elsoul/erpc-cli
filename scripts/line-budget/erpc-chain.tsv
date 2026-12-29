@@ -5,7 +5,7 @@ crates/erpc-chain-arc/src/releases.rs	ratchet	519	0
 crates/erpc-chain-arc/src/validator.rs	ratchet	691	0
 crates/erpc-chain-eth/src/releases.rs	ratchet	578	0
 crates/erpc-chain-op/src/snapshot.rs	ratchet	475	0
-crates/erpc-chain-solana/src/cli.rs	ratchet	650	0
+crates/erpc-chain-solana/src/cli.rs	ratchet	523	0
 crates/erpc-chain-solana/src/identity.rs	ratchet	557	0
 crates/erpc-chain-solana/src/versions.rs	ratchet	531	0
 crates/erpc-chain/src/arc_inventory.rs	ratchet	609	0

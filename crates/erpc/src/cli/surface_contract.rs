@@ -27,14 +27,19 @@ const PILOT_AI_ARGS: &[&str] = &[
     "details",
 ];
 
-fn write_arg(out: &mut String, path: &str, arg: &Arg) {
+#[cfg(feature = "security-check-pilot")]
+const EXPECTED_PILOT_AI_SURFACE: &str = "\
+arg erpc ai :: security_check short=- long=--security-check env=- flags=[] choices=-
+arg erpc ai :: list short=- long=--list env=- flags=[] choices=-
+arg erpc ai :: kind short=- long=--kind env=- flags=[val] choices=vps,bare-metal
+arg erpc ai :: id short=- long=--id env=- flags=[val] choices=-
+arg erpc ai :: host_key short=- long=--host-key env=- flags=[val] choices=-
+arg erpc ai :: ssh_user short=- long=--ssh-user env=- flags=[val] choices=-
+arg erpc ai :: details short=- long=--details env=- flags=[] choices=-
+";
+
+fn format_arg(out: &mut String, path: &str, arg: &Arg) {
     let id = arg.get_id().as_str();
-    if matches!(id, "help" | "version") {
-        return;
-    }
-    if path == "erpc ai" && PILOT_AI_ARGS.contains(&id) {
-        return;
-    }
     let short = arg
         .get_short()
         .map_or_else(|| "-".to_owned(), |c| format!("-{c}"));
@@ -76,6 +81,17 @@ fn write_arg(out: &mut String, path: &str, arg: &Arg) {
     );
 }
 
+fn write_arg(out: &mut String, path: &str, arg: &Arg) {
+    let id = arg.get_id().as_str();
+    if matches!(id, "help" | "version") {
+        return;
+    }
+    if path == "erpc ai" && PILOT_AI_ARGS.contains(&id) {
+        return;
+    }
+    format_arg(out, path, arg);
+}
+
 fn walk_command(out: &mut String, path: &str, cmd: &Command) {
     let mut aliases: Vec<&str> = cmd.get_visible_aliases().collect();
     aliases.sort_unstable();
@@ -107,7 +123,8 @@ fn render_surface() -> String {
         "Identifier: Apache-2.0\n",
         "# Generated CLI surface contract (static clap tree, per-chain trees, error codes).\n",
     ));
-    let root = Cli::command();
+    let mut root = Cli::command();
+    root.build();
     walk_command(&mut out, "erpc", &root);
 
     for role in [Role::Validator, Role::Rpc, Role::Node] {
@@ -115,7 +132,8 @@ fn render_surface() -> String {
             if !chain.roles().contains(&role) {
                 continue;
             }
-            let tree = crate::node::tree::command(role, chain);
+            let mut tree = crate::node::tree::command(role, chain);
+            tree.build();
             let prefix = format!("node-tree {role} --chain {chain}");
             walk_command(&mut out, &prefix, &tree);
         }
@@ -180,14 +198,19 @@ fn cli_surface_matches_golden_contract() {
 
     #[cfg(feature = "security-check-pilot")]
     {
-        let root = Cli::command();
+        let mut root = Cli::command();
+        root.build();
         let ai = root.find_subcommand("ai").expect("ai subcommand");
-        let ids: Vec<&str> = ai.get_arguments().map(|a| a.get_id().as_str()).collect();
+        let mut pilot_actual = String::new();
         for pilot_id in PILOT_AI_ARGS {
-            assert!(
-                ids.contains(pilot_id),
-                "security-check-pilot arg {pilot_id} missing from `erpc ai`"
-            );
+            let arg = ai
+                .get_arguments()
+                .find(|a| a.get_id().as_str() == *pilot_id)
+                .unwrap_or_else(|| {
+                    panic!("security-check-pilot arg {pilot_id} missing from `erpc ai`")
+                });
+            format_arg(&mut pilot_actual, "erpc ai", arg);
         }
+        assert_eq!(pilot_actual, EXPECTED_PILOT_AI_SURFACE);
     }
 }

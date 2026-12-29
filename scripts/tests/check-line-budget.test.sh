@@ -3,23 +3,31 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Self-tests for scripts/check-line-budget.sh:
-#   - the live repository passes;
-#   - a new file <= 400 production lines with 0 allows passes;
+#   - the live repository passes (including under /usr/bin/python3 if present);
+#   - a new file <= 400 production lines with 0 suppressions passes;
 #   - a new file > 400 production lines fails;
 #   - an inline `#[cfg(test)] mod helper;` near the top of a file does not hide
 #     > 400 production lines below it;
-#   - a 390-line production file with a 500-line `#[cfg(test)] mod tests { ... }`
-#     block passes;
-#   - a child module declared exclusively under `#[cfg(test)] mod ...;` may
-#     exceed 400 lines, whereas an unconditional `mod fake_tests;` > 400 lines
-#     fails despite its `_tests.rs` suffix;
+#   - comma-terminated `#[cfg(test)]` struct fields/match arms and brace-closed
+#     tail `#[cfg(test)]` expressions do not swallow subsequent production lines
+#     or suppressions, and same-line mixed production + `#[cfg(test)]` code still
+#     counts the production line and suppression;
+#   - compound `#[cfg(all(test, unix))]` items, preceding outer attributes, and
+#     transitive `#[path = "..."]` child modules are excluded as test-only,
+#     whereas `#[cfg(any(test, unix))]` and `#[cfg(not(test))]` stay counted as
+#     production code;
+#   - `#[cfg(test)] #[path = "lib.rs"] mod hide;` cannot exclude Cargo crate
+#     roots or binary entrypoints;
+#   - escaped single-quote char literals (`'\''`, `b'\''`) lex cleanly;
 #   - an unlisted `<= 400`-line file carrying `#[allow(clippy::too_many_lines)]`
-#     in production code fails, while one inside `#[cfg(test)]` passes;
-#   - growing a listed `ratchet` file by 1 production line or 1 allow fails;
-#   - shrinking a listed `ratchet` file to <= 400 lines and 0 allows fails
+#     or `#[expect(clippy::too_many_lines)]` in production code fails, while one
+#     inside `#[cfg(test)]` or `#[cfg_attr(test, ...)]` passes;
+#   - growing a listed `ratchet` file by 1 production line or 1 suppression fails;
+#   - shrinking a listed `ratchet` file to <= 400 lines and 0 suppressions fails
 #     until its stale row is removed from its shard `.tsv`;
 #   - a deleted file still listed in `.tsv`, a wrong-shard row, a duplicate row,
-#     a symlink under `crates/` or `scripts/line-budget/`, and a NUL byte fail.
+#     a non-ASCII digit ceiling, a symlink under `crates/` or
+#     `scripts/line-budget/`, and a NUL byte fail.
 set -uo pipefail
 export LC_ALL=C
 
@@ -54,15 +62,28 @@ else
   ok 1 "the repository passes"
 fi
 
+# 2. When /usr/bin/python3 exists (e.g. macOS system Python 3.9), the gate passes under it too.
+if [ -x /usr/bin/python3 ]; then
+  if PATH="/usr/bin:/bin" "$gate" >/dev/null 2>&1; then
+    ok 0 "the repository passes under /usr/bin/python3"
+  else
+    PATH="/usr/bin:/bin" "$gate" >&2
+    ok 1 "the repository passes under /usr/bin/python3"
+  fi
+fi
+
 python3 -I -B - "$gate" "$work" <<'PY'
+from __future__ import annotations
+
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
 
 GATE = Path(sys.argv[1])
 WORK = Path(sys.argv[2])
-CLEAN = {k: v for k, v in __import__("os").environ.items() if not k.startswith("GIT_")}
+CLEAN = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 SHARDS = (
     "erpc-cli-chains",
@@ -119,10 +140,14 @@ def make_fixture(name: str) -> Path:
     )
     for s in SHARDS:
         (repo / f"scripts/line-budget/{s}.tsv").write_text(header, encoding="utf-8")
-    (repo / "crates/erpc-core/src").mkdir(parents=True)
-    (repo / "crates/erpc-core/src/lib.rs").write_text("pub fn a() {}\n", encoding="utf-8")
-    git(repo, "add", "-A")
     return repo
+
+
+def write_tracked(repo: Path, rel: str, content: str):
+    p = repo / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(content, encoding="utf-8")
+    git(repo, "add", "--", rel)
 
 
 def run_gate(repo: Path) -> tuple[int, str]:
@@ -131,140 +156,270 @@ def run_gate(repo: Path) -> tuple[int, str]:
         cwd=str(repo),
         capture_output=True,
         text=True,
-        env={"PATH": CLEAN["PATH"]},
+        env=CLEAN,
     )
-    return proc.returncode, proc.stderr + proc.stdout
+    return proc.returncode, proc.stderr.strip()
 
 
-def lines_of(n: int) -> str:
-    return "".join(f"pub const C{i}: u32 = {i};\n" for i in range(n))
+def rust_lines(count: int, prefix: str = "pub const C") -> str:
+    return "\n".join(f"{prefix}_{i}: usize = {i};" for i in range(count)) + "\n"
 
 
-# Known-good: 400 production lines + 500 #[cfg(test)] lines
-r = make_fixture("good-400-plus-tests")
-(r / "crates/erpc-core/src/small.rs").write_text(
-    lines_of(399) + "#[cfg(test)]\nmod tests {\n" + "".join("    #[test] fn t() {}\n" for _ in range(500)) + "}\n",
-    encoding="utf-8",
-)
-git(r, "add", "-A")
-rc, out = run_gate(r)
-check(rc == 0, "400 prod lines + 500 #[cfg(test)] lines passes", out)
+# Case A: 400 prod lines + 500 #[cfg(test)] lines passes.
+r = make_fixture("ok_400_plus_tests")
+test_block = "#[cfg(test)]\nmod tests {\n" + "\n".join(f"    const T_{i}: usize = {i};" for i in range(497)) + "\n}\n"
+write_tracked(r, "crates/erpc-core/src/ok.rs", rust_lines(400) + test_block)
+rc, err = run_gate(r)
+check(rc == 0, "400 prod lines + 500 #[cfg(test)] lines passes", err)
 
-# Known-bad: 401 production lines
-r = make_fixture("bad-401")
-(r / "crates/erpc-core/src/over.rs").write_text(lines_of(401), encoding="utf-8")
-git(r, "add", "-A")
-rc, out = run_gate(r)
-check(rc == 1 and "exceeds the 400-line budget" in out, "401 prod lines fails", out)
+# Case B: 401 prod lines fails.
+r = make_fixture("fail_401")
+write_tracked(r, "crates/erpc-core/src/big.rs", rust_lines(401))
+rc, err = run_gate(r)
+check(rc != 0 and "401 production lines exceeds the 400-line budget" in err, "401 prod lines fails", err)
 
-# Known-bad: early `#[cfg(test)] mod helper;` does NOT hide 401 prod lines after it
-r = make_fixture("bad-early-cfg-test")
-(r / "crates/erpc-core/src/helper.rs").write_text(lines_of(450), encoding="utf-8")
-(r / "crates/erpc-core/src/lib.rs").write_text(
-    "#[cfg(test)]\nmod helper;\n" + lines_of(401),
-    encoding="utf-8",
-)
-git(r, "add", "-A")
-rc, out = run_gate(r)
+# Case C: early #[cfg(test)] mod helper; does NOT hide 401 prod lines below it, while helper.rs (>400 lines) is excluded.
+r = make_fixture("early_cfg_test_mod")
+src = "#[cfg(test)]\nmod helper;\n" + rust_lines(401)
+write_tracked(r, "crates/erpc-core/src/lib.rs", src)
+write_tracked(r, "crates/erpc-core/src/helper.rs", rust_lines(600, "const H"))
+rc, err = run_gate(r)
 check(
-    rc == 1 and "crates/erpc-core/src/lib.rs: 401 production lines" in out and "helper.rs" not in out,
+    rc != 0 and "crates/erpc-core/src/lib.rs: 401 production lines" in err and "helper.rs" not in err,
     "early #[cfg(test)] mod helper excludes helper.rs but still counts 401 prod lines after it",
-    out,
+    err,
 )
 
-# Known-bad: unconditional `mod fake_tests;` > 400 lines is NOT exempted by `_tests.rs` suffix
-r = make_fixture("bad-suffix-spoof")
-(r / "crates/erpc-core/src/lib.rs").write_text("mod fake_tests;\n", encoding="utf-8")
-(r / "crates/erpc-core/src/fake_tests.rs").write_text(lines_of(405), encoding="utf-8")
-git(r, "add", "-A")
-rc, out = run_gate(r)
-check(rc == 1 and "fake_tests.rs: 405 production lines" in out, "unconditional _tests.rs module > 400 lines fails", out)
+# Case D: unconditional `mod fake_tests;` > 400 lines fails despite `_tests.rs` filename.
+r = make_fixture("fake_tests_suffix")
+write_tracked(r, "crates/erpc-core/src/lib.rs", "mod fake_tests;\n")
+write_tracked(r, "crates/erpc-core/src/fake_tests.rs", rust_lines(450))
+rc, err = run_gate(r)
+check(rc != 0 and "fake_tests.rs: 450 production lines" in err, "unconditional _tests.rs module > 400 lines fails", err)
 
-# Known-bad: unlisted <= 400L file with `#[allow(clippy::too_many_lines)]` in prod fails; in #[cfg(test)] passes
-r = make_fixture("bad-allow")
-(r / "crates/erpc-core/src/allow_prod.rs").write_text(
-    "#[allow(clippy::too_many_lines)]\npub fn f() {}\n",
-    encoding="utf-8",
+# Case E: comma-terminated #[cfg(test)] struct field and brace-closed tail #[cfg(test)] expr do NOT swallow prod lines or allows.
+r = make_fixture("comma_struct_field")
+struct_src = (
+    "pub struct Api {\n"
+    "    pub live: u32,\n"
+    "    #[cfg(test)]\n"
+    "    pub stub: u32,\n"
+    "}\n"
+    + rust_lines(398)
 )
-git(r, "add", "-A")
-rc, out = run_gate(r)
-check(rc == 1 and "clippy::too_many_lines allow(s) in production code" in out, "new production too_many_lines allow fails", out)
+write_tracked(r, "crates/erpc-core/src/field.rs", struct_src)
+rc, err = run_gate(r)
+check(
+    rc != 0 and "field.rs: 401 production lines" in err,
+    "comma-terminated #[cfg(test)] struct field does not swallow following production lines",
+    err,
+)
 
-r = make_fixture("good-allow-in-test")
-(r / "crates/erpc-core/src/allow_test.rs").write_text(
-    "pub fn f() {}\n#[cfg(test)]\nmod tests {\n    #[allow(clippy::too_many_lines)]\n    fn big_test() {}\n}\n",
-    encoding="utf-8",
+r = make_fixture("tail_expr_cfg_test")
+tail_src = (
+    "pub fn f() {\n"
+    "    let _x = 1;\n"
+    "    #[cfg(test)]\n"
+    "    let _y = 2\n"
+    "}\n"
+    + rust_lines(398)
 )
-git(r, "add", "-A")
-rc, out = run_gate(r)
-check(rc == 0, "too_many_lines allow inside #[cfg(test)] passes", out)
+write_tracked(r, "crates/erpc-core/src/tail.rs", tail_src)
+rc, err = run_gate(r)
+check(
+    rc != 0 and "tail.rs: 401 production lines" in err,
+    "brace-closed #[cfg(test)] tail expression stops before enclosing `}`",
+    err,
+)
 
-# Ratchet ceiling enforcement: exact ceiling passes, +1 line fails, +1 allow fails, <=400L stale row fails
-r = make_fixture("ratchet-ceilings")
-(r / "crates/erpc-ai/src").mkdir(parents=True)
-(r / "crates/erpc-ai/src/big.rs").write_text(
-    "#[allow(clippy::too_many_lines)]\n" + lines_of(499),
-    encoding="utf-8",
+# Case F: same-line mixed production + #[cfg(test)] still counts production line and allow.
+r = make_fixture("same_line_mix")
+mix_line = "#[allow(clippy::too_many_lines)] pub fn sneaky() {} #[cfg(test)] const D: u8 = 0;\n"
+write_tracked(r, "crates/erpc-core/src/mix.rs", mix_line + rust_lines(400))
+rc, err = run_gate(r)
+check(
+    rc != 0 and "mix.rs: 401 production lines" in err and "1 clippy::too_many_lines suppression(s)" in err,
+    "same-line production + #[cfg(test)] counts both the production line and suppression",
+    err,
 )
+
+# Case G: compound #[cfg(all(test, unix))] + preceding outer attr + transitive #[path = "..."] child modules excluded;
+# #[cfg(any(test, unix))] and #[cfg(not(test))] remain counted as production.
+r = make_fixture("compound_cfg_all_test")
+compound_ok = (
+    rust_lines(395)
+    + '#[cfg(all(test, target_os = "linux"))]\n'
+    + '#[path = "ext_tests.rs"]\n'
+    + "mod ext_tests;\n"
+    + "#[allow(clippy::too_many_lines)]\n"
+    + "#[cfg(all(unix, test))]\n"
+    + "fn unix_only_test() {\n"
+    + "\n".join(f"    let _v{i} = {i};" for i in range(120))
+    + "\n}\n"
+)
+write_tracked(r, "crates/erpc-core/src/lib.rs", compound_ok)
+write_tracked(
+    r,
+    "crates/erpc-core/src/ext_tests.rs",
+    '#[path = "nested/deep_tests.rs"]\npub(super) mod deep_tests;\n' + rust_lines(450, "const E"),
+)
+write_tracked(r, "crates/erpc-core/src/nested/deep_tests.rs", rust_lines(500, "const D"))
+rc, err = run_gate(r)
+check(
+    rc == 0,
+    "#[cfg(all(test, ...))], preceding outer attrs, and transitive #[path] test modules are excluded",
+    err,
+)
+
+r = make_fixture("compound_cfg_any_and_not")
+write_tracked(
+    r,
+    "crates/erpc-core/src/any_bad.rs",
+    "#[cfg(any(test, unix))]\npub mod m {\n" + rust_lines(405) + "}\n",
+)
+write_tracked(
+    r,
+    "crates/erpc-core/src/not_bad.rs",
+    "#[cfg(not(test))]\npub mod m {\n" + rust_lines(405) + "}\n",
+)
+rc, err = run_gate(r)
+check(
+    rc != 0 and "any_bad.rs" in err and "not_bad.rs" in err,
+    "#[cfg(any(test, unix))] and #[cfg(not(test))] remain counted as production code",
+    err,
+)
+
+# Case H: #[cfg(test)] #[path = "lib.rs"] mod hide; cannot exclude Cargo crate roots or bin entrypoints.
+r = make_fixture("cannot_hide_crate_root")
+write_tracked(r, "crates/erpc-core/src/lib.rs", "mod other;\n" + rust_lines(410))
+write_tracked(r, "crates/erpc-core/src/other.rs", '#[cfg(test)]\n#[path = "lib.rs"]\nmod hide;\n')
+write_tracked(r, "crates/erpc-core/src/bin/tool.rs", rust_lines(410))
+write_tracked(r, "crates/erpc-core/src/sneak.rs", '#[cfg(test)]\n#[path = "bin/tool.rs"]\nmod hide_bin;\n')
+rc, err = run_gate(r)
+check(
+    rc != 0 and "crates/erpc-core/src/lib.rs" in err and "crates/erpc-core/src/bin/tool.rs" in err,
+    "#[cfg(test)] #[path = ...] cannot exclude Cargo crate roots or src/bin entrypoints",
+    err,
+)
+
+# Case I: escaped single-quote char literals ('\'' and b'\'') lex cleanly without hiding prod lines.
+r = make_fixture("escaped_quote_char")
+quote_src = "pub const Q1: char = '\\'';\npub const Q2: u8 = b'\\'';\n" + rust_lines(399)
+write_tracked(r, "crates/erpc-core/src/quotes.rs", quote_src)
+rc, err = run_gate(r)
+check(rc != 0 and "quotes.rs: 401 production lines" in err, "escaped single-quote char literals lex cleanly", err)
+
+# Case J: unlisted <=400L file with #[allow(clippy::too_many_lines)] or #[expect(clippy::too_many_lines)] fails;
+# inside #[cfg(test)] or #[cfg_attr(test, ...)] passes.
+r = make_fixture("allow_and_expect_prod")
+write_tracked(r, "crates/erpc-core/src/a.rs", "#[allow(clippy::too_many_lines)]\npub fn f() {}\n")
+write_tracked(r, "crates/erpc-core/src/e.rs", "#[expect(clippy::too_many_lines)]\npub fn g() {}\n")
+rc, err = run_gate(r)
+check(
+    rc != 0 and "a.rs: 1 clippy::too_many_lines" in err and "e.rs: 1 clippy::too_many_lines" in err,
+    "production #[allow(clippy::too_many_lines)] and #[expect(clippy::too_many_lines)] both fail",
+    err,
+)
+
+r = make_fixture("allow_and_expect_test")
+write_tracked(
+    r,
+    "crates/erpc-core/src/a.rs",
+    "#[cfg_attr(test, allow(clippy::too_many_lines))]\npub fn prod_fn() {}\n"
+    "#[cfg(test)]\nmod t {\n    #[expect(clippy::too_many_lines)]\n    fn f() {}\n}\n",
+)
+rc, err = run_gate(r)
+check(rc == 0, "too_many_lines allow/expect gated on test passes", err)
+
+# Case K: ratchet file at ceiling passes; +1 prod line fails; +1 suppression fails; shrinking to <=400L with stale row fails.
+r = make_fixture("ratchet_checks")
+write_tracked(r, "crates/erpc-ai/src/legacy.rs", rust_lines(450))
 tsv = r / "scripts/line-budget/erpc-ai.tsv"
-tsv.write_text(tsv.read_text() + "crates/erpc-ai/src/big.rs\tratchet\t500\t1\n", encoding="utf-8")
-git(r, "add", "-A")
-rc, out = run_gate(r)
-check(rc == 0, "ratchet file at exact ceiling passes", out)
+tsv.write_text(tsv.read_text() + "crates/erpc-ai/src/legacy.rs\tratchet\t450\t0\n", encoding="utf-8")
+rc, err = run_gate(r)
+check(rc == 0, "ratchet file at exact ceiling passes", err)
 
-(r / "crates/erpc-ai/src/big.rs").write_text(
-    "#[allow(clippy::too_many_lines)]\n" + lines_of(500),
+write_tracked(r, "crates/erpc-ai/src/legacy.rs", rust_lines(451))
+rc, err = run_gate(r)
+check(rc != 0 and "451 production lines exceeds its ratchet ceiling of 450" in err, "ratchet file growing by 1 line fails", err)
+
+write_tracked(r, "crates/erpc-ai/src/legacy.rs", "#[expect(clippy::too_many_lines)]\npub fn f() {}\n" + rust_lines(448))
+rc, err = run_gate(r)
+check(rc != 0 and "exceeds its ceiling of 0" in err, "ratchet file adding a suppression fails", err)
+
+write_tracked(r, "crates/erpc-ai/src/legacy.rs", rust_lines(300))
+rc, err = run_gate(r)
+check(rc != 0 and "graduated to 300 production lines" in err, "graduated <=400L file keeping stale ratchet row fails", err)
+
+# Case L: deleted file left in .tsv, wrong shard, duplicate row, and non-ASCII digits fail.
+r = make_fixture("stale_deleted")
+tsv = r / "scripts/line-budget/erpc-ai.tsv"
+tsv.write_text(tsv.read_text() + "crates/erpc-ai/src/gone.rs\tratchet\t500\t0\n", encoding="utf-8")
+rc, err = run_gate(r)
+check(rc != 0 and "gone or test-only; remove the row" in err, "deleted file left in .tsv fails", err)
+
+r = make_fixture("wrong_shard")
+write_tracked(r, "crates/erpc-ai/src/legacy.rs", rust_lines(450))
+tsv = r / "scripts/line-budget/erpc-api.tsv"
+tsv.write_text(tsv.read_text() + "crates/erpc-ai/src/legacy.rs\tratchet\t450\t0\n", encoding="utf-8")
+rc, err = run_gate(r)
+check(rc != 0 and "belongs in erpc-ai.tsv" in err, "entry in wrong shard .tsv fails", err)
+
+r = make_fixture("duplicate_row")
+write_tracked(r, "crates/erpc-ai/src/legacy.rs", rust_lines(450))
+tsv = r / "scripts/line-budget/erpc-ai.tsv"
+tsv.write_text(
+    tsv.read_text()
+    + "crates/erpc-ai/src/legacy.rs\tratchet\t450\t0\n"
+    + "crates/erpc-ai/src/legacy.rs\tratchet\t450\t0\n",
     encoding="utf-8",
 )
-rc, out = run_gate(r)
-check(rc == 1 and "501 production lines exceeds its ratchet ceiling of 500" in out, "ratchet file growing by 1 line fails", out)
+rc, err = run_gate(r)
+check(rc != 0 and "duplicate entry for crates/erpc-ai/src/legacy.rs" in err, "duplicate row in .tsv fails", err)
 
-(r / "crates/erpc-ai/src/big.rs").write_text(
-    "#[allow(clippy::too_many_lines)]\n#[allow(clippy::too_many_lines)]\n" + lines_of(450),
-    encoding="utf-8",
+r = make_fixture("non_ascii_digits")
+write_tracked(r, "crates/erpc-ai/src/legacy.rs", rust_lines(450))
+tsv = r / "scripts/line-budget/erpc-ai.tsv"
+tsv.write_text(tsv.read_text() + "crates/erpc-ai/src/legacy.rs\tratchet\t\uff14\uff15\uff10\t0\n", encoding="utf-8")
+rc, err = run_gate(r)
+check(rc != 0 and "non-ASCII-integer ceiling" in err, "Unicode non-ASCII digit ceiling in .tsv fails cleanly", err)
+
+# Case M: symlink under crates/, symlink under scripts/line-budget/, and NUL byte in .rs file fail.
+r = make_fixture("symlink_crate_rs")
+target = r / "outside.rs"
+target.write_text("pub fn x() {}\n", encoding="utf-8")
+link = r / "crates/erpc-core/src/link.rs"
+link.parent.mkdir(parents=True, exist_ok=True)
+link.symlink_to(target)
+git(r, "add", "--", "crates/erpc-core/src/link.rs")
+rc, err = run_gate(r)
+check(rc != 0 and "symlinks under crates/ are refused" in err, "symlinked .rs file under crates/ fails", err)
+
+r = make_fixture("symlink_budget_tsv")
+write_tracked(r, "crates/erpc-core/src/ok.rs", "pub fn ok() {}\n")
+real_tsv = r / "outside.tsv"
+real_tsv.write_text((r / "scripts/line-budget/erpc-ai.tsv").read_text(encoding="utf-8"), encoding="utf-8")
+(r / "scripts/line-budget/erpc-ai.tsv").unlink()
+(r / "scripts/line-budget/erpc-ai.tsv").symlink_to(real_tsv)
+rc, err = run_gate(r)
+check(
+    rc != 0 and "scripts/line-budget/erpc-ai.tsv: symlinks are refused" in err,
+    "symlinked .tsv file under scripts/line-budget/ fails",
+    err,
 )
-rc, out = run_gate(r)
-check(rc == 1 and "2 clippy::too_many_lines allow(s) exceeds its ceiling of 1" in out, "ratchet file adding an allow fails", out)
 
-(r / "crates/erpc-ai/src/big.rs").write_text(lines_of(350), encoding="utf-8")
-rc, out = run_gate(r)
-check(rc == 1 and "graduated to 350 production lines" in out, "graduated <=400L file keeping stale ratchet row fails", out)
+r = make_fixture("nul_byte_rs")
+nul_file = r / "crates/erpc-core/src/nul.rs"
+nul_file.parent.mkdir(parents=True, exist_ok=True)
+nul_file.write_bytes(b"pub fn x() {}\0\n")
+git(r, "add", "--", "crates/erpc-core/src/nul.rs")
+rc, err = run_gate(r)
+check(rc != 0 and "NUL byte in Rust source file" in err, "NUL byte in .rs file fails", err)
 
-# Deleted file still listed in .tsv fails
-(r / "crates/erpc-ai/src/big.rs").unlink()
-git(r, "add", "-A")
-rc, out = run_gate(r)
-check(rc == 1 and "file is gone or test-only" in out, "deleted file left in .tsv fails", out)
-
-# Wrong shard fails
-r = make_fixture("wrong-shard")
-(r / "crates/erpc-ai/src").mkdir(parents=True)
-(r / "crates/erpc-ai/src/big.rs").write_text(lines_of(450), encoding="utf-8")
-bad_tsv = r / "scripts/line-budget/erpc-worker.tsv"
-bad_tsv.write_text(bad_tsv.read_text() + "crates/erpc-ai/src/big.rs\tratchet\t450\t0\n", encoding="utf-8")
-git(r, "add", "-A")
-rc, out = run_gate(r)
-check(rc == 1 and "belongs in erpc-ai.tsv" in out, "entry in wrong shard .tsv fails", out)
-
-# Symlink under crates/ fails
-r = make_fixture("bad-symlink")
-(r / "crates/erpc-core/src/link.rs").symlink_to("lib.rs")
-git(r, "add", "-A")
-rc, out = run_gate(r)
-check(rc == 1 and "symlinks under crates/ are refused" in out, "symlinked .rs file fails", out)
-
-# NUL byte in .rs file fails
-r = make_fixture("bad-nul")
-(r / "crates/erpc-core/src/nul.rs").write_bytes(b"pub fn x() {}\0\n")
-git(r, "add", "-A")
-rc, out = run_gate(r)
-check(rc == 1 and "NUL byte" in out, "NUL byte in .rs file fails", out)
-
-if failed:
-    sys.exit(1)
+sys.exit(1 if failed else 0)
 PY
-sub_rc=$?
-if [ "$sub_rc" -ne 0 ]; then
+rc=$?
+if [ "$rc" -ne 0 ]; then
   fail=$((fail + 1))
 fi
 
