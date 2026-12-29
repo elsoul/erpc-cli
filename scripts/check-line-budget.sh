@@ -29,13 +29,14 @@
 #
 # Test code is identified syntactically with a Rust token lexer (comments,
 # nested block comments, normal/raw/byte/C strings and char literals ignored),
-# not by filename suffix: `#![cfg(test)]` (and compound `cfg(...)` predicates
-# such as `cfg(all(test, unix))` that are false whenever `test` is false),
-# outer test-only `#[cfg(...)]` items/fields/arms/expressions and child modules
-# reachable exclusively under test-only `mod ...;` declarations (excluding Cargo
-# crate roots and binary/build entrypoints) are excluded from production line
-# and suppression counts, while production code before, after, or on the same
-# line as an inline test-only construct is still counted.
+# not by filename suffix: leading file-level `#![cfg(test)]` attributes (and
+# compound `cfg(...)` predicates such as `cfg(all(test, unix))` that are false
+# whenever `test` is false), outer test-only `#[cfg(...)]` items/fields/arms/
+# expressions, and child modules reachable exclusively under test-only `mod ...;`
+# declarations (never overriding Cargo crate/bin/build targets or production
+# `mod` / `include!` edges) are excluded from production line and suppression
+# counts, while production code before, after, or on the same line as an inline
+# test-only construct is still counted.
 set -uo pipefail
 export LC_ALL=C
 
@@ -148,10 +149,13 @@ def cargo_entrypoints(files_set: set[str]) -> set[str]:
             if manifest.is_symlink() or not manifest.is_file():
                 continue
             crate_dir = manifest.parent
-            text = manifest.read_text(encoding="utf-8", errors="replace")
-            for m in re.finditer(r'(?m)^\s*(?:path|build)\s*=\s*"([^"]+)"', text):
+            raw_text = manifest.read_text(encoding="utf-8", errors="replace")
+            # Strip TOML line comments outside strings before matching path/build keys.
+            cleaned = "\n".join(line.split("#", 1)[0] for line in raw_text.splitlines())
+            for m in re.finditer(r'\b(?:path|build)\s*=\s*(?:"([^"]+)"|\'([^\']+)\')', cleaned):
+                val = m.group(1) if m.group(1) is not None else m.group(2)
                 try:
-                    rel = (crate_dir / m.group(1)).resolve().relative_to(ROOT).as_posix()
+                    rel = (crate_dir / val).resolve().relative_to(ROOT).as_posix()
                     if rel in files_set:
                         roots.add(rel)
                 except ValueError:
@@ -160,7 +164,6 @@ def cargo_entrypoints(files_set: set[str]) -> set[str]:
 
 
 def scan_char_or_lifetime(src: str, i: int, n: int) -> tuple[str, int] | None:
-    # Assumes src[i] == "'" (or called after leading 'b' for byte char).
     if i + 2 < n and src[i + 1] == "\\":
         if src[i + 2] == "\n":
             return None
@@ -208,7 +211,8 @@ def lex_rust(src: str):
                     i += 1
             continue
         if c in ("r", "b", "c"):
-            j = i + (2 if src[i:i + 2] in ("br", "cr") else (1 if c == "r" else 0))
+            is_raw_str = c == "r"
+            j = i + (2 if src[i:i + 2] in ("br", "cr") else (1 if is_raw_str else 0))
             if j > i:
                 hashes = 0
                 while j < n and src[j] == "#":
@@ -220,29 +224,42 @@ def lex_rust(src: str):
                     close = '"' + ("#" * hashes)
                     end = src.find(close, j)
                     if end == -1:
+                        val = src[j:j + 512] if is_raw_str else ""
                         line += src[j:].count("\n")
                         i = n
                     else:
+                        val = src[j:end] if (is_raw_str and end - j <= 512) else ""
                         line += src[j:end].count("\n")
                         i = end + len(close)
-                    yield ("LIT", "", sline, line)
+                    yield ("STR" if is_raw_str else "LIT", val, sline, line)
                     continue
         if c == '"' or (c in ("b", "c") and i + 1 < n and src[i + 1] == '"'):
+            is_plain_str = c == '"'
             sline = line
-            i += 2 if c in ("b", "c") else 1
+            i += 1 if is_plain_str else 2
+            chars: list[str] = []
             while i < n:
                 if src[i] == "\\":
-                    if i + 1 < n and src[i + 1] == "\n":
-                        line += 1
+                    if i + 1 < n:
+                        if src[i + 1] == "\n":
+                            line += 1
+                        elif is_plain_str and len(chars) <= 512:
+                            chars.append(src[i + 1])
                     i += 2
                     continue
                 if src[i] == "\n":
                     line += 1
+                    if is_plain_str and len(chars) <= 512:
+                        chars.append("\n")
                 elif src[i] == '"':
                     i += 1
                     break
+                else:
+                    if is_plain_str and len(chars) <= 512:
+                        chars.append(src[i])
                 i += 1
-            yield ("LIT", "", sline, line)
+            val = "".join(chars) if (is_plain_str and len(chars) <= 512) else ""
+            yield ("STR" if is_plain_str else "LIT", val, sline, line)
             continue
         if c == "b" and i + 1 < n and src[i + 1] == "'":
             ch_res = scan_char_or_lifetime(src, i + 1, n)
@@ -402,7 +419,6 @@ def unwrap_call(expr: str, fn_name: str) -> str | None:
     if not m:
         return None
     inner = m.group(1)
-    # Verify the outer parens match each other rather than `all(a), any(b)`.
     depth = 0
     i = 0
     n = len(inner)
@@ -486,6 +502,36 @@ def resolve_child_mod(declaring_file: str, mod_name: str, path_attr: str | None,
     return cands
 
 
+def resolve_include_path(declaring_file: str, inc_path: str, files_set: set[str]) -> str | None:
+    if not inc_path:
+        return None
+    parent = Path(declaring_file).parent
+    try:
+        rel = (ROOT / parent / inc_path).resolve().relative_to(ROOT).as_posix()
+        if rel in files_set:
+            return rel
+    except ValueError:
+        pass
+    return None
+
+
+def skip_visibility(toks: list[tuple[str, str, int, int]], idx: int) -> int:
+    n = len(toks)
+    j = idx
+    if j < n and toks[j][0] == "IDENT" and toks[j][1] == "pub":
+        j += 1
+        if j < n and toks[j][0] == "PUNCT" and toks[j][1] == "(":
+            pd = 1
+            j += 1
+            while j < n and pd > 0:
+                if toks[j][0] == "PUNCT" and toks[j][1] == "(":
+                    pd += 1
+                elif toks[j][0] == "PUNCT" and toks[j][1] == ")":
+                    pd -= 1
+                j += 1
+    return j
+
+
 def iter_external_mod_decls(toks: list[tuple[str, str, int, int]]):
     idx = 0
     n = len(toks)
@@ -494,18 +540,7 @@ def iter_external_mod_decls(toks: list[tuple[str, str, int, int]]):
         while idx < n and toks[idx][0] == "ATTR":
             attrs.append(toks[idx])
             idx += 1
-        j = idx
-        if j < n and toks[j][0] == "IDENT" and toks[j][1] == "pub":
-            j += 1
-            if j < n and toks[j][0] == "PUNCT" and toks[j][1] == "(":
-                pd = 1
-                j += 1
-                while j < n and pd > 0:
-                    if toks[j][0] == "PUNCT" and toks[j][1] == "(":
-                        pd += 1
-                    elif toks[j][0] == "PUNCT" and toks[j][1] == ")":
-                        pd -= 1
-                    j += 1
+        j = skip_visibility(toks, idx)
         if (
             j + 2 < n
             and toks[j][0] == "IDENT"
@@ -529,44 +564,344 @@ def iter_external_mod_decls(toks: list[tuple[str, str, int, int]]):
             idx = (idx + 1) if idx == j else j
 
 
+def classify_cfg_target(toks: list[tuple[str, str, int, int]], start: int) -> str:
+    # Returns one of:
+    #   "semi"        - let / use / type / static / const-item / extern crate
+    #   "item"        - fn / struct / enum / union / trait / impl / mod / extern-block / macro_rules!
+    #   "field"       - `[pub(...)] ident : Type` struct field
+    #   "ctrl_block"  - `{ ... }`, labeled block/loop, or `if`/`match`/`loop`/`while`/`for`/`unsafe`/`async`/`try` expression
+    #   "expr_or_arm" - enum variant, match arm, or general expression
+    n = len(toks)
+    if start >= n:
+        return "expr_or_arm"
+    if toks[start][0] == "IDENT" and toks[start][1] == "let":
+        return "semi"
+    if (
+        toks[start][0] == "IDENT"
+        and toks[start][1] == "macro_rules"
+        and start + 1 < n
+        and toks[start + 1][0] == "PUNCT"
+        and toks[start + 1][1] == "!"
+    ):
+        return "item"
+
+    p = skip_visibility(toks, start)
+    if p >= n:
+        return "expr_or_arm"
+
+    # Struct field: `[pub(...)] ident : Type` (where `:` is not `::`).
+    if (
+        toks[p][0] == "IDENT"
+        and toks[p][1] not in (
+            "fn", "struct", "enum", "union", "trait", "impl", "mod",
+            "use", "type", "static", "const", "extern", "let",
+            "if", "match", "loop", "while", "for", "unsafe", "async", "default", "auto", "try",
+        )
+        and p + 1 < n
+        and toks[p + 1][0] == "PUNCT"
+        and toks[p + 1][1] == ":"
+        and not (p + 2 < n and toks[p + 2][0] == "PUNCT" and toks[p + 2][1] == ":")
+    ):
+        return "field"
+
+    # Advance past item qualifiers (`default`, `const`, `async`, `unsafe`, `auto`, `extern ["ABI"]`).
+    q = p
+    saw_const_qualifier = False
+    while q < n and toks[q][0] == "IDENT":
+        kw = toks[q][1]
+        if kw == "default" and q + 1 < n and toks[q + 1][0] == "IDENT" and toks[q + 1][1] in (
+            "fn", "type", "const", "impl", "unsafe", "async", "extern",
+        ):
+            q += 1
+            continue
+        if kw == "const":
+            if q + 1 < n and toks[q + 1][0] == "IDENT" and toks[q + 1][1] in ("fn", "unsafe", "extern"):
+                saw_const_qualifier = True
+                q += 1
+                continue
+            if not saw_const_qualifier:
+                return "semi"
+            break
+        if kw == "async" and q + 1 < n and toks[q + 1][0] == "IDENT" and toks[q + 1][1] in ("fn", "unsafe", "extern"):
+            q += 1
+            continue
+        if kw == "unsafe" and q + 1 < n and (
+            (toks[q + 1][0] == "IDENT" and toks[q + 1][1] in ("fn", "trait", "impl", "extern", "mod", "auto"))
+        ):
+            q += 1
+            continue
+        if kw == "auto" and q + 1 < n and toks[q + 1][0] == "IDENT" and toks[q + 1][1] == "trait":
+            q += 1
+            continue
+        if kw == "extern":
+            if q + 1 < n and toks[q + 1][0] == "IDENT" and toks[q + 1][1] == "crate":
+                return "semi"
+            nxt = q + 1
+            if nxt < n and toks[nxt][0] in ("STR", "LIT"):
+                nxt += 1
+            if nxt < n and toks[nxt][0] == "PUNCT" and toks[nxt][1] == "{":
+                return "item"
+            if nxt < n and toks[nxt][0] == "IDENT" and toks[nxt][1] == "fn":
+                q = nxt
+                continue
+        break
+
+    if q < n and toks[q][0] == "IDENT":
+        kw = toks[q][1]
+        if kw in ("use", "type", "static"):
+            return "semi"
+        if kw in ("fn", "struct", "enum", "trait", "impl", "mod"):
+            return "item"
+        if kw == "union" and q + 1 < n and toks[q + 1][0] == "IDENT":
+            return "item"
+
+    if p == start:
+        if toks[start][0] == "PUNCT" and toks[start][1] == "{":
+            return "ctrl_block"
+        if (
+            toks[start][0] == "LIFE"
+            and start + 1 < n
+            and toks[start + 1][0] == "PUNCT"
+            and toks[start + 1][1] == ":"
+        ):
+            return "ctrl_block"
+        if toks[start][0] == "IDENT" and toks[start][1] in (
+            "if", "match", "loop", "while", "for", "unsafe", "async", "try",
+        ):
+            return "ctrl_block"
+
+    return "expr_or_arm"
+
+
 def scan_cfg_test_item_end(toks: list[tuple[str, str, int, int]], start: int) -> int:
     # `start` points to the first token after the contiguous outer `ATTR` block.
     n = len(toks)
+    if start >= n:
+        return n
+    kind = classify_cfg_target(toks, start)
     j = start
     bdepth = 0
     pdepth = 0
+    adepth = 0
+
+    if kind == "semi":
+        while j < n:
+            tk, tb, _, _ = toks[j]
+            if tk == "PUNCT":
+                if tb in ("(", "["):
+                    pdepth += 1
+                elif tb in (")", "]"):
+                    if pdepth == 0 and bdepth == 0:
+                        return j
+                    pdepth = max(0, pdepth - 1)
+                elif tb == "{" and pdepth == 0:
+                    bdepth += 1
+                elif tb == "}" and pdepth == 0:
+                    if bdepth == 0:
+                        return j
+                    bdepth -= 1
+                elif tb == ";" and bdepth == 0 and pdepth == 0:
+                    return j + 1
+            j += 1
+        return n
+
+    if kind == "item":
+        while j < n:
+            tk, tb, _, _ = toks[j]
+            prev = toks[j - 1] if j > start else ("", "", 0, 0)
+            if tk == "PUNCT":
+                if tb in ("(", "["):
+                    pdepth += 1
+                elif tb in (")", "]"):
+                    if pdepth == 0 and bdepth == 0:
+                        return j
+                    pdepth = max(0, pdepth - 1)
+                elif tb == "<" and bdepth == 0 and pdepth == 0:
+                    adepth += 1
+                elif tb == ">" and bdepth == 0 and pdepth == 0 and adepth > 0:
+                    if not (prev[0] == "PUNCT" and prev[1] in ("-", "=")):
+                        adepth -= 1
+                elif tb == "{" and pdepth == 0:
+                    bdepth += 1
+                elif tb == "}" and pdepth == 0:
+                    if bdepth == 0:
+                        return j
+                    bdepth -= 1
+                    if bdepth == 0:
+                        # Continue only if this `{ ... }` was a const-generic argument `<{ ... }>`.
+                        if adepth > 0:
+                            j += 1
+                            continue
+                        return j + 1
+                elif tb == ";" and bdepth == 0 and pdepth == 0:
+                    return j + 1
+            j += 1
+        return n
+
+    if kind == "field":
+        seen_colon = False
+        while j < n:
+            tk, tb, _, _ = toks[j]
+            prev = toks[j - 1] if j > start else ("", "", 0, 0)
+            if tk == "PUNCT":
+                if tb == ":" and not seen_colon and bdepth == 0 and pdepth == 0:
+                    seen_colon = True
+                elif tb in ("(", "["):
+                    pdepth += 1
+                elif tb in (")", "]"):
+                    if pdepth == 0 and bdepth == 0:
+                        return j
+                    pdepth = max(0, pdepth - 1)
+                elif seen_colon and tb == "<" and bdepth == 0 and pdepth == 0:
+                    adepth += 1
+                elif seen_colon and tb == ">" and bdepth == 0 and pdepth == 0 and adepth > 0:
+                    if not (prev[0] == "PUNCT" and prev[1] in ("-", "=")):
+                        adepth -= 1
+                elif tb == "{" and pdepth == 0:
+                    bdepth += 1
+                elif tb == "}" and pdepth == 0:
+                    if bdepth == 0:
+                        return j
+                    bdepth -= 1
+                elif tb in (",", ";") and bdepth == 0 and pdepth == 0 and adepth == 0:
+                    return j + 1
+            j += 1
+        return n
+
+    if kind == "ctrl_block":
+        is_if = toks[start][0] == "IDENT" and toks[start][1] == "if"
+        has_let_head = (
+            toks[start][0] == "IDENT"
+            and toks[start][1] in ("if", "while")
+            and start + 1 < n
+            and toks[start + 1][0] == "IDENT"
+            and toks[start + 1][1] == "let"
+        )
+        seen_let_eq = not has_let_head
+        while j < n:
+            tk, tb, _, _ = toks[j]
+            nxt_tok = toks[j + 1] if j + 1 < n else ("", "", 0, 0)
+            if tk == "PUNCT":
+                if tb == "=" and not seen_let_eq and bdepth == 0 and pdepth == 0 and nxt_tok[1] != "=":
+                    seen_let_eq = True
+                elif tb in ("(", "["):
+                    pdepth += 1
+                elif tb in (")", "]"):
+                    if pdepth == 0 and bdepth == 0:
+                        return j
+                    pdepth = max(0, pdepth - 1)
+                elif tb == "{" and pdepth == 0:
+                    bdepth += 1
+                elif tb == "}" and pdepth == 0:
+                    if bdepth == 0:
+                        return j
+                    bdepth -= 1
+                    if bdepth == 0:
+                        if not seen_let_eq:
+                            # Struct pattern inside `if let Foo { x } = expr { ... }`.
+                            j += 1
+                            continue
+                        nxt = j + 1
+                        if nxt < n and toks[nxt][0] == "PUNCT" and toks[nxt][1] in (",", ";"):
+                            return nxt + 1
+                        if is_if and nxt < n and toks[nxt][0] == "IDENT" and toks[nxt][1] == "else":
+                            if nxt + 1 < n and toks[nxt + 1][0] == "IDENT" and toks[nxt + 1][1] == "if":
+                                has_let_next = (
+                                    nxt + 2 < n
+                                    and toks[nxt + 2][0] == "IDENT"
+                                    and toks[nxt + 2][1] == "let"
+                                )
+                                seen_let_eq = not has_let_next
+                            j += 1
+                            continue
+                        if nxt < n and toks[nxt][0] == "PUNCT" and toks[nxt][1] in (".", "?"):
+                            j += 1
+                            continue
+                        return nxt
+                elif tb in (",", ";") and bdepth == 0 and pdepth == 0:
+                    return j + 1
+            j += 1
+        return n
+
+    # kind == "expr_or_arm"
+    seen_fat_arrow = False
     while j < n:
         tk, tb, _, _ = toks[j]
+        prev = toks[j - 1] if j > start else ("", "", 0, 0)
+        prev2 = toks[j - 2] if j > start + 1 else ("", "", 0, 0)
+        nxt_tok = toks[j + 1] if j + 1 < n else ("", "", 0, 0)
         if tk == "PUNCT":
+            if (
+                tb == "="
+                and nxt_tok[0] == "PUNCT"
+                and nxt_tok[1] == ">"
+                and bdepth == 0
+                and pdepth == 0
+                and adepth == 0
+            ):
+                seen_fat_arrow = True
+                j += 2
+                continue
             if tb in ("(", "["):
                 pdepth += 1
             elif tb in (")", "]"):
                 if pdepth == 0 and bdepth == 0:
-                    # Enclosing tuple/call/slice delimiter closed before `;`/`,`.
                     return j
                 pdepth = max(0, pdepth - 1)
+            elif (
+                tb == "<"
+                and bdepth == 0
+                and pdepth == 0
+                and prev[0] == "PUNCT"
+                and prev[1] == ":"
+                and prev2[0] == "PUNCT"
+                and prev2[1] == ":"
+            ):
+                adepth += 1
+            elif tb == ">" and bdepth == 0 and pdepth == 0 and adepth > 0:
+                if not (prev[0] == "PUNCT" and prev[1] in ("-", "=")):
+                    adepth -= 1
             elif tb == "{" and pdepth == 0:
                 bdepth += 1
             elif tb == "}" and pdepth == 0:
                 if bdepth == 0:
-                    # Enclosing struct/enum/match/block closed without trailing `;`/`,`.
                     return j
                 bdepth -= 1
                 if bdepth == 0:
                     nxt = j + 1
                     if nxt < n and toks[nxt][0] == "PUNCT" and toks[nxt][1] in (",", ";"):
                         return nxt + 1
-                    if nxt < n and (
-                        (toks[nxt][0] == "IDENT" and toks[nxt][1] in ("else", "if"))
-                        or (toks[nxt][0] == "PUNCT" and toks[nxt][1] in ("=", "|", ".", "?"))
+                    if nxt < n and toks[nxt][0] == "PUNCT" and toks[nxt][1] in (".", "?"):
+                        j += 1
+                        continue
+                    if not seen_fat_arrow and nxt < n and (
+                        (toks[nxt][0] == "IDENT" and toks[nxt][1] == "if")
+                        or (toks[nxt][0] == "PUNCT" and toks[nxt][1] == "|")
+                        or (
+                            toks[nxt][0] == "PUNCT"
+                            and toks[nxt][1] == "="
+                            and nxt + 1 < n
+                            and toks[nxt + 1][0] == "PUNCT"
+                            and toks[nxt + 1][1] == ">"
+                        )
                     ):
                         j += 1
                         continue
                     return nxt
-            elif tb in (";", ",") and bdepth == 0 and pdepth == 0:
+            elif tb in (",", ";") and bdepth == 0 and pdepth == 0 and adepth == 0:
                 return j + 1
         j += 1
     return n
+
+
+def has_leading_file_cfg_test(toks: list[tuple[str, str, int, int]]) -> bool:
+    idx = 0
+    n = len(toks)
+    while idx < n and toks[idx][0] == "INNER_ATTR":
+        if is_cfg_test(toks[idx][1]):
+            return True
+        idx += 1
+    return False
 
 
 def measure_files(rs_files: list[str]):
@@ -596,7 +931,7 @@ def measure_files(rs_files: list[str]):
         total_lines = len(src.splitlines())
         parsed[f] = (total_lines, toks)
 
-        if any(k == "INNER_ATTR" and is_cfg_test(b) for k, b, _, _ in toks):
+        if has_leading_file_cfg_test(toks):
             inner_cfg_test.add(f)
 
         for mod_name, path_attr, cfg_t in iter_external_mod_decls(toks):
@@ -607,7 +942,39 @@ def measure_files(rs_files: list[str]):
             else:
                 prod_edges[f].update(targets)
 
-    # Production roots: Cargo targets (lib/main/build/bin) plus standalone files with no incoming `mod` edge.
+        # Track non-test `include!("...")` targets as production edges so a file included into
+        # production code cannot be hidden via a separate `#[cfg(test)] #[path = "..."] mod`.
+        idx = 0
+        nt = len(toks)
+        while idx < nt:
+            if toks[idx][0] == "ATTR":
+                a_start = idx
+                while idx < nt and toks[idx][0] == "ATTR":
+                    idx += 1
+                if any(is_cfg_test(b) for _, b, _, _ in toks[a_start:idx]):
+                    idx = scan_cfg_test_item_end(toks, idx)
+                continue
+            if (
+                idx + 4 < nt
+                and toks[idx][0] == "IDENT"
+                and toks[idx][1] == "include"
+                and toks[idx + 1][0] == "PUNCT"
+                and toks[idx + 1][1] == "!"
+                and toks[idx + 2][0] == "PUNCT"
+                and toks[idx + 2][1] == "("
+                and toks[idx + 3][0] == "STR"
+                and toks[idx + 4][0] == "PUNCT"
+                and toks[idx + 4][1] in (")", ",")
+            ):
+                inc_target = resolve_include_path(f, toks[idx + 3][1], files_set)
+                if inc_target is not None:
+                    all_children.add(inc_target)
+                    prod_edges[f].add(inc_target)
+                idx += 5
+                continue
+            idx += 1
+
+    # Production roots: Cargo targets (lib/main/build/bin) plus standalone files with no incoming edge.
     prod_roots = (entrypoints | (set(parsed.keys()) - all_children)) - inner_cfg_test
     prod_reachable = set(prod_roots)
     stack = list(prod_roots)

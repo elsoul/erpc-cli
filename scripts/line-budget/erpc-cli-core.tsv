@@ -12,7 +12,7 @@ crates/erpc/src/federation/mod.rs	ratchet	1117	0
 crates/erpc/src/federation/setup.rs	ratchet	1229	0
 crates/erpc/src/gpu/mod.rs	ratchet	2182	0
 crates/erpc/src/node/help.rs	ratchet	404	0
-crates/erpc/src/node/posture_billing.rs	ratchet	658	0
+crates/erpc/src/node/posture_billing.rs	ratchet	655	0
 crates/erpc/src/node/posture_details.rs	ratchet	695	0
 crates/erpc/src/node/posture_keys.rs	ratchet	439	0
 crates/erpc/src/node/posture_view.rs	ratchet	1295	0
