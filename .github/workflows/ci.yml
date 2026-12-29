@@ -100,17 +100,22 @@ env:
 # GitHub-hosted images (windows-latest for test, windows-2022 for
 # worker-agents).
 jobs:
-  # Which jobs this run needs: scripts/ci-changes.sh answers whether the Rust
-  # jobs may skip, which only a pull request into the default branch that
-  # changes nothing outside maintenance/ can. The Rust jobs skip only on
-  # rust == 'false', so if this job fails they run. Its contract with the
-  # `result` job is checked by scripts/tests/ci-result.test.sh.
+  # Which jobs this run needs: scripts/ci-changes.sh answers per scope
+  # (`rust`, `ansible`, `templates`, `gate-tests`) whether a pull request into
+  # the default branch changes only paths outside that scope. A scoped job
+  # skips only when its output is `'false'`, so if this job fails every job
+  # runs. Merge queue (`merge_group`) always answers `'true'` for every scope.
+  # Its contract with the `result` job is checked by
+  # scripts/tests/ci-result.test.sh.
   changes:
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.decide.outputs.rust }}
+      ansible: ${{ steps.decide.outputs.ansible }}
+      templates: ${{ steps.decide.outputs.templates }}
+      gate_tests: ${{ steps.decide.outputs.gate_tests }}
     steps:
       # The test merge commit and its two parents.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,9 +130,17 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          rust=$(scripts/ci-changes.sh)
-          echo "rust=$rust" >> "$GITHUB_OUTPUT"
-          echo "Rust jobs run: $rust"
+          rust=$(scripts/ci-changes.sh --scope rust)
+          ansible=$(scripts/ci-changes.sh --scope ansible)
+          templates=$(scripts/ci-changes.sh --scope templates)
+          gate_tests=$(scripts/ci-changes.sh --scope gate-tests)
+          {
+            echo "rust=$rust"
+            echo "ansible=$ansible"
+            echo "templates=$templates"
+            echo "gate_tests=$gate_tests"
+          } >> "$GITHUB_OUTPUT"
+          echo "Scopes run: rust=$rust ansible=$ansible templates=$templates gate_tests=$gate_tests"
 
   # The maintenance agent's tests (maintenance/). Not a Rust job: it runs on
   # every change, so a pull request that skips the Rust jobs is still tested.
@@ -395,7 +408,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.ansible != 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -611,7 +624,7 @@ jobs:
     name: pumpfun template (render, clippy, test)
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.templates != 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -698,7 +711,7 @@ jobs:
     name: hello template (render, clippy, test)
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.templates != 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -835,6 +848,8 @@ jobs:
   gates-bash32:
     name: gates under bash 3.2 (macOS)
     runs-on: macos-latest
+    needs: changes
+    if: ${{ !cancelled() }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -846,11 +861,14 @@ jobs:
             echo "this macOS runner no longer ships bash 3.2; this job no longer tests what its name claims"
             exit 1
           }
-      - name: gates and their self-tests under /bin/bash
+      - name: live gates under /bin/bash
         run: |
           /bin/bash scripts/check-oss-hygiene.sh
           /bin/bash scripts/check-endpoints.sh
           /bin/bash scripts/check-chain-imports.sh
+      - name: gate self-tests under /bin/bash
+        if: ${{ needs.changes.outputs.gate_tests != 'false' }}
+        run: |
           /bin/bash scripts/run-parallel-tests.sh \
             scripts/tests/check-endpoints.test.sh \
             scripts/tests/check-oss-hygiene.test.sh \
@@ -955,4 +973,6 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           RUST: ${{ needs.changes.outputs.rust }}
+          ANSIBLE: ${{ needs.changes.outputs.ansible }}
+          TEMPLATES: ${{ needs.changes.outputs.templates }}
         run: python3 scripts/ci-result.py
