@@ -71,7 +71,7 @@ impl OpRunner for FakeOp {
                 }
                 field.clone()
             }
-            other => panic!("unexpected op operation: {other}"),
+            _ => panic!("unexpected op operation"),
         };
         Ok(OpOutput {
             success: true,
