@@ -25,7 +25,7 @@ use crate::node::common::{Say, confirm};
 
 /// What `erpc v vote-account` was asked about.
 #[derive(Debug, Clone)]
-pub struct Args {
+pub(crate) struct Args {
     /// The network.
     pub network: String,
     /// The validator.
@@ -42,7 +42,7 @@ struct Chain {
 }
 
 /// Runs `erpc v vote-account`.
-pub fn run(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn run(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     match vote_account(args, &say) {
         Ok((v, account)) => {

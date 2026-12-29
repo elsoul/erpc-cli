@@ -35,25 +35,25 @@ use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
 /// What every encrypted file starts with.
-pub const MAGIC: &[u8; 8] = b"ERPCENC1";
+pub(crate) const MAGIC: &[u8; 8] = b"ERPCENC1";
 
 /// Bytes before the payload.
-pub const HEADER_LEN: usize = 8 + 8 + 32;
+pub(crate) const HEADER_LEN: usize = 8 + 8 + 32;
 
 /// The HKDF info string.
-pub const INFO: &[u8] = b"erpc storage v1 payload key";
+pub(crate) const INFO: &[u8] = b"erpc storage v1 payload key";
 
 const CHUNK: usize = 64 * 1024;
 const TAG: usize = 16;
 
 /// The account's storage encryption key.
-pub struct MasterKey(Zeroizing<[u8; 32]>);
+pub(crate) struct MasterKey(Zeroizing<[u8; 32]>);
 
 impl MasterKey {
     /// Wraps 32 key bytes.
     #[cfg(test)]
     #[must_use]
-    pub fn new(bytes: [u8; 32]) -> Self {
+    pub(crate) fn new(bytes: [u8; 32]) -> Self {
         Self(Zeroizing::new(bytes))
     }
 
@@ -62,7 +62,7 @@ impl MasterKey {
     /// # Errors
     ///
     /// When the system has no randomness to give.
-    pub fn generate() -> Result<Self, String> {
+    pub(crate) fn generate() -> Result<Self, String> {
         let mut bytes = Zeroizing::new([0u8; 32]);
         getrandom::fill(bytes.as_mut()).map_err(|_| "could not make a random key")?;
         Ok(Self(bytes))
@@ -70,7 +70,7 @@ impl MasterKey {
 
     /// The key as 64 hex digits, for a store or for writing down.
     #[must_use]
-    pub fn to_hex(&self) -> Zeroizing<String> {
+    pub(crate) fn to_hex(&self) -> Zeroizing<String> {
         let mut out = Zeroizing::new(String::with_capacity(64));
         for b in self.0.iter() {
             out.push(char::from(b"0123456789abcdef"[usize::from(b >> 4)]));
@@ -84,7 +84,7 @@ impl MasterKey {
     /// # Errors
     ///
     /// When `text` is not 64 hex digits.
-    pub fn from_hex(text: &str) -> Result<Self, String> {
+    pub(crate) fn from_hex(text: &str) -> Result<Self, String> {
         let text = text.trim();
         if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("a storage key is 64 hex digits".to_owned());
@@ -103,7 +103,7 @@ impl MasterKey {
 
     /// The first 8 bytes of SHA-256 of the key: names it without showing it.
     #[must_use]
-    pub fn id(&self) -> [u8; 8] {
+    pub(crate) fn id(&self) -> [u8; 8] {
         let digest = Sha256::digest(self.0.as_slice());
         let mut id = [0u8; 8];
         id.copy_from_slice(&digest[..8]);
@@ -112,7 +112,7 @@ impl MasterKey {
 
     /// [`Self::id`] as hex.
     #[must_use]
-    pub fn id_hex(&self) -> String {
+    pub(crate) fn id_hex(&self) -> String {
         use core::fmt::Write as _;
         self.id()
             .iter()
@@ -133,14 +133,14 @@ impl MasterKey {
 
 /// The size of `plain` bytes once encrypted.
 #[must_use]
-pub fn sealed_len(plain: u64) -> u64 {
+pub(crate) fn sealed_len(plain: u64) -> u64 {
     let chunks = plain.div_ceil(CHUNK as u64).max(1);
     HEADER_LEN as u64 + plain + chunks * TAG as u64
 }
 
 /// Whether `start` is the beginning of an encrypted file.
 #[must_use]
-pub fn is_sealed(start: &[u8]) -> bool {
+pub(crate) fn is_sealed(start: &[u8]) -> bool {
     start.starts_with(MAGIC)
 }
 
@@ -170,7 +170,7 @@ fn read_full<R: Read>(source: &mut R, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 /// Encrypts what it reads from `inner`, as a reader of the encrypted file.
-pub struct Sealer<R: Read> {
+pub(crate) struct Sealer<R: Read> {
     inner: R,
     key: LessSafeKey,
     header: [u8; HEADER_LEN],
@@ -187,7 +187,7 @@ impl<R: Read> Sealer<R> {
     /// # Errors
     ///
     /// When there is no randomness, or the key cannot be derived.
-    pub fn new(inner: R, master: &MasterKey) -> io::Result<Self> {
+    pub(crate) fn new(inner: R, master: &MasterKey) -> io::Result<Self> {
         let mut salt = [0u8; 32];
         getrandom::fill(&mut salt).map_err(|_| invalid("could not make a random salt"))?;
         let mut header = [0u8; HEADER_LEN];
@@ -255,7 +255,7 @@ impl<R: Read> Read for Sealer<R> {
 
 /// Decrypts what is written to it into `inner`. Nothing is complete until
 /// [`Self::finish`] says so: a file cut short is found only there.
-pub struct Opener<'k, W: Write> {
+pub(crate) struct Opener<'k, W: Write> {
     inner: W,
     master: &'k MasterKey,
     key: Option<(LessSafeKey, [u8; HEADER_LEN])>,
@@ -265,7 +265,7 @@ pub struct Opener<'k, W: Write> {
 
 impl<'k, W: Write> Opener<'k, W> {
     /// Starts decrypting into `inner` with `master`.
-    pub fn new(inner: W, master: &'k MasterKey) -> Self {
+    pub(crate) fn new(inner: W, master: &'k MasterKey) -> Self {
         Self {
             inner,
             master,
@@ -298,7 +298,7 @@ impl<'k, W: Write> Opener<'k, W> {
     /// # Errors
     ///
     /// When the file is cut short, damaged or empty.
-    pub fn finish(mut self) -> io::Result<W> {
+    pub(crate) fn finish(mut self) -> io::Result<W> {
         if self.key.is_none() {
             return Err(invalid("the file is cut short: it has no complete header"));
         }

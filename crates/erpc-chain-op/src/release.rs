@@ -64,9 +64,6 @@ pub struct Pair {
     pub consensus: Client,
 }
 
-/// Base release signing key primary fingerprint.
-pub const BASE_SIGNER: &str = "5EFE7BCFCD85682711F9FC30904841FFEBD38BAD";
-
 /// Network-qualified stable pairs; OP execution requalified 2026-11-04.
 #[must_use]
 pub const fn recommended(family: Family, architecture: Architecture) -> Pair {

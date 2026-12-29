@@ -29,8 +29,7 @@ pub const FLOOR: &str = "v0.8.0";
 /// The repository the releases come from.
 pub const REPOSITORY: &str = "circlefin/arc-node";
 /// GitHub's listing of the releases, with each asset's digest.
-pub const RELEASES_URL: &str =
-    "https://api.github.com/repos/circlefin/arc-node/releases?per_page=100";
+const RELEASES_URL: &str = "https://api.github.com/repos/circlefin/arc-node/releases?per_page=100";
 const API: &str = "https://api.github.com/repos/circlefin/arc-node";
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -314,7 +313,7 @@ pub struct Migration {
 }
 
 /// Every release that needs a step of its own when a node moves across it.
-pub const MIGRATIONS: &[Migration] = &[Migration {
+const MIGRATIONS: &[Migration] = &[Migration {
     at: "v0.8.0",
     step: "the execution layer's storage moves to V2: stop both layers, run \
            `arc-node-execution db --datadir <datadir> --chain <chain> migrate-v2`, \

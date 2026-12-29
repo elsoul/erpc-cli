@@ -35,11 +35,11 @@ pub const DEVICE_START_URL: &str = "https://user-api.erpc.global/v3/runner/githu
 pub const DEVICE_POLL_URL: &str = "https://user-api.erpc.global/v3/runner/github-device/poll";
 
 /// Links one verified GitHub App installation to the signed-in ERPC account.
-pub const LINK_URL: &str = "https://user-api.erpc.global/v3/runner/installations/link";
+const LINK_URL: &str = "https://user-api.erpc.global/v3/runner/installations/link";
 
 /// Base URL under which a linked GitHub App installation is unlinked by ID
 /// (`DELETE /v3/runner/installations/{installationId}`).
-pub const INSTALLATIONS_URL: &str = "https://user-api.erpc.global/v3/runner/installations";
+const INSTALLATIONS_URL: &str = "https://user-api.erpc.global/v3/runner/installations";
 
 /// Default GitHub App installation page when an older overview reply omits
 /// `githubAppInstallUrl`.

@@ -16,9 +16,9 @@ use sha2::{Digest as _, Sha256};
 use crate::bundle::Built;
 
 /// The runner the node executes, sent with every run.
-pub const NODE_RUN_SH: &str = include_str!("../node/node-run.sh");
+const NODE_RUN_SH: &str = include_str!("../node/node-run.sh");
 /// Isolated preparation and result publication, with no user-site imports.
-pub const RUN_FILES: &str = include_str!("../node/run-files.py");
+const RUN_FILES: &str = include_str!("../node/run-files.py");
 
 /// What went wrong with a run.
 #[derive(Debug, thiserror::Error)]

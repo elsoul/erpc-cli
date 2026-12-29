@@ -47,7 +47,7 @@ const MAX_BYTES: u64 = 256 * 1024;
 
 /// The most addresses one firewall list holds, as the SSH allow list on an
 /// ERPC VPS does.
-pub const MAX_ALLOW: usize = 16;
+const MAX_ALLOW: usize = 16;
 
 /// The chain an app is written for. Each has its own templates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,7 +119,7 @@ pub const SEAL_SERVICE: &str = "erpc-worker-seal";
 /// Whether `service` is [`SEAL_SERVICE`], in any case (a keychain may fold
 /// case).
 #[must_use]
-pub fn is_seal_service(service: &str) -> bool {
+fn is_seal_service(service: &str) -> bool {
     service.eq_ignore_ascii_case(SEAL_SERVICE)
 }
 

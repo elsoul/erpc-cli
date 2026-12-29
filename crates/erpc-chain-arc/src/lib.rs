@@ -12,6 +12,7 @@
 //! carried in the binary like the Solana ones.
 
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 
 use include_dir::{Dir, include_dir};
 

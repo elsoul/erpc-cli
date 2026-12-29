@@ -21,7 +21,7 @@ use crate::account::account_secret::Slot;
 use crate::storage::crypt::MasterKey;
 
 /// Where the key is kept.
-pub const SLOT: Slot = Slot {
+pub(crate) const SLOT: Slot = Slot {
     tag: "erpc-storage-key",
     title: "ERPC storage encryption key",
     note: "erpc storage encrypts files with this key. Without it they cannot be read.",
@@ -33,7 +33,7 @@ pub const SLOT: Slot = Slot {
 
 /// Where the key is, said for a person.
 #[must_use]
-pub fn place(kind: StoreKind) -> String {
+pub(crate) fn place(kind: StoreKind) -> String {
     SLOT.place(kind)
 }
 
@@ -42,7 +42,7 @@ pub fn place(kind: StoreKind) -> String {
 /// # Errors
 ///
 /// When the store cannot be read, or holds something that is not a key.
-pub fn load() -> Result<(Option<MasterKey>, StoreKind), String> {
+pub(crate) fn load() -> Result<(Option<MasterKey>, StoreKind), String> {
     let (hex, kind) = SLOT.read()?;
     let key = hex.map(|h| MasterKey::from_hex(&h)).transpose()?;
     Ok((key, kind))
@@ -54,7 +54,7 @@ pub fn load() -> Result<(Option<MasterKey>, StoreKind), String> {
 /// # Errors
 ///
 /// When the store cannot be read or written.
-pub fn load_or_create() -> Result<(MasterKey, StoreKind, bool), String> {
+pub(crate) fn load_or_create() -> Result<(MasterKey, StoreKind, bool), String> {
     if let (Some(key), kind) = load()? {
         return Ok((key, kind, false));
     }
@@ -69,7 +69,7 @@ pub fn load_or_create() -> Result<(MasterKey, StoreKind, bool), String> {
 /// # Errors
 ///
 /// When a different key is kept already, or the store cannot be written.
-pub fn import(key: &MasterKey) -> Result<StoreKind, String> {
+pub(crate) fn import(key: &MasterKey) -> Result<StoreKind, String> {
     match load()? {
         (Some(existing), kind) if existing.id() == key.id() => Ok(kind),
         (Some(existing), _) => Err(format!(

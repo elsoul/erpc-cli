@@ -3,7 +3,9 @@
 
 //! Reference BSC Geth, immutable network/retention and pinned official snapshots.
 
-/// Public validator registration proof verification and read-only contract queries.
+#![warn(unreachable_pub)]
+
+/// Public validator registration proof verification.
 pub mod validator;
 
 use serde_json::Value;

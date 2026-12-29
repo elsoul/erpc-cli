@@ -54,8 +54,7 @@ pub const HEALTH_URL: &str = "https://user-api.erpc.global/v3/system/health";
 pub const DASHBOARD_URL: &str = "https://user-api.erpc.global/v3/user/dashboard";
 
 /// The addresses an Unlimited RPC lets in: the whole list, replaced.
-pub const UNLIMITED_WHITELIST_URL: &str =
-    "https://user-api.erpc.global/v3/user-unlimited/whitelist";
+const UNLIMITED_WHITELIST_URL: &str = "https://user-api.erpc.global/v3/user-unlimited/whitelist";
 
 /// The account's UDP Forwarding Standard lines (`data[]`), each with the
 /// address it sends from (`sourceIp`, null until a node is allocated).

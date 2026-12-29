@@ -18,9 +18,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// The most facts kept; the oldest goes when a new one would pass it.
-pub const MAX_FACTS: usize = 40;
+const MAX_FACTS: usize = 40;
 /// The longest fact, in characters.
-pub const MAX_CHARS: usize = 200;
+pub(crate) const MAX_CHARS: usize = 200;
 
 /// One remembered fact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

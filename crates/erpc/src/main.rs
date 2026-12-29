@@ -8,6 +8,7 @@
 //! store selection lives in [`account::store`].
 
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::process::ExitCode;
@@ -25,13 +26,13 @@ mod runner;
 mod storage;
 mod worker;
 
-pub use account::store::store_for;
+pub(crate) use account::store::store_for;
 pub(crate) use cli::args::{Cli, Command};
 pub(crate) use cli::output::json_mode;
 #[cfg(test)]
 pub(crate) use cli::output::{emit_json_record, finish};
-pub use cli::output::{print_json, print_line};
-pub use cli::parse::command_reference;
+pub(crate) use cli::output::{print_json, print_line};
+pub(crate) use cli::parse::command_reference;
 
 use cli::output::{exit, lost_output};
 

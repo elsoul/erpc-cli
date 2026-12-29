@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 use sha2::{Digest as _, Sha256};
 
 /// The Ansible configuration of every run.
-pub const ANSIBLE_CFG: &str = include_str!("../node/ansible.cfg");
+const ANSIBLE_CFG: &str = include_str!("../node/ansible.cfg");
 /// The hash-pinned Ansible every node installs.
-pub const REQUIREMENTS: &str = include_str!("../node/requirements.txt");
+const REQUIREMENTS: &str = include_str!("../node/requirements.txt");
 
 /// A bundle being put together.
 #[derive(Debug, Clone, Default)]

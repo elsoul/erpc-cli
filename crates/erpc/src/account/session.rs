@@ -18,7 +18,7 @@ use erpc_auth::store::select::{Environment, Selection, choose};
 
 /// What a session command decided, in a form both renderers can print.
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct StoreReport {
+pub(crate) struct StoreReport {
     /// The store that would hold the session.
     pub store: String,
     /// Why that store was chosen.
@@ -43,7 +43,7 @@ impl From<Selection> for StoreReport {
 /// is asked only by `erpc login`, when it offers the choice, because asking
 /// can raise a biometric prompt.
 #[must_use]
-pub fn detect_environment() -> Environment {
+pub(crate) fn detect_environment() -> Environment {
     Environment {
         service_account_token: std::env::var_os("OP_SERVICE_ACCOUNT_TOKEN")
             .is_some_and(|v| !v.is_empty()),
@@ -69,7 +69,7 @@ pub fn detect_environment() -> Environment {
 /// Through the same runner the store uses, so the probe gets the same small
 /// environment as every other `op` this binary starts, not all of this
 /// process's.
-pub fn desktop_app_answers() -> bool {
+pub(crate) fn desktop_app_answers() -> bool {
     let args: &[&str] = if signin_session() {
         &["whoami", "--format", "json"]
     } else {
@@ -83,7 +83,7 @@ pub fn desktop_app_answers() -> bool {
 /// Whether this shell holds a session from `op signin`, which 1Password
 /// is reached through where there is no desktop app.
 #[must_use]
-pub fn signin_session() -> bool {
+pub(crate) fn signin_session() -> bool {
     std::env::vars_os().any(|(name, value)| {
         !value.is_empty()
             && name
@@ -94,7 +94,7 @@ pub fn signin_session() -> bool {
 
 /// A 1Password vault, as `op vault list` names it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-pub struct Vault {
+pub(crate) struct Vault {
     /// The vault id, which is what erpc records.
     pub id: String,
     /// The name the operator knows it by.
@@ -106,7 +106,7 @@ pub struct Vault {
 /// # Errors
 ///
 /// Returns a message when `op` cannot be run or does not answer.
-pub fn list_vaults() -> Result<Vec<Vault>, String> {
+pub(crate) fn list_vaults() -> Result<Vec<Vault>, String> {
     let cli =
         OpCli::from_env(Mode::Desktop, |name| std::env::var_os(name)).map_err(|e| e.to_string())?;
     let out = cli
@@ -134,7 +134,7 @@ pub fn list_vaults() -> Result<Vec<Vault>, String> {
 /// Never a shared vault by default. A session put in a vault other people
 /// can read is a session other people can use.
 #[must_use]
-pub fn personal_vault(vaults: &[Vault]) -> Option<usize> {
+pub(crate) fn personal_vault(vaults: &[Vault]) -> Option<usize> {
     ["Employee", "Private", "Personal"]
         .iter()
         .find_map(|name| vaults.iter().position(|v| v.name == *name))
@@ -143,7 +143,7 @@ pub fn personal_vault(vaults: &[Vault]) -> Option<usize> {
 /// Chooses the store for this machine: `--store` first, then the store
 /// `erpc login` recorded in the configuration, then the default.
 #[must_use]
-pub fn plan_store(requested: Option<StoreKind>, configured: Option<StoreKind>) -> Selection {
+pub(crate) fn plan_store(requested: Option<StoreKind>, configured: Option<StoreKind>) -> Selection {
     choose(&detect_environment(), requested, configured)
 }
 
@@ -153,7 +153,7 @@ pub fn plan_store(requested: Option<StoreKind>, configured: Option<StoreKind>) -
 ///
 /// Returns a message when there is no absolute place for erpc's files; see
 /// [`state_dir`].
-pub fn config_path() -> Result<PathBuf, String> {
+pub(crate) fn config_path() -> Result<PathBuf, String> {
     let state = state_dir()?;
     Ok(state.parent().map_or_else(
         || state.join("config.toml"),
@@ -167,7 +167,7 @@ pub fn config_path() -> Result<PathBuf, String> {
 /// # Errors
 ///
 /// Returns a message when there is no home directory.
-pub fn beside_config(name: &str) -> Result<PathBuf, String> {
+pub(crate) fn beside_config(name: &str) -> Result<PathBuf, String> {
     let config = config_path()?;
     Ok(config
         .parent()
@@ -176,7 +176,7 @@ pub fn beside_config(name: &str) -> Result<PathBuf, String> {
 
 /// Whether a person can be prompted right now.
 #[must_use]
-pub fn has_terminal() -> bool {
+pub(crate) fn has_terminal() -> bool {
     std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
@@ -189,7 +189,7 @@ pub fn has_terminal() -> bool {
 ///
 /// Returns a message when neither `ERPC_HOME` nor the home directory gives
 /// an absolute path; see [`state_dir_from`].
-pub fn state_dir() -> Result<PathBuf, String> {
+pub(crate) fn state_dir() -> Result<PathBuf, String> {
     state_dir_from(std::env::var_os("ERPC_HOME"), std::env::home_dir())
 }
 
@@ -213,7 +213,7 @@ pub fn state_dir() -> Result<PathBuf, String> {
 /// the refresh lock one per directory instead of one per machine, so two
 /// refreshes from two directories could both rotate the token and revoke
 /// the family, which is what the lock exists to prevent.
-pub fn state_dir_from(
+pub(crate) fn state_dir_from(
     erpc_home: Option<std::ffi::OsString>,
     home: Option<PathBuf>,
 ) -> Result<PathBuf, String> {
@@ -241,7 +241,7 @@ pub fn state_dir_from(
 /// The operating-system user, which is what distinguishes two accounts on
 /// one machine before anyone has signed in and there is a better name.
 #[must_use]
-pub fn local_account() -> String {
+pub(crate) fn local_account() -> String {
     std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
         .unwrap_or_else(|_| "default".to_owned())
@@ -255,7 +255,7 @@ pub fn local_account() -> String {
 /// title for all of them, which is the sharing the host in the title is
 /// there to prevent.
 #[must_use]
-pub fn host_label() -> String {
+pub(crate) fn host_label() -> String {
     std::env::var("ERPC_HOST_LABEL")
         .ok()
         .and_then(|label| tidy_host(&label))
@@ -286,14 +286,14 @@ fn tidy_host(name: &str) -> Option<String> {
 }
 
 /// The audience `erpc login` signs in to.
-pub const LOGIN_AUDIENCE: Audience = Audience::AuthApi;
+pub(crate) const LOGIN_AUDIENCE: Audience = Audience::AuthApi;
 
 /// The one-line warning shown when a session will be written to disk.
 ///
 /// States the consequence and not the cause: the cause is printed on its
 /// own line beside it, and the two readings of it (no store was available,
 /// or the operator asked for this one) are different sentences.
-pub const DISK_WARNING: &str = "the session will be written to a file on this machine, which is \
+pub(crate) const DISK_WARNING: &str = "the session will be written to a file on this machine, which is \
      the one store that leaves a secret on disk; `erpc doctor` reports it for as long as it is \
      there";
 

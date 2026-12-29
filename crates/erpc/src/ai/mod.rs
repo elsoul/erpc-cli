@@ -81,7 +81,7 @@ impl Access for StoreAccess {
 }
 
 /// Which conversation the console opens on.
-pub enum Start {
+pub(crate) enum Start {
     /// A new one.
     Fresh,
     /// A saved one: this id, or one picked from a list.
@@ -112,7 +112,7 @@ pub(crate) fn security_check_reply(text: &str) -> Option<String> {
 
 /// Runs `erpc ai`, bare `erpc`, and `erpc resume`. `size` puts every turn
 /// on one model size; none, and each turn's words decide it.
-pub async fn run(
+pub(crate) async fn run(
     json: bool,
     message: Option<String>,
     start: Start,

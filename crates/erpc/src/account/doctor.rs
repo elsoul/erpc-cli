@@ -19,12 +19,12 @@ use erpc_auth::store::select::Selection;
 
 /// How long a parked session may sit before it stops being a note and
 /// becomes a finding.
-pub const PARKED_STALE_AFTER: std::time::Duration = std::time::Duration::from_hours(24);
+pub(crate) const PARKED_STALE_AFTER: std::time::Duration = std::time::Duration::from_hours(24);
 
 /// How serious one observation is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Level {
+pub(crate) enum Level {
     /// Nothing to do.
     Ok,
     /// Worth knowing about.
@@ -35,7 +35,7 @@ pub enum Level {
 
 /// One thing `doctor` found.
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct Finding {
+pub(crate) struct Finding {
     /// How serious it is.
     pub level: Level,
     /// What was looked at.
@@ -47,7 +47,7 @@ pub struct Finding {
 impl Finding {
     /// A finding that needs nothing done.
     #[must_use]
-    pub fn ok(subject: &str, detail: String) -> Self {
+    pub(crate) fn ok(subject: &str, detail: String) -> Self {
         Self {
             level: Level::Ok,
             subject: subject.to_owned(),
@@ -57,7 +57,7 @@ impl Finding {
 
     /// A finding the operator should act on.
     #[must_use]
-    pub fn warn(subject: &str, detail: String) -> Self {
+    pub(crate) fn warn(subject: &str, detail: String) -> Self {
         Self {
             level: Level::Warn,
             subject: subject.to_owned(),
@@ -68,7 +68,7 @@ impl Finding {
 
 /// A secret left on this machine, and how long it has been there.
 #[derive(Debug, Clone)]
-pub struct OnDisk {
+pub(crate) struct OnDisk {
     /// Where it is.
     pub path: PathBuf,
     /// How long since it was last written, when that can be read.
@@ -81,7 +81,7 @@ pub struct OnDisk {
 /// session for any audience. Takes the paths rather than computing them so
 /// a test can point it at a directory of its own.
 #[must_use]
-pub fn secrets_on_disk(state_dir: &Path) -> Vec<OnDisk> {
+pub(crate) fn secrets_on_disk(state_dir: &Path) -> Vec<OnDisk> {
     let mut found = Vec::new();
     let mut consider = |path: PathBuf| {
         let Ok(meta) = std::fs::metadata(&path) else {
@@ -130,7 +130,7 @@ fn is_interrupted_write(path: &Path) -> bool {
 
 /// Turns the store choice and what is on disk into findings.
 #[must_use]
-pub fn findings(selection: Selection, on_disk: &[OnDisk]) -> Vec<Finding> {
+pub(crate) fn findings(selection: Selection, on_disk: &[OnDisk]) -> Vec<Finding> {
     let mut out = vec![Finding {
         level: if selection.kind.writes_secrets_to_disk() {
             Level::Warn
@@ -211,7 +211,7 @@ pub fn findings(selection: Selection, on_disk: &[OnDisk]) -> Vec<Finding> {
 
 /// The exit status a set of findings deserves.
 #[must_use]
-pub fn worst(findings: &[Finding]) -> Level {
+pub(crate) fn worst(findings: &[Finding]) -> Level {
     if findings.iter().any(|f| f.level == Level::Warn) {
         Level::Warn
     } else if findings.iter().any(|f| f.level == Level::Note) {
@@ -223,7 +223,7 @@ pub fn worst(findings: &[Finding]) -> Level {
 
 /// The marker shown beside each finding.
 #[must_use]
-pub const fn marker(level: Level) -> &'static str {
+pub(crate) const fn marker(level: Level) -> &'static str {
     match level {
         Level::Ok => "ok  ",
         Level::Note => "note",

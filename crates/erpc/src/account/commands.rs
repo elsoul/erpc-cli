@@ -27,7 +27,7 @@ use crate::store_for;
 /// How a command ended, in the terms the exit codes are written in; each
 /// failure is a [`crate::cli::error::Code`] (see `docs/errors.md`).
 #[derive(Debug)]
-pub enum Outcome {
+pub(crate) enum Outcome {
     /// It worked, and this is what to tell the operator.
     Done(String),
     /// It failed, and this is why: [`Code::Failed`].
@@ -51,7 +51,7 @@ impl Outcome {
     /// The failure this is, or none for [`Self::Done`] and
     /// [`Self::Problems`], whose text is output.
     #[must_use]
-    pub fn error(self) -> Option<CliError> {
+    pub(crate) fn error(self) -> Option<CliError> {
         match self {
             Self::Done(_) | Self::Problems(_) => None,
             Self::Failed(message) => Some(CliError::new(Code::Failed, message)),
@@ -73,7 +73,7 @@ impl From<CliError> for Outcome {
 /// text otherwise. Which of the two it is, is chosen apart from printing
 /// it, so that a test can hold the choice.
 #[derive(Debug, PartialEq)]
-pub enum Said {
+pub(crate) enum Said {
     /// `--json`: the record, which [`Said::done`] prints.
     Json(serde_json::Value),
     /// The text, printed where every outcome is.
@@ -84,7 +84,7 @@ impl Said {
     /// The outcome. A JSON record is printed here, on standard output,
     /// and leaves nothing more to print; text is handed on.
     #[must_use]
-    pub fn done(self) -> Outcome {
+    pub(crate) fn done(self) -> Outcome {
         match self {
             Self::Json(body) => {
                 crate::print_json(&body);
@@ -280,7 +280,7 @@ fn prepare_login(
 }
 
 /// Signs in.
-pub async fn login(
+pub(crate) async fn login(
     json: bool,
     requested: Option<StoreKind>,
     vault: Option<String>,
@@ -490,7 +490,7 @@ fn planned(requested: Option<StoreKind>) -> Result<(Selection, Option<String>), 
 }
 
 /// Signs out.
-pub async fn logout(json: bool, requested: Option<StoreKind>) -> Outcome {
+pub(crate) async fn logout(json: bool, requested: Option<StoreKind>) -> Outcome {
     let (selection, vault) = match planned(requested) {
         Ok(planned) => planned,
         Err(e) => return Outcome::Failed(e),
@@ -528,7 +528,7 @@ pub async fn logout(json: bool, requested: Option<StoreKind>) -> Outcome {
 }
 
 /// Shows who the stored session belongs to.
-pub async fn whoami(json: bool, requested: Option<StoreKind>) -> Outcome {
+pub(crate) async fn whoami(json: bool, requested: Option<StoreKind>) -> Outcome {
     let (selection, vault) = match planned(requested) {
         Ok(planned) => planned,
         Err(e) => return Outcome::Failed(e),
@@ -618,7 +618,7 @@ fn no_session(reason: &str) -> Outcome {
 ///
 /// A clock before 1970 would make every session look expired, which is the
 /// safe direction, so this saturates rather than failing.
-pub fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
@@ -635,7 +635,7 @@ fn signup_url(locale: Option<&str>) -> &'static str {
 
 /// Opens the sign-up page. An account is made there, not here: erpc never
 /// sees a password.
-pub fn signup(json: bool, no_browser: bool) -> Outcome {
+pub(crate) fn signup(json: bool, no_browser: bool) -> Outcome {
     let configured = session::config_path()
         .ok()
         .and_then(|path| crate::account::config::get(&path, "locale").ok().flatten());
@@ -663,7 +663,7 @@ pub fn signup(json: bool, no_browser: bool) -> Outcome {
 }
 
 /// What `erpc config` was asked to do.
-pub enum ConfigRequest {
+pub(crate) enum ConfigRequest {
     /// Show one setting, or all of them.
     Get(Option<String>),
     /// Change a setting.
@@ -675,7 +675,7 @@ pub enum ConfigRequest {
 }
 
 /// Reads or writes the configuration.
-pub fn config(json: bool, request: ConfigRequest) -> Outcome {
+pub(crate) fn config(json: bool, request: ConfigRequest) -> Outcome {
     let path = match session::config_path() {
         Ok(path) => path,
         Err(e) => return Outcome::Failed(e),
@@ -733,7 +733,7 @@ pub fn config(json: bool, request: ConfigRequest) -> Outcome {
 ///
 /// Synchronous on purpose: it looks at this machine and asks nothing of
 /// the network, so it works when nothing else does.
-pub fn doctor(json: bool, requested: Option<StoreKind>) -> Outcome {
+pub(crate) fn doctor(json: bool, requested: Option<StoreKind>) -> Outcome {
     let (selection, vault) = match planned(requested) {
         Ok(planned) => planned,
         Err(e) => return Outcome::Failed(e),

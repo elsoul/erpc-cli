@@ -35,7 +35,7 @@ use crate::node::host::{Login, allow_list};
 /// What a change to a node was asked to do.
 #[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_excessive_bools)] // Independent CLI switches, not persisted lifecycle state.
-pub struct Args {
+pub(crate) struct Args {
     /// The network.
     pub network: String,
     /// The node.
@@ -286,7 +286,7 @@ fn head_line(s: &Status) -> String {
 }
 
 /// Runs `erpc r --chain arc deploy`.
-pub fn deploy(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn deploy(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     let result = (|| {
         let r = reach(args, &say)?;
@@ -421,7 +421,7 @@ fn with_lists(node: &RpcNode, args: &Args) -> Result<(RpcNode, Vec<String>), Str
 }
 
 /// Runs `erpc r --chain arc update-config`.
-pub fn update_config(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn update_config(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     let result = (|| {
         let r = reach(args, &say)?;
@@ -509,7 +509,7 @@ async fn next_release(
 }
 
 /// Runs `erpc r --chain arc update`.
-pub async fn update(args: &Args, json_out: bool) -> Outcome {
+pub(crate) async fn update(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     let result = async {
         let r = reach(args, &say)?;
@@ -590,7 +590,7 @@ pub async fn update(args: &Args, json_out: bool) -> Outcome {
 }
 
 /// Runs `erpc r --chain arc plan`.
-pub async fn plan(args: &Args, json_out: bool) -> Outcome {
+pub(crate) async fn plan(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let result = async {
         let r = reach(args, &say)?;
@@ -692,7 +692,7 @@ pub async fn plan(args: &Args, json_out: bool) -> Outcome {
 }
 
 /// Runs `erpc r --chain arc destroy`.
-pub fn destroy(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn destroy(args: &Args, json_out: bool) -> Outcome {
     if args.forget || args.purge_data {
         return Outcome::Usage("Arc original inventory, key and data history must be retained; --forget and --purge-data are not supported".into());
     }

@@ -114,7 +114,7 @@ fn read(mut stream: impl Read, maximum: usize) -> Result<Zeroizing<Vec<u8>>, Pri
     }
 }
 /// The most private input [`run`] sends.
-pub(crate) const INPUT_LIMIT: usize = 65_536;
+const INPUT_LIMIT: usize = 65_536;
 
 pub(crate) fn run(
     command: &mut Command,

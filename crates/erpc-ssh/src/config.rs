@@ -20,7 +20,7 @@ use crate::hostkey::{ALGORITHM, HostKey};
 /// The name the generated configuration knows the node by. `HostKeyAlias`
 /// files the pinned key under it, so the key matches whatever address the
 /// node is reached at.
-pub const ALIAS: &str = "erpc-node";
+pub(crate) const ALIAS: &str = "erpc-node";
 
 /// How long to wait for a connection, in seconds.
 const CONNECT_TIMEOUT: u32 = 20;
@@ -201,7 +201,7 @@ pub fn render(target: &Target, known_hosts: &Path) -> Result<String, TargetError
 
 /// The `known_hosts` line that pins `key` under [`ALIAS`].
 #[must_use]
-pub fn known_hosts_line(key: &HostKey) -> String {
+pub(crate) fn known_hosts_line(key: &HostKey) -> String {
     format!("{ALIAS} {}\n", key.to_openssh())
 }
 

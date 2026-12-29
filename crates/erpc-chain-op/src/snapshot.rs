@@ -238,19 +238,12 @@ fn base_manifest(profile: Profile, bytes: &[u8]) -> Result<Value, String> {
     Ok(value)
 }
 
-/// Validate all paths and integrity records before the official downloader reads them.
-/// # Errors
-/// Wrong chain/storage, alternate hosts, traversal and missing integrity data fail closed.
-pub fn validate_base_manifest(profile: Profile, bytes: &[u8]) -> Result<(), String> {
-    base_manifest(profile, bytes).map(|_| ())
-}
-
 /// Apply Base's `(2 × database + compressed snapshot) × 1.2` provisioning formula
 /// to exactly the components selected by the pinned v1.5.1 downloader. Its full
 /// preset retains 13,392,000 blocks, so catalog `fullSize` is not authoritative.
 /// # Errors
 /// Incomplete or inconsistent manifests and integer overflow fail closed.
-pub fn base_capacity(profile: Profile, archive: bool, bytes: &[u8]) -> Result<u64, String> {
+fn base_capacity(profile: Profile, archive: bool, bytes: &[u8]) -> Result<u64, String> {
     let value = base_manifest(profile, bytes)?;
     let components = value["components"]
         .as_object()

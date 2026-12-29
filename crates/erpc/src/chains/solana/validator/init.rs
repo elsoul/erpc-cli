@@ -34,7 +34,7 @@ use crate::node::common::{
 
 /// What `erpc v init` was asked to do.
 #[derive(Debug, Clone)]
-pub struct Args {
+pub(crate) struct Args {
     /// The network.
     pub network: String,
     /// The validator's name.
@@ -75,7 +75,7 @@ const NETWORKS: [&str; 2] = ["testnet", "mainnet"];
 const CLIENTS: [&str; 4] = versions::CLIENTS;
 
 /// Runs `erpc v init`.
-pub async fn run(args: Args, json_out: bool) -> Outcome {
+pub(crate) async fn run(args: Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     match init(&args, &say).await {
         Ok(done) => {

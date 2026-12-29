@@ -35,7 +35,7 @@ pub const SUMMARY_PREFIX: &str =
 const MAX_PIECE: usize = 600;
 
 /// What the summariser is told.
-pub const INSTRUCTIONS: &str = "Summarise this conversation between a user and the ERPC \
+pub(crate) const INSTRUCTIONS: &str = "Summarise this conversation between a user and the ERPC \
      assistant in erpc, so the assistant can carry on from the summary alone. Keep what is still \
      useful: what the user wants and decided, names and ids (hosts, VPS ids, regions, products, \
      networks), figures that were looked up and when, what was started, ended, bought or \

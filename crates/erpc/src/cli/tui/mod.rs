@@ -3,15 +3,15 @@
 
 //! The full-screen console.
 
-pub mod chat;
-pub mod mark;
-pub mod markdown;
+pub(crate) mod chat;
+pub(crate) mod mark;
+pub(crate) mod markdown;
 mod picker;
-pub mod splash;
+pub(crate) mod splash;
 
 /// How much the terminal can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Look {
+pub(crate) struct Look {
     /// Whether to colour anything. Off under `NO_COLOR` and on dumb terminals.
     pub color: bool,
     /// Whether colours can be given as RGB. Without it they are picked from
@@ -25,7 +25,7 @@ pub struct Look {
 impl Look {
     /// What this terminal can show, read from the environment.
     #[must_use]
-    pub fn detect() -> Self {
+    pub(crate) fn detect() -> Self {
         Self::from_env(|name| std::env::var(name).ok())
     }
 

@@ -21,7 +21,7 @@ fn inventory(network: &str, vault: &str) -> Result<Inventory, String> {
 }
 
 /// Runs `erpc v list`, for one network or every network with a vault.
-pub fn list_validators(network: Option<&str>, json: bool) -> Outcome {
+pub(crate) fn list_validators(network: Option<&str>, json: bool) -> Outcome {
     let keyless =
         match crate::account::keyless::path().and_then(|p| crate::account::keyless::load(&p)) {
             Ok(keyless) => keyless,

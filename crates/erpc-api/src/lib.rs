@@ -9,6 +9,7 @@
 //! call site.
 
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 
 use erpc_auth::AuthClient;
 use erpc_auth::credential::Audience;
@@ -31,7 +32,7 @@ pub mod worker;
 /// The account endpoint. A constant for the same reason the identity
 /// endpoints are: a destination that configuration can move is one that
 /// can be moved by whoever edits the configuration.
-pub const USER_GET_URL: &str = "https://user-api.erpc.global/v3/user/get";
+const USER_GET_URL: &str = "https://user-api.erpc.global/v3/user/get";
 
 /// Crate name, used by `erpc version --json` to list workspace components.
 pub const CRATE_NAME: &str = "erpc-api";

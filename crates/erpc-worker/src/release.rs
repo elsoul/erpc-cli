@@ -90,7 +90,7 @@ pub fn id(built_at: &str, sha256: &str) -> String {
 /// agent joins it to the release's directory, so nothing else may reach
 /// out of it.
 #[must_use]
-pub fn is_inside(path: &str) -> bool {
+pub(crate) fn is_inside(path: &str) -> bool {
     !path.is_empty()
         && !path.contains(['\\', '\0'])
         && path

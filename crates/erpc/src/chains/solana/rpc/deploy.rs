@@ -37,7 +37,7 @@ use crate::node::host::{Login, allow_list};
 
 /// What a change to a node was asked to do.
 #[derive(Debug, Clone, Default)]
-pub struct Args {
+pub(crate) struct Args {
     /// The network.
     pub network: String,
     /// The node.
@@ -152,7 +152,7 @@ fn firewall_line(node: &SolanaRpc) -> String {
 }
 
 /// Runs `erpc r --chain solana deploy`.
-pub fn deploy(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn deploy(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     let result = (|| -> Result<_, CliError> {
         let r = reach(args, &say)?;
@@ -278,7 +278,7 @@ fn with_lists(node: &SolanaRpc, args: &Args) -> Result<(SolanaRpc, Vec<String>),
 }
 
 /// Runs `erpc r --chain solana update-config`.
-pub fn update_config(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn update_config(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     let result = (|| {
         let r = reach(args, &say)?;
@@ -357,7 +357,7 @@ async fn next_pins(node: &SolanaRpc, args: &Args, say: &Say) -> Result<Pins, Str
 }
 
 /// Runs `erpc r --chain solana update`.
-pub async fn update(args: &Args, json_out: bool) -> Outcome {
+pub(crate) async fn update(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     let result = async {
         let r = reach(args, &say)?;
@@ -438,7 +438,7 @@ pub async fn update(args: &Args, json_out: bool) -> Outcome {
 }
 
 /// Runs `erpc r --chain solana plan`.
-pub async fn plan(args: &Args, json_out: bool) -> Outcome {
+pub(crate) async fn plan(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let result = async {
         let r = reach(args, &say)?;
@@ -511,7 +511,7 @@ pub async fn plan(args: &Args, json_out: bool) -> Outcome {
 }
 
 /// Runs `erpc r --chain solana destroy`.
-pub fn destroy(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn destroy(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     let result = (|| {
         let r = reach(args, &say)?;

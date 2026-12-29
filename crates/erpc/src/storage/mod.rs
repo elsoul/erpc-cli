@@ -29,7 +29,7 @@ use crate::cli::error::{CliError, Code};
 
 /// What `erpc storage` does.
 #[derive(Subcommand)]
-pub enum Action {
+pub(crate) enum Action {
     /// Capacity, files, and this month's write and read operations.
     Usage,
     /// The storage plan this account holds.
@@ -138,7 +138,7 @@ pub enum Action {
 
 /// What `erpc storage key` does.
 #[derive(Subcommand)]
-pub enum KeyAction {
+pub(crate) enum KeyAction {
     /// Which key this machine has, and where it is kept.
     Show,
     /// Print the key, to keep a copy away from this machine.
@@ -154,7 +154,7 @@ pub enum KeyAction {
 
 /// What `erpc storage keys` does.
 #[derive(Subcommand)]
-pub enum KeysAction {
+pub(crate) enum KeysAction {
     /// The active keys, without their secrets.
     List,
     /// Make a key. Its secret is shown this one time only.
@@ -182,7 +182,7 @@ pub enum KeysAction {
 
 /// What a key may do, as the command line names it.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
-pub enum KeyPermission {
+pub(crate) enum KeyPermission {
     /// Add and read, never delete history: for scheduled backups.
     AppendOnly,
     /// Read only: for restoring.
@@ -206,7 +206,7 @@ const MAX_UNITS: u64 = 1000;
 
 /// Runs `erpc storage`.
 #[allow(clippy::too_many_lines)] // one arm per command
-pub async fn run(json: bool, action: Action) -> Outcome {
+pub(crate) async fn run(json: bool, action: Action) -> Outcome {
     if let Action::Key { action } = action {
         return key_command(json, &action);
     }

@@ -18,10 +18,10 @@ use secrecy::SecretString;
 use serde_json::{Map, Value, json};
 
 /// Maximum query length in UTF-16 code units, matching user-api's limit.
-pub(crate) const MAX_QUERY_UTF16: usize = 2_000;
+const MAX_QUERY_UTF16: usize = 2_000;
 
 /// Maximum X handles in `allowed_x_handles` or `excluded_x_handles`.
-pub(crate) const MAX_HANDLES: usize = 20;
+const MAX_HANDLES: usize = 20;
 
 /// Maximum citations passed back to the model from one search.
 const MAX_CITATIONS: usize = 50;
@@ -88,7 +88,7 @@ pub(crate) async fn run(
 }
 
 /// Validates tool `input` and builds the JSON body for `POST /v3/ai/x/search`.
-pub(crate) fn build_request(input: &Value) -> Result<Value, String> {
+fn build_request(input: &Value) -> Result<Value, String> {
     let fields = input
         .as_object()
         .ok_or_else(|| "x_search input must be a JSON object".to_owned())?;
@@ -299,7 +299,7 @@ fn valid_iso_date(text: &str) -> bool {
 
 /// Projects user-api's reply to the named fields only, or formats a clean
 /// refusal from the HTTP status and error code without echoing provider words.
-pub(crate) fn project_reply(reply: &ai::XSearchReply) -> Result<Value, String> {
+fn project_reply(reply: &ai::XSearchReply) -> Result<Value, String> {
     if reply.status != 200 {
         return Err(refusal_message(reply.status, &reply.body));
     }

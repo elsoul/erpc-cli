@@ -37,7 +37,7 @@ use super::{Look, mark};
 use crate::ai::conversations::Record;
 
 /// Who is signed in and where, for the top of the conversation.
-pub struct Intro {
+pub(crate) struct Intro {
     /// The account, as it should be shown.
     pub account: String,
     /// Where the session is kept.
@@ -245,7 +245,7 @@ enum Action {
 /// # Errors
 ///
 /// Returns an error when the terminal cannot be read or drawn to.
-pub async fn run<A: Access + 'static>(
+pub(crate) async fn run<A: Access + 'static>(
     terminal: &mut DefaultTerminal,
     session: Session<A>,
     look: Look,

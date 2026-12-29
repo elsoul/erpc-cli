@@ -53,7 +53,7 @@ use crate::manifest::is_slug;
 /// Where every worker's files are.
 pub const BASE: &str = "/opt/erpc/workers";
 /// Where the agent binary is installed.
-pub const AGENT_PATH: &str = "/usr/local/lib/erpc/erpc-worker-agent";
+const AGENT_PATH: &str = "/usr/local/lib/erpc/erpc-worker-agent";
 /// The launch file's name in a release.
 pub const LAUNCH_FILE: &str = "launch.json";
 /// The launch file's format.

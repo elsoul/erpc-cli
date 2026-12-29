@@ -34,7 +34,7 @@ use crate::cli::error::{CliError, Code};
 use crate::storage::restic::{self, Credentials};
 
 /// The repository's master password.
-pub const PASSWORD: Slot = Slot {
+pub(crate) const PASSWORD: Slot = Slot {
     tag: "erpc-backup-password",
     title: "ERPC backup repository password",
     note: "erpc backup's restic repository opens with this password. Without it, and without \
@@ -47,7 +47,7 @@ pub const PASSWORD: Slot = Slot {
 
 /// The `read_write` storage access key `init` and `prune` sign in with, as
 /// `<access key id>:<secret>`.
-pub const ADMIN_KEY: Slot = Slot {
+pub(crate) const ADMIN_KEY: Slot = Slot {
     tag: "erpc-backup-admin-key",
     title: "ERPC backup admin access key",
     note: "erpc backup signs in with this read_write storage access key to set up machines and \
@@ -63,7 +63,7 @@ const HOST_FILE: &str = "backup.env";
 
 /// What `erpc backup` does.
 #[derive(Subcommand)]
-pub enum Action {
+pub(crate) enum Action {
     /// Set this machine up: restic, the access keys, the repository, and
     /// this machine's own restic key.
     Init {
@@ -174,7 +174,7 @@ pub enum Action {
 }
 
 /// Runs `erpc backup <action>`.
-pub async fn run(json: bool, action: Action) -> Outcome {
+pub(crate) async fn run(json: bool, action: Action) -> Outcome {
     let result = match action {
         Action::Init { password_file } => init(json, password_file.as_deref()).await,
         Action::Run {

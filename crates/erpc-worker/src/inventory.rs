@@ -38,7 +38,7 @@ fn format_for(env: &Env) -> &'static str {
 pub const TAG: &str = "erpc";
 
 /// The tag the worker items share, before `<app>/<env>`.
-pub const WORKER_TAG: &str = "erpc/worker/";
+const WORKER_TAG: &str = "erpc/worker/";
 
 /// The tag of environment `env` of app `app`.
 #[must_use]

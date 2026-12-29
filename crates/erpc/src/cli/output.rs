@@ -13,15 +13,15 @@ use crate::account;
 /// Exit statuses outside a failure's own ([`error::Code::exit`]).
 pub(crate) mod exit {
     /// The command did what was asked.
-    pub const OK: u8 = 0;
+    pub(crate) const OK: u8 = 0;
     /// erpc itself could not run or write its output.
-    pub const FAILURE: u8 = 1;
+    pub(crate) const FAILURE: u8 = 1;
 }
 
 /// Prints one compact JSON record, or fails loudly if it cannot be rendered.
 /// Embedded line breaks are escaped so streaming logs and their final outcome
 /// can be consumed one stdout line at a time.
-pub fn print_json(body: &serde_json::Value) {
+pub(crate) fn print_json(body: &serde_json::Value) {
     if let Err(e) = emit_json_record(body, print_line) {
         interrupt::say(&format!("could not render JSON: {e}"));
     }
@@ -50,7 +50,7 @@ pub(crate) fn lost_output() -> Option<&'static str> {
 /// rotation still waiting for the issuer would go with it. [`interrupt::say`]
 /// is the same for stderr, where nothing is noted: there is nowhere left to
 /// report it.
-pub fn print_line(line: &str) {
+pub(crate) fn print_line(line: &str) {
     use std::io::Write as _;
     if let Err(e) = writeln!(std::io::stdout(), "{line}") {
         let _ = LOST_OUTPUT.set(e.to_string());

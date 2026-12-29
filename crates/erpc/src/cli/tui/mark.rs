@@ -19,7 +19,7 @@ use ratatui::text::Span;
 use super::Look;
 
 /// The mark's width in columns.
-pub const WIDTH: usize = 12;
+pub(crate) const WIDTH: usize = 12;
 
 /// The mark, a letter a pixel: `c` the circle, `b` the blue triangle, `o`
 /// the orange one, `y` the triangle inside it, `#` the dark lines between
@@ -101,7 +101,7 @@ const QUADRANTS: [&str; 16] = [
 /// The mark as rows of styled cells, or nothing without colour -- in one
 /// colour it is only a blot.
 #[must_use]
-pub fn rows(look: Look) -> Vec<Vec<Span<'static>>> {
+pub(crate) fn rows(look: Look) -> Vec<Vec<Span<'static>>> {
     if !look.color {
         return Vec::new();
     }

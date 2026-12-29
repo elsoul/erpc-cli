@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Network-qualified NEAR deployment and dedicated consensus-key contracts.
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 pub mod network;
 pub mod staking;
 pub mod validator;

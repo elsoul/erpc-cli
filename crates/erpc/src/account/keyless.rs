@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 /// The file's contents.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Keyless {
+pub(crate) struct Keyless {
     /// Each network's settings, by network name.
     #[serde(default)]
     pub networks: BTreeMap<String, NetworkVault>,
@@ -27,7 +27,7 @@ pub struct Keyless {
 
 /// One network's vault.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NetworkVault {
+pub(crate) struct NetworkVault {
     /// The vault's id: 26 lowercase letters and digits, as 1Password prints it.
     pub vault_id: String,
 }
@@ -37,7 +37,7 @@ pub struct NetworkVault {
 /// # Errors
 ///
 /// Returns a message when there is no home directory.
-pub fn path() -> Result<PathBuf, String> {
+pub(crate) fn path() -> Result<PathBuf, String> {
     crate::account::session::beside_config("keyless.toml")
 }
 
@@ -47,7 +47,7 @@ pub fn path() -> Result<PathBuf, String> {
 ///
 /// Returns a message when the file exists but cannot be read or parsed, or
 /// names a vault id that is not one.
-pub fn load(path: &Path) -> Result<Keyless, String> {
+pub(crate) fn load(path: &Path) -> Result<Keyless, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Keyless::default()),
@@ -73,7 +73,7 @@ pub fn load(path: &Path) -> Result<Keyless, String> {
 /// # Errors
 ///
 /// Returns a message when a vault id is not one, or the file cannot be written.
-pub fn save(path: &Path, keyless: &Keyless) -> Result<(), String> {
+pub(crate) fn save(path: &Path, keyless: &Keyless) -> Result<(), String> {
     for (network, vault) in &keyless.networks {
         if !is_vault_id(&vault.vault_id) {
             return Err(format!(
@@ -105,7 +105,7 @@ pub fn save(path: &Path, keyless: &Keyless) -> Result<(), String> {
 
 /// Whether `id` has the shape of a 1Password vault id.
 #[must_use]
-pub fn is_vault_id(id: &str) -> bool {
+pub(crate) fn is_vault_id(id: &str) -> bool {
     id.len() == 26
         && id
             .bytes()

@@ -47,7 +47,7 @@ use tokio::sync::Notify;
 use crate::worker::running;
 
 /// How long a rotation's save is waited for once erpc is asked to stop.
-pub const SAVE_GRACE: Duration = Duration::from_secs(10);
+pub(crate) const SAVE_GRACE: Duration = Duration::from_secs(10);
 
 /// Whether the thread is answering signals.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -61,7 +61,7 @@ const PANICS_ABORT: bool = cfg!(panic = "abort");
 
 /// Starts answering signals. Until it is called, and if it fails, they keep
 /// their default action.
-pub fn install() {
+pub(crate) fn install() {
     install_with(SAVE_GRACE);
     park_on_panic(PANICS_ABORT);
 }
@@ -70,7 +70,7 @@ pub fn install() {
 /// For one that can panic itself, as `ratatui::init`'s does once the
 /// terminal is gone: a panic in a panic hook aborts before the hooks behind
 /// it run.
-pub fn park_first_on_panic() {
+pub(crate) fn park_first_on_panic() {
     park_on_panic(PANICS_ABORT);
 }
 
@@ -121,7 +121,7 @@ fn install_with(grace: Duration) {
 
 /// Resolves on the next Ctrl-C, which then goes to this wait rather than
 /// ending erpc. For a turn that Ctrl-C stops.
-pub async fn ctrl_c() {
+pub(crate) async fn ctrl_c() {
     if !INSTALLED.load(Ordering::SeqCst) {
         // Nothing answers signals: take Ctrl-C from the runtime, or never
         // stop rather than stop at once.
@@ -149,19 +149,19 @@ pub async fn ctrl_c() {
 ///
 /// It keeps one Ctrl-C. A second one, once the first has come, ends erpc
 /// as it would without a hold, unless there is a [`Claim`] beside it.
-pub struct Hold {
+pub(crate) struct Hold {
     wait: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
     came: bool,
 }
 
 impl Hold {
     /// Takes Ctrl-C from here on.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::of(ctrl_c())
     }
 
     /// A hold on whatever `wait` resolves on, in place of Ctrl-C.
-    pub fn of(wait: impl Future<Output = ()> + Send + 'static) -> Self {
+    pub(crate) fn of(wait: impl Future<Output = ()> + Send + 'static) -> Self {
         let mut hold = Self {
             wait: Box::pin(wait),
             came: false,
@@ -173,7 +173,7 @@ impl Hold {
     }
 
     /// Whether Ctrl-C has come since the hold began. Does not wait.
-    pub fn came(&mut self) -> bool {
+    pub(crate) fn came(&mut self) -> bool {
         if !self.came {
             let mut context = std::task::Context::from_waker(std::task::Waker::noop());
             self.came = self.wait.as_mut().poll(&mut context).is_ready();
@@ -182,7 +182,7 @@ impl Hold {
     }
 
     /// Resolves once Ctrl-C has come: at once when it already has.
-    pub async fn wait(&mut self) {
+    pub(crate) async fn wait(&mut self) {
         if !self.came {
             self.wait.as_mut().await;
             self.came = true;
@@ -217,7 +217,7 @@ impl Drop for Claim {
 
 /// Writes a line to stderr, or nothing if stderr is gone, as it is once the
 /// terminal has closed. `eprintln!` would panic there, and a panic aborts.
-pub fn say(line: &str) {
+pub(crate) fn say(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 

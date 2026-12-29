@@ -30,7 +30,7 @@ use crate::node::host::{Login, allow_list};
 
 /// What `erpc r --chain arc init` was asked to do.
 #[derive(Debug, Clone, Default)]
-pub struct Args {
+pub(crate) struct Args {
     /// The network.
     pub network: String,
     /// The node's name.
@@ -134,7 +134,7 @@ impl Done {
 }
 
 /// Runs `erpc r --chain arc init`.
-pub async fn run(args: Args, json_out: bool) -> Outcome {
+pub(crate) async fn run(args: Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     if args.migration.enabled {
         return migrate(&args, json_out, &say);

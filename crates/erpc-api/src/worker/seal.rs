@@ -33,7 +33,7 @@ use super::{Refusal, SecretSummary, WorkerError, Written, app_url, get, post, pu
 use crate::ApiError;
 
 /// The sealing keys of the account.
-pub const SEAL_KEYS_URL: &str = "https://user-api.erpc.global/v3/worker/seal-keys";
+const SEAL_KEYS_URL: &str = "https://user-api.erpc.global/v3/worker/seal-keys";
 
 open_enum! {
     /// Where a sealing key is in its life.

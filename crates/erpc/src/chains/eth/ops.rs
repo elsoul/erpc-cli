@@ -19,31 +19,25 @@ use crate::account::commands::Outcome;
 use crate::chains::eth::rpc::{find, open, target};
 use crate::cli::error::CliError;
 use crate::node::common::{Say, go_ahead};
-use crate::node::host::Login;
-use crate::node::host::gb;
+use crate::node::host::{Login, gb};
 
 /// The networks erpc runs Ethereum RPC nodes on, in the order they are listed.
 const NETWORKS: [&str; 1] = ["mainnet"];
-/// How far Reth's head may trail the block Lighthouse's head carries and
-/// still count as caught up.
+/// Max blocks Reth's head may trail Lighthouse's head and still count as caught up.
 pub(crate) const CAUGHT_UP_BLOCKS: u64 = 2;
 /// Less free space than this for the chain data is a problem.
 const LOW_DISK_KB: u64 = 200_000_000;
 
 /// What one of these verbs is asked about.
 #[derive(Debug, Clone, Default)]
-pub struct Args {
-    /// The network.
+pub(crate) struct Args {
     pub network: String,
-    /// The node.
     pub name: String,
-    /// How to log in.
     pub login: Login,
 }
 
-/// Runs `erpc r --chain eth list`, for one network or every network with a
-/// vault.
-pub fn list(network: Option<&str>, json_out: bool) -> Outcome {
+/// Runs `erpc r --chain eth list`, for one network or every network with a vault.
+pub(crate) fn list(network: Option<&str>, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let keyless =
         match crate::account::keyless::path().and_then(|p| crate::account::keyless::load(&p)) {
@@ -504,7 +498,7 @@ fn report(
 }
 
 /// Runs `erpc r --chain eth status`.
-pub fn status(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn status(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let result = (|| {
         let opened = open(&args.network, None, &say)?;
@@ -533,7 +527,7 @@ fn journal_line(stream: Stream, line: &str, json_out: bool) -> (bool, String) {
 }
 
 /// Runs `erpc r --chain eth logs`.
-pub fn logs(args: &Args, layer: &str, lines: u32, follow: bool, json_out: bool) -> Outcome {
+pub(crate) fn logs(args: &Args, layer: &str, lines: u32, follow: bool, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let Some(layer) = Layer::parse(layer) else {
         return Outcome::Usage(format!(
@@ -587,7 +581,13 @@ fn after_start(problems: Vec<String>, layer: Layer) -> Vec<String> {
 }
 
 /// Runs `erpc r --chain eth start|stop|restart`, then reads the node's state.
-pub fn service(args: &Args, action: Action, layer: &str, yes: bool, json_out: bool) -> Outcome {
+pub(crate) fn service(
+    args: &Args,
+    action: Action,
+    layer: &str,
+    yes: bool,
+    json_out: bool,
+) -> Outcome {
     let say = Say { quiet: json_out };
     let Some(layer) = Layer::parse(layer) else {
         return Outcome::Usage(format!(

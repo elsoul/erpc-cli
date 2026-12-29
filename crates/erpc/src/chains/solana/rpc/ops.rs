@@ -21,7 +21,7 @@ use crate::node::host::Login;
 
 /// What one of these verbs is asked about.
 #[derive(Debug, Clone, Default)]
-pub struct Args {
+pub(crate) struct Args {
     /// The network.
     pub network: String,
     /// The node.
@@ -31,7 +31,7 @@ pub struct Args {
 }
 
 /// Runs `erpc r --chain solana list`, for every network with a vault.
-pub fn list(network: Option<&str>, json_out: bool) -> Outcome {
+pub(crate) fn list(network: Option<&str>, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let keyless =
         match crate::account::keyless::path().and_then(|p| crate::account::keyless::load(&p)) {
@@ -207,7 +207,7 @@ pub(crate) fn status_json(node: &SolanaRpc, s: &Status, problems: &[String]) -> 
 }
 
 /// Runs `erpc r --chain solana status`.
-pub fn status(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn status(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let result = (|| {
         let opened = open(&args.network, None, &say)?;
@@ -239,7 +239,7 @@ pub fn status(args: &Args, json_out: bool) -> Outcome {
 }
 
 /// Runs `erpc r --chain solana logs`.
-pub fn logs(args: &Args, source: &str, lines: u32, follow: bool) -> Outcome {
+pub(crate) fn logs(args: &Args, source: &str, lines: u32, follow: bool) -> Outcome {
     let say = Say { quiet: true };
     let result = (|| {
         let opened = open(&args.network, None, &say)?;
@@ -270,7 +270,13 @@ pub fn logs(args: &Args, source: &str, lines: u32, follow: bool) -> Outcome {
 
 /// Runs `erpc r --chain solana start|stop|restart`, then reads the node's
 /// state.
-pub fn service(args: &Args, action: Action, which: &str, yes: bool, json_out: bool) -> Outcome {
+pub(crate) fn service(
+    args: &Args,
+    action: Action,
+    which: &str,
+    yes: bool,
+    json_out: bool,
+) -> Outcome {
     let say = Say { quiet: json_out };
     let verb = match action {
         Action::Start => "start",

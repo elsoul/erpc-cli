@@ -3,6 +3,7 @@
 
 //! Qualified follower lifecycle programs. No sequencer or validator signing.
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 
 pub mod access;
 pub mod network;

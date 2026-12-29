@@ -10,7 +10,7 @@
 use sha2::{Digest as _, Sha256};
 
 /// The algorithm every pin uses.
-pub const ALGORITHM: &str = "ssh-ed25519";
+pub(crate) const ALGORITHM: &str = "ssh-ed25519";
 
 /// A pinned `ssh-ed25519` host key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +89,7 @@ impl HostKey {
 ///
 /// Returns [`HostKeyError::Format`] when there is no `ssh-ed25519` line, and
 /// the error of [`HostKey::parse`] when the line is malformed.
-pub fn from_keyscan(output: &str) -> Result<HostKey, HostKeyError> {
+pub(crate) fn from_keyscan(output: &str) -> Result<HostKey, HostKeyError> {
     let line = output
         .lines()
         .map(str::trim)

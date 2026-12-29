@@ -818,7 +818,7 @@ pub const NODE_SECURITY_POSTURE_SCRIPT: &str = concat!(
 /// is built, and the word list alone is 13 KiB of it. A test keeps the
 /// script under this bound.
 #[cfg(feature = "node-check-pilot")]
-pub const NODE_SECURITY_POSTURE_SCRIPT_LIMIT: usize = 96 * 1024;
+pub(crate) const NODE_SECURITY_POSTURE_SCRIPT_LIMIT: usize = 96 * 1024;
 
 /// Write a validated path using the same private-directory policy as before.
 fn write_file(path: &RemotePath) -> String {

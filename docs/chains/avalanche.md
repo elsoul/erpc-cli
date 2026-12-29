@@ -74,7 +74,7 @@ production node, Fuji activation or Mainnet acceptance. [R20], [R21], [R23], [R2
 
 [R20]: ../../crates/erpc-skills/skills/avalanche-node/SKILL.md "Existing repository existing skill"
 
-[R21]: ../../crates/erpc/src/main.rs "Existing repository CLI dispatch"
+[R21]: ../../crates/erpc/src/cli/dispatch.rs "Existing repository CLI dispatch"
 
 
 [R23]: ../../crates/erpc-core/src/chain.rs "Avalanche exposes a Node role only"

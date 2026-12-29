@@ -27,7 +27,7 @@ pub struct TurnPolicy {
 
 /// The one effort a conversation on the main model runs at, set
 /// explicitly so it does not move if the service's default does.
-pub const CONVERSATION_EFFORT: Effort = Effort::Medium;
+const CONVERSATION_EFFORT: Effort = Effort::Medium;
 
 /// Greetings and thanks, in the languages the console is used in.
 const SMALL_TALK: &[&str] = &[
@@ -143,7 +143,7 @@ fn continues(text: &str) -> bool {
 
 /// Whether `text` is only a greeting or a thank-you.
 #[must_use]
-pub fn is_small_talk(text: &str) -> bool {
+fn is_small_talk(text: &str) -> bool {
     let trimmed = text
         .trim()
         .trim_end_matches(|c: char| c.is_whitespace() || "!！?？.。,、…~〜👋😊🙏".contains(c))

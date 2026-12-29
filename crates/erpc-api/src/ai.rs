@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::ApiError;
 
 /// The chat endpoint.
-pub const CHAT_URL: &str = "https://user-api.erpc.global/v3/ai/chat";
+const CHAT_URL: &str = "https://user-api.erpc.global/v3/ai/chat";
 
 /// The plan and what is left of it.
 pub const USAGE_URL: &str = "https://user-api.erpc.global/v3/ai/usage";

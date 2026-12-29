@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 /// One secret and the names it is kept under in each store.
-pub struct Slot {
+pub(crate) struct Slot {
     /// The 1Password item's tag.
     pub tag: &'static str,
     /// The 1Password item's title.
@@ -42,7 +42,7 @@ pub struct Slot {
 impl Slot {
     /// Where the secret is kept, said for a person.
     #[must_use]
-    pub fn place(&self, kind: StoreKind) -> String {
+    pub(crate) fn place(&self, kind: StoreKind) -> String {
         match kind {
             StoreKind::OnePasswordDesktop | StoreKind::OnePasswordServiceAccount => {
                 format!("1Password (item \"{}\")", self.title)
@@ -57,7 +57,7 @@ impl Slot {
     /// # Errors
     ///
     /// When the store cannot be read.
-    pub fn read(&self) -> Result<(Option<Zeroizing<String>>, StoreKind), String> {
+    pub(crate) fn read(&self) -> Result<(Option<Zeroizing<String>>, StoreKind), String> {
         let (kind, vault) = chosen()?;
         let value = match kind {
             StoreKind::OnePasswordDesktop | StoreKind::OnePasswordServiceAccount => {
@@ -80,7 +80,7 @@ impl Slot {
     ///
     /// When `value` holds a character a store could mangle, or the store
     /// cannot be written or read back.
-    pub fn write(&self, value: &str) -> Result<StoreKind, String> {
+    pub(crate) fn write(&self, value: &str) -> Result<StoreKind, String> {
         if value.is_empty()
             || !value
                 .bytes()
@@ -176,7 +176,7 @@ fn chosen() -> Result<(StoreKind, Option<String>), String> {
 /// # Errors
 ///
 /// When it cannot be read, or others can read it.
-pub fn read_private(path: &std::path::Path) -> Result<Option<String>, String> {
+pub(crate) fn read_private(path: &std::path::Path) -> Result<Option<String>, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => {
             #[cfg(unix)]
@@ -211,7 +211,11 @@ pub fn read_private(path: &std::path::Path) -> Result<Option<String>, String> {
 ///
 /// When the directory or the file cannot be written, or the file exists
 /// and `replace` is false.
-pub fn write_private(path: &std::path::Path, text: &str, replace: bool) -> Result<(), String> {
+pub(crate) fn write_private(
+    path: &std::path::Path,
+    text: &str,
+    replace: bool,
+) -> Result<(), String> {
     use std::io::Write as _;
     let dir = path.parent().ok_or("the config directory has no parent")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;

@@ -3,6 +3,8 @@
 
 //! Source-qualified Kaia endpoint nodes. EN ownership never implies CN admission.
 
+#![warn(unreachable_pub)]
+
 pub mod corecell;
 pub mod custody;
 pub mod network;

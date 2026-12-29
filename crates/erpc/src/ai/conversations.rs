@@ -24,7 +24,7 @@ const TITLE_CHARS: usize = 60;
 
 /// A conversation as saved.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Saved {
+pub(crate) struct Saved {
     /// The format this was written in.
     pub version: u32,
     /// What `erpc resume` takes.
@@ -55,7 +55,7 @@ impl Saved {
     /// # Errors
     ///
     /// As [`Session::restore`].
-    pub fn resume<A: Access>(&self, session: &mut Session<A>) -> Result<(), String> {
+    pub(crate) fn resume<A: Access>(&self, session: &mut Session<A>) -> Result<(), String> {
         session.restore(self.messages.clone(), self.settled, self.starts.clone())?;
         session.set_archived(self.archived.clone());
         Ok(())
@@ -65,7 +65,7 @@ impl Saved {
 /// What a list shows of a saved conversation: read without building its
 /// messages, which can be long.
 #[derive(Debug, Clone, Deserialize)]
-pub struct Summary {
+pub(crate) struct Summary {
     version: u32,
     /// What `erpc resume` takes.
     pub id: String,
@@ -77,7 +77,7 @@ pub struct Summary {
 
 /// Where one conversation is saved.
 #[derive(Debug, Clone)]
-pub struct Record {
+pub(crate) struct Record {
     dir: PathBuf,
     id: String,
     created: i64,
@@ -93,7 +93,7 @@ impl Record {
     /// # Errors
     ///
     /// Returns a message when there is no home directory to keep it in.
-    pub fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         Ok(Self::new_in(dir()?))
     }
 
@@ -118,7 +118,7 @@ impl Record {
     /// # Errors
     ///
     /// Returns a message when there is no home directory.
-    pub fn continuing(saved: &Saved) -> Result<Self, String> {
+    pub(crate) fn continuing(saved: &Saved) -> Result<Self, String> {
         Ok(Self {
             dir: dir()?,
             id: saved.id.clone(),
@@ -129,12 +129,12 @@ impl Record {
     }
 
     /// The id `erpc resume` takes.
-    pub fn id(&self) -> &str {
+    pub(crate) fn id(&self) -> &str {
         &self.id
     }
 
     /// Whether anything has been written, so there is something to resume.
-    pub const fn saved(&self) -> bool {
+    pub(crate) const fn saved(&self) -> bool {
         self.saved
     }
 
@@ -143,7 +143,7 @@ impl Record {
     /// # Errors
     ///
     /// Returns a message when the file cannot be written.
-    pub fn keep<A: Access>(&mut self, session: &Session<A>) -> Result<(), String> {
+    pub(crate) fn keep<A: Access>(&mut self, session: &Session<A>) -> Result<(), String> {
         let (history, settled, starts) = session.snapshot();
         if history.is_empty() {
             return Ok(());
@@ -202,7 +202,7 @@ impl Record {
 /// # Errors
 ///
 /// Returns a message when the conversation cannot be written.
-pub fn keep_asked<A: Access>(
+pub(crate) fn keep_asked<A: Access>(
     session: &Session<A>,
     record: Option<Record>,
     new: impl FnOnce() -> Result<Record, String>,
@@ -224,7 +224,7 @@ pub fn keep_asked<A: Access>(
 /// # Errors
 ///
 /// Returns a message when there is no home directory.
-pub fn dir() -> Result<PathBuf, String> {
+pub(crate) fn dir() -> Result<PathBuf, String> {
     crate::account::session::beside_config("conversations")
 }
 
@@ -234,7 +234,7 @@ pub fn dir() -> Result<PathBuf, String> {
 ///
 /// Returns a message when the id is not one this writes, or there is no
 /// such conversation, or it cannot be read.
-pub fn load(id: &str) -> Result<Saved, String> {
+pub(crate) fn load(id: &str) -> Result<Saved, String> {
     load_in(&dir()?, id)
 }
 
@@ -268,7 +268,7 @@ fn load_in(dir: &Path, id: &str) -> Result<Saved, String> {
 /// # Errors
 ///
 /// Returns a message when the directory exists but cannot be read.
-pub fn list() -> Result<Vec<Summary>, String> {
+pub(crate) fn list() -> Result<Vec<Summary>, String> {
     list_in(&dir()?)
 }
 
