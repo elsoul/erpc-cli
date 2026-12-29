@@ -17,6 +17,9 @@ pub mod run;
 /// Operation-bound RPC firewall controller carried in deployment bundles.
 pub const RPC_FIREWALL: &[u8] = include_bytes!("../templates/rpc-firewall.py");
 
+/// Canonical host time-service selector shared across chain playbooks.
+pub const TIME_SERVICE: &[u8] = include_bytes!("../templates/time_service.py");
+
 /// Bind a long deployment phase to its freshly confirmed firewall preparation.
 ///
 /// # Errors
