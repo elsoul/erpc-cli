@@ -3609,75 +3609,128 @@ mod tests {
         assert_eq!(dir, None);
     }
 
+    const CLI_NAMED_SOURCES: &[(&str, &str)] = &[
+        ("worker/mod.rs", include_str!("mod.rs")),
+        ("worker/account.rs", include_str!("account.rs")),
+        ("worker/backup.rs", include_str!("backup.rs")),
+        ("worker/bench.rs", include_str!("bench.rs")),
+        ("worker/build.rs", include_str!("build.rs")),
+        ("worker/charges.rs", include_str!("charges.rs")),
+        (
+            "worker/delete_account.rs",
+            include_str!("delete_account.rs"),
+        ),
+        ("worker/deploy.rs", include_str!("deploy.rs")),
+        (
+            "worker/deploy_account.rs",
+            include_str!("deploy_account.rs"),
+        ),
+        ("worker/firewall.rs", include_str!("firewall.rs")),
+        ("worker/first_deploy.rs", include_str!("first_deploy.rs")),
+        ("worker/first_login.rs", include_str!("first_login.rs")),
+        ("worker/import.rs", include_str!("import.rs")),
+        ("worker/inventory.rs", include_str!("inventory.rs")),
+        ("worker/keys.rs", include_str!("keys.rs")),
+        ("worker/keystore.rs", include_str!("keystore.rs")),
+        ("worker/line_start.rs", include_str!("line_start.rs")),
+        ("worker/move_account.rs", include_str!("move_account.rs")),
+        ("worker/remote.rs", include_str!("remote.rs")),
+        ("worker/run.rs", include_str!("run.rs")),
+        ("worker/running.rs", include_str!("running.rs")),
+        ("worker/seal.rs", include_str!("seal.rs")),
+        ("worker/seal_keys.rs", include_str!("seal_keys.rs")),
+        ("worker/secrets.rs", include_str!("secrets.rs")),
+        ("worker/server.rs", include_str!("server.rs")),
+        ("worker/server_end.rs", include_str!("server_end.rs")),
+        ("worker/tips.rs", include_str!("tips.rs")),
+        ("worker/vps.rs", include_str!("vps.rs")),
+        ("worker/waf.rs", include_str!("waf.rs")),
+        ("node/common.rs", include_str!("../node/common.rs")),
+    ];
+
+    const LIB_NAMED_SOURCES: &[(&str, &str)] = &[
+        (
+            "erpc-worker/manifest/mod.rs",
+            include_str!("../../../erpc-worker/src/manifest/mod.rs"),
+        ),
+        (
+            "erpc-worker/manifest/build_run.rs",
+            include_str!("../../../erpc-worker/src/manifest/build_run.rs"),
+        ),
+        (
+            "erpc-worker/manifest/env_spec.rs",
+            include_str!("../../../erpc-worker/src/manifest/env_spec.rs"),
+        ),
+        (
+            "erpc-worker/manifest/line_spec.rs",
+            include_str!("../../../erpc-worker/src/manifest/line_spec.rs"),
+        ),
+        (
+            "erpc-worker/manifest/param_scan.rs",
+            include_str!("../../../erpc-worker/src/manifest/param_scan.rs"),
+        ),
+        (
+            "erpc-worker/manifest/policy.rs",
+            include_str!("../../../erpc-worker/src/manifest/policy.rs"),
+        ),
+        (
+            "erpc-worker/manifest/refs.rs",
+            include_str!("../../../erpc-worker/src/manifest/refs.rs"),
+        ),
+        (
+            "erpc-worker/manifest/token_scan.rs",
+            include_str!("../../../erpc-worker/src/manifest/token_scan.rs"),
+        ),
+        (
+            "erpc-worker/manifest/validate.rs",
+            include_str!("../../../erpc-worker/src/manifest/validate.rs"),
+        ),
+        (
+            "erpc-worker/manifest/validate_env.rs",
+            include_str!("../../../erpc-worker/src/manifest/validate_env.rs"),
+        ),
+        (
+            "erpc-worker/manifest/value_scan.rs",
+            include_str!("../../../erpc-worker/src/manifest/value_scan.rs"),
+        ),
+        (
+            "erpc-worker/manifest/waf_spec.rs",
+            include_str!("../../../erpc-worker/src/manifest/waf_spec.rs"),
+        ),
+        (
+            "erpc-worker/edit.rs",
+            include_str!("../../../erpc-worker/src/edit.rs"),
+        ),
+        (
+            "erpc-worker/inventory.rs",
+            include_str!("../../../erpc-worker/src/inventory.rs"),
+        ),
+        (
+            "erpc-worker/release.rs",
+            include_str!("../../../erpc-worker/src/release.rs"),
+        ),
+        (
+            "erpc-worker/template.rs",
+            include_str!("../../../erpc-worker/src/template.rs"),
+        ),
+        (
+            "erpc-worker/bench.rs",
+            include_str!("../../../erpc-worker/src/bench.rs"),
+        ),
+        (
+            "erpc-worker/index.rs",
+            include_str!("../../../erpc-worker/src/index.rs"),
+        ),
+    ];
+
     /// Every `erpc worker …` a hint names, in the worker's sources outside
     /// comments and tests, with Rust's line continuations joined.
     fn named_sources() -> Vec<(&'static str, &'static str)> {
-        vec![
-            ("worker/mod.rs", include_str!("mod.rs")),
-            ("worker/account.rs", include_str!("account.rs")),
-            ("worker/backup.rs", include_str!("backup.rs")),
-            ("worker/bench.rs", include_str!("bench.rs")),
-            ("worker/build.rs", include_str!("build.rs")),
-            ("worker/charges.rs", include_str!("charges.rs")),
-            (
-                "worker/delete_account.rs",
-                include_str!("delete_account.rs"),
-            ),
-            ("worker/deploy.rs", include_str!("deploy.rs")),
-            (
-                "worker/deploy_account.rs",
-                include_str!("deploy_account.rs"),
-            ),
-            ("worker/firewall.rs", include_str!("firewall.rs")),
-            ("worker/first_deploy.rs", include_str!("first_deploy.rs")),
-            ("worker/first_login.rs", include_str!("first_login.rs")),
-            ("worker/import.rs", include_str!("import.rs")),
-            ("worker/inventory.rs", include_str!("inventory.rs")),
-            ("worker/keys.rs", include_str!("keys.rs")),
-            ("worker/keystore.rs", include_str!("keystore.rs")),
-            ("worker/line_start.rs", include_str!("line_start.rs")),
-            ("worker/move_account.rs", include_str!("move_account.rs")),
-            ("worker/remote.rs", include_str!("remote.rs")),
-            ("worker/run.rs", include_str!("run.rs")),
-            ("worker/running.rs", include_str!("running.rs")),
-            ("worker/seal.rs", include_str!("seal.rs")),
-            ("worker/seal_keys.rs", include_str!("seal_keys.rs")),
-            ("worker/secrets.rs", include_str!("secrets.rs")),
-            ("worker/server.rs", include_str!("server.rs")),
-            ("worker/server_end.rs", include_str!("server_end.rs")),
-            ("worker/tips.rs", include_str!("tips.rs")),
-            ("worker/vps.rs", include_str!("vps.rs")),
-            ("worker/waf.rs", include_str!("waf.rs")),
-            ("node/common.rs", include_str!("../node/common.rs")),
-            (
-                "erpc-worker/manifest.rs",
-                include_str!("../../../erpc-worker/src/manifest.rs"),
-            ),
-            (
-                "erpc-worker/edit.rs",
-                include_str!("../../../erpc-worker/src/edit.rs"),
-            ),
-            (
-                "erpc-worker/inventory.rs",
-                include_str!("../../../erpc-worker/src/inventory.rs"),
-            ),
-            (
-                "erpc-worker/release.rs",
-                include_str!("../../../erpc-worker/src/release.rs"),
-            ),
-            (
-                "erpc-worker/template.rs",
-                include_str!("../../../erpc-worker/src/template.rs"),
-            ),
-            (
-                "erpc-worker/bench.rs",
-                include_str!("../../../erpc-worker/src/bench.rs"),
-            ),
-            (
-                "erpc-worker/index.rs",
-                include_str!("../../../erpc-worker/src/index.rs"),
-            ),
-        ]
+        CLI_NAMED_SOURCES
+            .iter()
+            .chain(LIB_NAMED_SOURCES)
+            .copied()
+            .collect()
     }
 
     /// The English catalogs of the worker's words, where a hint's command
@@ -3884,19 +3937,39 @@ mod tests {
             );
         }
         let lib = src.join("../../erpc-worker/src");
-        for entry in std::fs::read_dir(&lib).expect("erpc-worker/src") {
-            let name = entry.expect("entry").file_name();
-            let name = format!("erpc-worker/{}", name.to_string_lossy());
-            let skipped = [
-                "erpc-worker/lib.rs",
-                "erpc-worker/net.rs",
-                "erpc-worker/server.rs",
-                "erpc-worker/waf.rs",
-            ];
-            assert!(
-                scanned.contains(&name.as_str()) || skipped.contains(&name.as_str()),
-                "{name} is not scanned for hints"
-            );
+        let skipped = [
+            "erpc-worker/lib.rs",
+            "erpc-worker/net.rs",
+            "erpc-worker/manifest/tests.rs",
+            "erpc-worker/server/mod.rs",
+            "erpc-worker/server/backup.rs",
+            "erpc-worker/server/opening.rs",
+            "erpc-worker/server/protocol.rs",
+            "erpc-worker/server/tests.rs",
+            "erpc-worker/waf/mod.rs",
+            "erpc-worker/waf/stats.rs",
+            "erpc-worker/waf/tests.rs",
+            "erpc-worker/waf/validate.rs",
+        ];
+        for name in skipped {
+            let rel = name.trim_start_matches("erpc-worker/");
+            assert!(lib.join(rel).is_file(), "{name} is listed but not there");
+        }
+        let mut dirs = vec![lib.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("erpc-worker/src") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let rel = path.strip_prefix(&lib).expect("under erpc-worker/src");
+                    let name = format!("erpc-worker/{}", rel.to_string_lossy().replace('\\', "/"));
+                    assert!(
+                        scanned.contains(&name.as_str()) || skipped.contains(&name.as_str()),
+                        "{name} is not scanned for hints"
+                    );
+                }
+            }
         }
     }
 
