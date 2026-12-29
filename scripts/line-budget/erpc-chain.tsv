@@ -8,9 +8,7 @@ crates/erpc-chain-op/src/snapshot.rs	ratchet	468	0
 crates/erpc-chain-solana/src/cli.rs	ratchet	523	0
 crates/erpc-chain-solana/src/identity.rs	ratchet	557	0
 crates/erpc-chain-solana/src/versions.rs	ratchet	531	0
-crates/erpc-chain/src/arc_inventory.rs	ratchet	609	0
-crates/erpc-chain/src/arc_validator_inventory.rs	ratchet	748	0
-crates/erpc-chain/src/inventory.rs	ratchet	1400	0
+crates/erpc-chain/src/inventory.rs	ratchet	1336	0
 crates/erpc-chain/src/inventory/solana_migration_item.rs	ratchet	493	0
 crates/erpc-chain/src/inventory/solana_migration_pending.rs	ratchet	891	0
 crates/erpc-chain/src/inventory/solana_native.rs	ratchet	762	0

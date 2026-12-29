@@ -135,6 +135,9 @@ pub fn title(network: &str, name: &str) -> String {
     format!("erpc {network} {name} arc consensus key")
 }
 
+#[path = "key_scope.rs"]
+mod scope;
+
 #[path = "key_storage.rs"]
 mod storage;
 pub use storage::{Owner, find_original, read, store_reserved, verify};

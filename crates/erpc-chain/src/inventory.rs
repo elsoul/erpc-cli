@@ -34,6 +34,8 @@
 
 #[path = "arc_inventory.rs"]
 mod arc_inventory;
+#[path = "arc_projection.rs"]
+mod arc_projection;
 /// Dedicated Arc validator inventory, isolated from RPC metadata and key references.
 #[path = "arc_validator_inventory.rs"]
 pub mod arc_validator;
@@ -89,6 +91,7 @@ pub mod kaia_corecell;
 /// Dedicated NEAR RPC ownership.
 pub mod near;
 pub mod nitro;
+mod projected_validator;
 pub mod robinhood_validator;
 /// The tag every inventory item carries.
 pub const TAG: &str = "erpc";
@@ -576,31 +579,6 @@ fn host_fields(h: &Host) -> Vec<(&'static str, String)> {
         ("jito_table_date", h.jito.table_date.clone()),
         ("last_run", h.last_run.clone()),
         ("last_result", h.last_result.clone()),
-    ]
-}
-
-fn rpc_node_fields(n: &RpcNode) -> Vec<(&'static str, String)> {
-    vec![
-        ("erpc_format", FORMAT.to_owned()),
-        ("name", n.name.clone()),
-        ("address", n.address.clone()),
-        ("ssh_user", n.ssh_user.clone()),
-        ("ssh_port", n.ssh_port.to_string()),
-        ("host_key", n.host_key.clone()),
-        ("version", n.version.clone()),
-        ("commit", n.commit.clone()),
-        ("archive_sha256", n.archive_sha256.clone()),
-        ("consensus_key_ref", n.consensus_key_ref.clone()),
-        ("consensus_public_key", n.consensus_public_key.clone()),
-        ("rpc_type", n.rpc_type.clone()),
-        ("debug_api", n.debug_api.to_string()),
-        ("trusted_peers", n.trusted_peers.join(",")),
-        ("sentry_peers", n.sentry_peers.join(",")),
-        ("rpc_allow", n.rpc_allow.join(",")),
-        ("management_allow", n.management_allow.join(",")),
-        ("monitoring_allow", n.monitoring_allow.join(",")),
-        ("last_run", n.last_run.clone()),
-        ("last_result", n.last_result.clone()),
     ]
 }
 
@@ -1289,48 +1267,6 @@ fn read_host(item: &OpItem) -> Result<Host, InventoryError> {
             measured_at: field(&f, "jito_measured_at"),
             table_date: field(&f, "jito_table_date"),
         },
-        last_run: field(&f, "last_run"),
-        last_result: field(&f, "last_result"),
-    })
-}
-
-fn read_rpc_node(item: &OpItem) -> Result<RpcNode, InventoryError> {
-    let f = checked(item)?;
-    let port = field(&f, "ssh_port");
-    let list = |name: &str| -> Vec<String> {
-        field(&f, name)
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
-    Ok(RpcNode {
-        id: Some(item.id.clone()),
-        item_version: item.version,
-        name: field(&f, "name"),
-        address: field(&f, "address"),
-        ssh_user: field(&f, "ssh_user"),
-        ssh_port: port.parse().map_err(|_| InventoryError::Item {
-            title: item.title.clone(),
-            reason: format!("ssh_port {port:?} is not a port"),
-        })?,
-        host_key: field(&f, "host_key"),
-        version: field(&f, "version"),
-        commit: field(&f, "commit"),
-        archive_sha256: field(&f, "archive_sha256"),
-        consensus_key_ref: field(&f, "consensus_key_ref"),
-        consensus_public_key: field(&f, "consensus_public_key"),
-        rpc_type: match field(&f, "rpc_type") {
-            t if t.is_empty() => "full".to_owned(),
-            t => t,
-        },
-        debug_api: field(&f, "debug_api") == "true",
-        trusted_peers: list("trusted_peers"),
-        sentry_peers: list("sentry_peers"),
-        rpc_allow: list("rpc_allow"),
-        management_allow: list("management_allow"),
-        monitoring_allow: list("monitoring_allow"),
         last_run: field(&f, "last_run"),
         last_result: field(&f, "last_result"),
     })

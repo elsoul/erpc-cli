@@ -3,12 +3,10 @@
 
 //! Public-only projected validator inventory. Wallet bytes live in a separate
 //! concealed item; no whole-item get or Host item traversal occurs here.
-use super::{InventoryError, Kind, OpRunner, Store, TAG, check_name};
-use erpc_chain_nitro::robinhood_validator::{Contract, Network, Phase, host_binding, identifier};
-use secrecy::{ExposeSecret, SecretString};
+use super::projected_validator::ProjectedRecord;
+use super::{InventoryError, OpRunner, Scope, Store, check_name};
+use erpc_chain_nitro::robinhood_validator::{Contract, Network, Phase, host_binding};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
 
 const FORMAT: &str = "robinhood-defensive-validator-v1";
 const RECORD: &str = "robinhood_validator_record";
@@ -57,9 +55,11 @@ pub struct Validator {
     /// Last completed operation.
     pub last_result: String,
 }
+
 fn invalid() -> InventoryError {
     InventoryError::Unreadable("Robinhood public validator inventory")
 }
+
 impl Validator {
     /// Exact contract sent to the host; it requires a persisted original item ID.
     /// # Errors
@@ -79,6 +79,7 @@ impl Validator {
         c.validate().map_err(|_| invalid())?;
         Ok(c)
     }
+
     fn validate(&self) -> Result<(), InventoryError> {
         check_name(&self.name)?;
         let mut qualified = self.clone();
@@ -111,6 +112,67 @@ impl Validator {
         }
         Ok(())
     }
+}
+
+impl ProjectedRecord for Validator {
+    const CHAIN: &'static str = "robinhood";
+    const FORMAT: &'static str = FORMAT;
+    const RECORD: &'static str = RECORD;
+    const SELECTOR: &'static str = SELECTOR;
+    const ERROR_CONTEXT: &'static str = "Robinhood public validator inventory";
+
+    fn scope_network_ok(network: &str) -> bool {
+        Network::parse(network).is_some()
+    }
+
+    fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    fn item_version(&self) -> u64 {
+        self.item_version
+    }
+
+    fn set_identity(&mut self, id: Option<String>, item_version: u64) {
+        self.id = id;
+        self.item_version = item_version;
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn address(&self) -> &str {
+        &self.address
+    }
+
+    fn wallet(&self) -> &str {
+        &self.wallet
+    }
+
+    fn creation(&self) -> &str {
+        &self.creation
+    }
+
+    fn signer_ref(&self) -> &str {
+        &self.signer_ref
+    }
+
+    fn is_observing(&self) -> bool {
+        self.desired == Phase::Observing
+    }
+
+    fn validate_for_scope(&self, scope: &Scope) -> Result<(), InventoryError> {
+        self.validate()?;
+        if scope.chain != Self::CHAIN
+            || !Self::scope_network_ok(&scope.network)
+            || self.network.name() != scope.network
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
     fn same_original(&self, other: &Self) -> bool {
         (
             self.id.as_ref(),
@@ -140,209 +202,22 @@ impl Validator {
             && (self.desired != Phase::Active || other.desired == Phase::Active)
     }
 }
-#[derive(Deserialize, PartialEq, Eq)]
-struct Vault {
-    id: String,
-}
-#[derive(Deserialize, PartialEq, Eq)]
-struct Listed {
-    id: String,
-    title: String,
-    version: u64,
-    vault: Vault,
-    category: String,
-    tags: Vec<String>,
-}
-#[derive(Deserialize)]
-struct Field {
-    id: String,
-    label: String,
-    #[serde(rename = "type")]
-    kind: String,
-    value: SecretString,
-}
 
 impl<R: OpRunner> Store<R> {
-    fn robinhood_output(
-        &self,
-        args: &[&str],
-        input: Option<&str>,
-    ) -> Result<SecretString, InventoryError> {
-        let out = self.runner.run(args, input).map_err(|_| invalid())?;
-        let _stderr = SecretString::from(out.stderr);
-        let raw = SecretString::from(out.stdout);
-        if !out.success || raw.expose_secret().len() > 1_048_576 {
-            return Err(invalid());
-        }
-        Ok(raw)
-    }
-    fn robinhood_listing(&self) -> Result<Vec<Listed>, InventoryError> {
-        if self.scope.chain != "robinhood" || Network::parse(&self.scope.network).is_none() {
-            return Err(invalid());
-        }
-        let tag = self.scope.tag(Kind::Validator);
-        let raw = self.robinhood_output(
-            &[
-                "item",
-                "list",
-                "--vault",
-                &self.vault,
-                "--tags",
-                &tag,
-                "--format",
-                "json",
-            ],
-            None,
-        )?;
-        let listed: Vec<Listed> =
-            serde_json::from_str(raw.expose_secret()).map_err(|_| invalid())?;
-        let mut ids = BTreeSet::new();
-        let mut titles = BTreeSet::new();
-        let mut exact = Vec::new();
-        for item in listed {
-            if !identifier(&item.id) || !identifier(&item.vault.id) || !ids.insert(item.id.clone())
-            {
-                return Err(invalid());
-            }
-            if !item.tags.contains(&tag) {
-                continue;
-            }
-            if item.category != "SECURE_NOTE"
-                || item.version == 0
-                || !item.tags.iter().any(|v| v == TAG)
-                || item
-                    .tags
-                    .iter()
-                    .any(|v| v.starts_with("erpc/") && v != &tag)
-                || item.tags.iter().collect::<BTreeSet<_>>().len() != item.tags.len()
-                || !titles.insert(item.title.clone())
-            {
-                return Err(invalid());
-            }
-            exact.push(item);
-        }
-        exact.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(exact)
-    }
-    fn robinhood_projection(&self, item: &Listed) -> Result<Validator, InventoryError> {
-        let raw = self.robinhood_output(
-            &[
-                "item",
-                "get",
-                &item.id,
-                "--vault",
-                &item.vault.id,
-                "--fields",
-                SELECTOR,
-                "--format",
-                "json",
-            ],
-            None,
-        )?;
-        if raw.expose_secret().len() > 32_768 {
-            return Err(invalid());
-        }
-        let fields: Vec<Field> =
-            serde_json::from_str(raw.expose_secret()).map_err(|_| invalid())?;
-        if fields.len() != 2 {
-            return Err(invalid());
-        }
-        let mut values = BTreeMap::new();
-        let mut ids = BTreeSet::new();
-        for field in fields {
-            if field.kind != "STRING"
-                || field.id.is_empty()
-                || !ids.insert(field.id)
-                || !["erpc_format", RECORD].contains(&field.label.as_str())
-                || values.insert(field.label, field.value).is_some()
-            {
-                return Err(invalid());
-            }
-        }
-        if values
-            .get("erpc_format")
-            .ok_or_else(invalid)?
-            .expose_secret()
-            != FORMAT
-        {
-            return Err(invalid());
-        }
-        let mut node: Validator =
-            serde_json::from_str(values.get(RECORD).ok_or_else(invalid)?.expose_secret())
-                .map_err(|_| invalid())?;
-        node.id = Some(item.id.clone());
-        node.item_version = item.version;
-        node.validate()?;
-        if node.network.name() != self.scope.network
-            || item.title != self.title(Kind::Validator, &node.name)
-        {
-            return Err(invalid());
-        }
-        Ok(node)
-    }
     /// List only exact-scope public records, detecting edits/retags across projection.
     /// # Errors
     /// Ambiguous metadata, wrong field types, changed versions or invalid ownership fail closed.
     pub fn robinhood_validators(&self) -> Result<Vec<Validator>, InventoryError> {
-        let before = self.robinhood_listing()?;
-        let nodes = before
-            .iter()
-            .map(|v| self.robinhood_projection(v))
-            .collect::<Result<Vec<_>, _>>()?;
-        if before != self.robinhood_listing()? {
-            return Err(invalid());
-        }
-        Ok(nodes)
+        self.list_projected_validators()
     }
-    fn robinhood_template(&self, node: &Validator) -> Result<String, InventoryError> {
-        node.validate()?;
-        if self.scope.chain != "robinhood" || node.network.name() != self.scope.network {
-            return Err(invalid());
-        }
-        Ok(json!({"title":self.title(Kind::Validator,&node.name),"category":"SECURE_NOTE","tags":[TAG,self.scope.tag(Kind::Validator)],"fields":[{"id":"erpc_format","label":"erpc_format","type":"STRING","value":FORMAT},{"id":RECORD,"label":RECORD,"type":"STRING","value":serde_json::to_string(node).map_err(|_|invalid())?}]}).to_string())
-    }
+
     /// Reserve public original metadata before creating any concealed wallet item.
     /// # Errors
     /// Duplicate ownership, ambiguous creation or readback mismatch is refused.
     pub fn add_robinhood_validator(&self, node: &Validator) -> Result<Validator, InventoryError> {
-        if node.id.is_some() || !node.signer_ref.is_empty() || node.desired != Phase::Observing {
-            return Err(invalid());
-        }
-        let _lock = self.lock()?;
-        if self.robinhood_validators()?.iter().any(|v| {
-            v.name == node.name
-                || v.address == node.address
-                || v.wallet == node.wallet
-                || v.creation == node.creation
-        }) {
-            return Err(invalid());
-        }
-        let template = self.robinhood_template(node)?;
-        let _concealed_output = self.robinhood_output(
-            &[
-                "item",
-                "create",
-                "-",
-                "--vault",
-                &self.vault,
-                "--format",
-                "json",
-            ],
-            Some(&template),
-        )?;
-        let back = self
-            .robinhood_validators()?
-            .into_iter()
-            .find(|v| v.name == node.name)
-            .ok_or_else(invalid)?;
-        let mut wanted = node.clone();
-        wanted.id.clone_from(&back.id);
-        wanted.item_version = back.item_version;
-        if back != wanted {
-            return Err(invalid());
-        }
-        Ok(back)
+        self.add_projected_validator(node)
     }
+
     /// Persist public progression while preserving every original ownership field.
     /// # Errors
     /// Stale versions, wallet/host replacement, signer-reference replacement and demotion fail closed.
@@ -350,41 +225,7 @@ impl<R: OpRunner> Store<R> {
         &self,
         node: &Validator,
     ) -> Result<Validator, InventoryError> {
-        let _lock = self.lock()?;
-        node.validate()?;
-        let id = node.id.as_deref().ok_or_else(invalid)?;
-        let old = self
-            .robinhood_validators()?
-            .into_iter()
-            .find(|v| v.id.as_deref() == Some(id))
-            .ok_or_else(invalid)?;
-        if old.item_version != node.item_version || !old.same_original(node) {
-            return Err(invalid());
-        }
-        let template = self.robinhood_template(node)?;
-        let _concealed_output = self.robinhood_output(
-            &[
-                "item",
-                "edit",
-                id,
-                "--vault",
-                &self.vault,
-                "--format",
-                "json",
-            ],
-            Some(&template),
-        )?;
-        let back = self
-            .robinhood_validators()?
-            .into_iter()
-            .find(|v| v.id.as_deref() == Some(id))
-            .ok_or_else(invalid)?;
-        let mut wanted = node.clone();
-        wanted.item_version = back.item_version;
-        if back != wanted || back.item_version <= old.item_version {
-            return Err(invalid());
-        }
-        Ok(back)
+        self.update_projected_validator(node)
     }
 }
 
@@ -392,10 +233,12 @@ impl<R: OpRunner> Store<R> {
 mod tests {
     use super::*;
     use erpc_auth::store::{StoreError, one_password::OpOutput};
-    use serde_json::Value;
+    use serde_json::{Value, json};
     use std::cell::{Cell, RefCell};
     use std::sync::atomic::{AtomicU64, Ordering};
+
     static NEXT: AtomicU64 = AtomicU64::new(0);
+
     struct Mock {
         item: RefCell<Option<Value>>,
         calls: RefCell<Vec<Vec<String>>>,
@@ -404,6 +247,7 @@ mod tests {
         concealed: Cell<bool>,
         lost_create: Cell<bool>,
     }
+
     impl Mock {
         fn new() -> Self {
             Self {
@@ -416,6 +260,7 @@ mod tests {
             }
         }
     }
+
     impl OpRunner for &Mock {
         fn run(&self, args: &[&str], stdin: Option<&str>) -> Result<OpOutput, StoreError> {
             self.calls
@@ -500,6 +345,7 @@ mod tests {
             })
         }
     }
+
     fn store(mock: &Mock) -> Store<&Mock> {
         Store::new(
             mock,
@@ -515,6 +361,7 @@ mod tests {
             )),
         )
     }
+
     fn pending() -> Validator {
         Validator {
             id: None,
@@ -537,6 +384,7 @@ mod tests {
             last_result: "custody-pending".into(),
         }
     }
+
     #[test]
     fn original_network_is_required_and_cannot_cross_a_public_inventory_scope() {
         let mock = Mock::new();
@@ -580,6 +428,7 @@ mod tests {
                 .all(|a| a[5] == "--fields" && a[6] == SELECTOR)
         );
     }
+
     #[test]
     fn original_wallet_host_creation_and_active_mode_cannot_be_replaced() {
         let mock = Mock::new();
@@ -615,6 +464,7 @@ mod tests {
         changed.signer_ref.clear();
         assert!(inventory.update_robinhood_validator(&changed).is_err());
     }
+
     #[test]
     fn projection_rejects_wrong_types_duplicates_and_metadata_races_without_secret_errors() {
         let mock = Mock::new();
@@ -627,6 +477,7 @@ mod tests {
             flag.set(false);
         }
     }
+
     #[test]
     fn ambiguous_public_creation_is_recovered_by_listing_not_a_second_reservation() {
         let mock = Mock::new();
