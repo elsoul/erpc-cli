@@ -913,7 +913,7 @@ pub struct Inventory {
 
 /// The largest monthly token cap `[access]` takes: `2^53 - 1`, matching
 /// `Number.MAX_SAFE_INTEGER`.
-const MAX_ACCESS_CAP_TOKENS: u64 = (1 << 53) - 1;
+pub const MAX_ACCESS_CAP_TOKENS: u64 = (1 << 53) - 1;
 
 /// `[access]`: short-lived ERPC AI and RPC credentials minted on deploy for
 /// an environment kept in the ERPC account (`account = true`).

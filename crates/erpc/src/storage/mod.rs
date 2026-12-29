@@ -182,7 +182,7 @@ pub(crate) enum KeysAction {
 
 /// What a key may do, as the command line names it.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
-pub enum KeyPermission {
+pub(crate) enum KeyPermission {
     /// Add and read, never delete history: for scheduled backups.
     AppendOnly,
     /// Read only: for restoring.

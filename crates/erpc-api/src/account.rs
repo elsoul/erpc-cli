@@ -58,21 +58,21 @@ const UNLIMITED_WHITELIST_URL: &str = "https://user-api.erpc.global/v3/user-unli
 
 /// The account's UDP Forwarding Standard lines (`data[]`), each with the
 /// address it sends from (`sourceIp`, null until a node is allocated).
-pub(crate) const UDP_FORWARDING_MY_URL: &str = "https://user-api.erpc.global/v3/udp-forwarding/my";
+pub const UDP_FORWARDING_MY_URL: &str = "https://user-api.erpc.global/v3/udp-forwarding/my";
 
 /// The account's UDP Forwarding Premium lines (`data[]`), each with the
 /// addresses it sends from (`sourceIps`). An empty list for an account
 /// with none.
-pub(crate) const UDP_FORWARDING_PREMIUM_MY_URL: &str =
+pub const UDP_FORWARDING_PREMIUM_MY_URL: &str =
     "https://user-api.erpc.global/v3/udp-forwarding-premium/my";
 
 /// Where a UDP Forwarding Standard line sends, and from which region: see
 /// [`set_udp_destination`].
-pub(crate) const UDP_FORWARDING_DESTINATION_URL: &str =
+pub const UDP_FORWARDING_DESTINATION_URL: &str =
     "https://user-api.erpc.global/v3/udp-forwarding/destination";
 
 /// The same for a Premium line.
-pub(crate) const UDP_FORWARDING_PREMIUM_DESTINATION_URL: &str =
+pub const UDP_FORWARDING_PREMIUM_DESTINATION_URL: &str =
     "https://user-api.erpc.global/v3/udp-forwarding-premium/destination";
 
 /// A kind of server ERPC rents.

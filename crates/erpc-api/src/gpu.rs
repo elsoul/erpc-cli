@@ -33,7 +33,7 @@ const TTL_URL: &str = "https://user-api.erpc.global/v3/gpu/ttl";
 const END_URL: &str = "https://user-api.erpc.global/v3/gpu/end-hourly";
 
 /// The SSH public keys registered on the account.
-const USER_SSH_URL: &str = "https://user-api.erpc.global/v3/billing/user-ssh";
+pub const USER_SSH_URL: &str = "https://user-api.erpc.global/v3/billing/user-ssh";
 
 /// Shortest auto-end duration user-api accepts, in minutes.
 pub const MIN_MINUTES: u32 = 30;

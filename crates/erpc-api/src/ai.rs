@@ -21,7 +21,7 @@ const CHAT_URL: &str = "https://user-api.erpc.global/v3/ai/chat";
 pub const USAGE_URL: &str = "https://user-api.erpc.global/v3/ai/usage";
 
 /// The public X search endpoint.
-const X_SEARCH_URL: &str = "https://user-api.erpc.global/v3/ai/x/search";
+pub const X_SEARCH_URL: &str = "https://user-api.erpc.global/v3/ai/x/search";
 
 /// Starts an X OAuth 2.0 + PKCE linking flow (`POST`).
 pub const X_OAUTH_START_URL: &str = "https://user-api.erpc.global/v3/ai/x/oauth/start";
@@ -30,7 +30,7 @@ pub const X_OAUTH_START_URL: &str = "https://user-api.erpc.global/v3/ai/x/oauth/
 pub const X_OAUTH_CALLBACK_URL: &str = "https://user-api.erpc.global/v3/ai/x/oauth/callback";
 
 /// Lists or manages linked X accounts (`GET`, `POST …/:ref/default`, `DELETE …/:ref`).
-const X_ACCOUNTS_URL: &str = "https://user-api.erpc.global/v3/ai/x/accounts";
+pub const X_ACCOUNTS_URL: &str = "https://user-api.erpc.global/v3/ai/x/accounts";
 
 /// Fetches one X post by ID (`POST`).
 pub const X_POSTS_GET_URL: &str = "https://user-api.erpc.global/v3/ai/x/posts/get";
@@ -64,13 +64,13 @@ pub const X_POSTS_UNREPOST_URL: &str = "https://user-api.erpc.global/v3/ai/x/pos
 
 /// How long an X search waits for user-api: the upstream search can run
 /// several tool turns before user-api settles the token hold and answers.
-const X_SEARCH_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(75);
+pub const X_SEARCH_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(75);
 
 /// How long a linked-account X OAuth or X API v2 call waits for user-api.
 pub const X_ACTION_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(30);
 
 /// Every fixed `/v3/ai/x/…` URL constant in this module.
-const X_ENDPOINT_URLS: [&str; 14] = [
+pub const X_ENDPOINT_URLS: [&str; 14] = [
     X_SEARCH_URL,
     X_OAUTH_START_URL,
     X_OAUTH_CALLBACK_URL,

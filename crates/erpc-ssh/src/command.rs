@@ -15,7 +15,7 @@
 pub struct RemotePath(String);
 
 /// The directories erpc writes under on a node.
-const WRITABLE_ROOTS: [&str; 1] = ["/opt/erpc/"];
+pub const WRITABLE_ROOTS: [&str; 1] = ["/opt/erpc/"];
 
 /// Why a value cannot go on a remote command line.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

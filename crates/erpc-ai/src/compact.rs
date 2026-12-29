@@ -20,12 +20,12 @@ use serde_json::{Value, json};
 
 /// The conversation's size, in bytes of JSON, past which it is compacted:
 /// some 40,000 tokens.
-pub(crate) const COMPACT_AT: usize = 160_000;
+pub const COMPACT_AT: usize = 160_000;
 /// The last turns kept as they were.
-const KEEP_TURNS: usize = 2;
+pub const KEEP_TURNS: usize = 2;
 /// How much a conversation grows, in bytes of JSON, before a summary that
 /// failed is tried again.
-pub(crate) const RETRY_AFTER: usize = COMPACT_AT / 4;
+pub const RETRY_AFTER: usize = COMPACT_AT / 4;
 /// The last tool results [`shrink`] leaves whole.
 const KEEP_RESULTS: usize = 4;
 /// How the summary starts, so it reads as erpc's and not the user's.
