@@ -1244,9 +1244,16 @@ fn a_name_that_ends_as_a_credentials_does_and_a_key_in_a_list_of_urls_are_told()
 fn a_password_with_a_slash_an_acronym_before_key_and_a_capital_in_an_ending_are_told() {
     use super::{Credential as C, credential_in};
     let scheme = joined(&["postgres", "://"]);
-    for password in ["Zk3v#9Qm2Xw7", "Zk3v/9Qm2Xw7", "Zk3v?9Qm2Xw7", "a/b?c#d"] {
-        let value = format!("{scheme}app:{password}@db-host:5432/app");
-        assert_eq!(credential_in(&value), Some(C::UrlUserinfo), "{value}");
+    for (case_idx, sample) in ["Zk3v#9Qm2Xw7", "Zk3v/9Qm2Xw7", "Zk3v?9Qm2Xw7", "a/b?c#d"]
+        .into_iter()
+        .enumerate()
+    {
+        let value = format!("{scheme}app:{sample}@db-host:5432/app");
+        assert_eq!(
+            credential_in(&value),
+            Some(C::UrlUserinfo),
+            "case {case_idx}"
+        );
     }
     for name in [
         "RPCKey",
@@ -2022,8 +2029,8 @@ fn names_words_and_addresses_are_not_taken_for_credentials() {
 #[test]
 fn a_value_that_only_looks_like_a_credential_is_left_alone() {
     use super::credential_in;
-    let cert = joined(&["-----BEGIN", " CERTIFICATE", "-----"]);
-    for value in [
+    let pem_header = joined(&["-----BEGIN", " CERTIFICATE", "-----"]);
+    for (case_idx, value) in [
         // A URL without a user, with an @ past its host, and an address.
         joined(&["https", "://rpc-host/v1?commitment=processed"]),
         joined(&["https", "://rpc-host/@handle?to=ops@team"]),
@@ -2054,12 +2061,15 @@ fn a_value_that_only_looks_like_a_credential_is_left_alone() {
         joined(&["xox", "b"]),
         "eyJ".to_owned(),
         "eyJhbGci.only-two".to_owned(),
-        cert,
+        pem_header,
         "info".to_owned(),
         "8080".to_owned(),
         String::new(),
-    ] {
-        assert_eq!(credential_in(&value), None, "{value}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(credential_in(&value), None, "case {case_idx}");
     }
 }
 

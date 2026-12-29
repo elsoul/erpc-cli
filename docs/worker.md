@@ -523,7 +523,7 @@ care:
   a comment and a wrong hold costs one line to move under `[vars]`; and
   `erpc.toml` is yours to read before you commit it. The kinds it looks
   for, each with an example (the rules themselves, with their edges, are
-  the tests beside `credential_in` in `crates/erpc-worker/src/manifest.rs`):
+  the tests for `credential_in` in `crates/erpc-worker/src/manifest/tests.rs`):
   - a password or a token before a URL's host, as in
     `postgres://app:<password>@db/app`; a short user's name alone there,
     as in `ssh://git@…`, is not taken for one;
