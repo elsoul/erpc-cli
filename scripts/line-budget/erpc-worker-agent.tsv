@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+# path	kind	max_prod_lines	max_too_many_lines_allows
+crates/erpc-worker-agent/src/ctl.rs	ratchet	930	0
+crates/erpc-worker-agent/src/firewall.rs	ratchet	560	0
+crates/erpc-worker-agent/src/supervise.rs	ratchet	577	0
+crates/erpc-worker-agent/src/waf/mod.rs	ratchet	503	0
+crates/erpc-worker-agent/src/waf/proxy.rs	ratchet	1198	0
+crates/erpc-worker-agent/src/waf/rules.rs	ratchet	443	0
+crates/erpc-worker-agent/src/wafctl.rs	ratchet	980	0

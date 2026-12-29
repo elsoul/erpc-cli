@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+# path	kind	max_prod_lines	max_too_many_lines_allows
+crates/erpc/src/account/commands.rs	ratchet	889	0
+crates/erpc/src/account/credit_wallet.rs	ratchet	522	0
+crates/erpc/src/ai/mod.rs	ratchet	674	0
+crates/erpc/src/ai/vps_access.rs	ratchet	992	0
+crates/erpc/src/cli/i18n.rs	ratchet	477	0
+crates/erpc/src/cli/tui/chat.rs	ratchet	1598	0
+crates/erpc/src/cli/tui/splash.rs	ratchet	1002	0
+crates/erpc/src/federation/mod.rs	ratchet	1117	0
+crates/erpc/src/federation/setup.rs	ratchet	1229	0
+crates/erpc/src/gpu/mod.rs	ratchet	2182	0
+crates/erpc/src/node/help.rs	ratchet	404	0
+crates/erpc/src/node/posture_billing.rs	ratchet	655	0
+crates/erpc/src/node/posture_details.rs	ratchet	695	0
+crates/erpc/src/node/posture_keys.rs	ratchet	439	0
+crates/erpc/src/node/posture_view.rs	ratchet	1295	0
+crates/erpc/src/node/server_security.rs	ratchet	925	0
+crates/erpc/src/node/tree.rs	ratchet	1840	1
+crates/erpc/src/runner/mod.rs	ratchet	1603	0
+crates/erpc/src/storage/backup.rs	ratchet	1324	1
+crates/erpc/src/storage/backup_schedule.rs	ratchet	516	0
+crates/erpc/src/storage/mod.rs	ratchet	1534	3

@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
+# SPDX-License-Identifier: Apache-2.0
+# path	kind	max_prod_lines	max_too_many_lines_allows
+crates/erpc-api/src/account.rs	ratchet	418	0
+crates/erpc-api/src/ai.rs	ratchet	992	0
+crates/erpc-api/src/federation.rs	ratchet	1053	0
+crates/erpc-api/src/runner.rs	ratchet	401	0
+crates/erpc-api/src/storage.rs	ratchet	815	0
+crates/erpc-api/src/worker.rs	ratchet	1952	0
+crates/erpc-api/src/worker/money.rs	ratchet	1050	0
+crates/erpc-api/src/worker/seal.rs	ratchet	497	0

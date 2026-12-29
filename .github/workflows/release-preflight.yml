@@ -19,6 +19,8 @@ on:
       - crates/erpc/src/cli/args.rs
       - crates/erpc/src/cli/dispatch.rs
       - crates/erpc/src/cli/i18n.rs
+      - crates/erpc/src/cli/output.rs
+      - crates/erpc/src/cli/parse.rs
       - crates/erpc/src/main.rs
       - crates/erpc/src/node/posture_billing.rs
       - crates/erpc/src/node/server_security.rs

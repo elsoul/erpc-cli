@@ -828,6 +828,7 @@ jobs:
             scripts/tests/ci-result.test.sh \
             scripts/tests/check-lockfile-age.test.sh \
             scripts/tests/check-chain-imports.test.sh \
+            scripts/tests/check-line-budget.test.sh \
             scripts/tests/build-manifest.test.sh \
             scripts/tests/release-wiring.test.sh \
             scripts/tests/check-security-check-archive.test.sh \
@@ -844,6 +845,8 @@ jobs:
         run: scripts/check-endpoints.sh
       - name: chain modules do not import each other
         run: scripts/check-chain-imports.sh
+      - name: production Rust line budget
+        run: scripts/check-line-budget.sh
 
   gates-bash32:
     name: gates under bash 3.2 (macOS)
@@ -866,6 +869,7 @@ jobs:
           /bin/bash scripts/check-oss-hygiene.sh
           /bin/bash scripts/check-endpoints.sh
           /bin/bash scripts/check-chain-imports.sh
+          /bin/bash scripts/check-line-budget.sh
       - name: gate self-tests under /bin/bash
         if: ${{ needs.changes.outputs.gate_tests != 'false' }}
         run: |
@@ -877,6 +881,7 @@ jobs:
             scripts/tests/ci-result.test.sh \
             scripts/tests/check-lockfile-age.test.sh \
             scripts/tests/check-chain-imports.test.sh \
+            scripts/tests/check-line-budget.test.sh \
             scripts/tests/build-manifest.test.sh \
             scripts/tests/release-wiring.test.sh \
             scripts/tests/check-security-check-archive.test.sh \
@@ -955,10 +960,11 @@ jobs:
 
   # The aggregate of this workflow, the one check main's ruleset is meant to
   # require in place of the job names: scripts/ci-result.py passes it only
-  # when every job passed, or is a Rust job skipped because `changes` said
-  # so. scripts/tests/ci-result.test.sh keeps `needs` equal to every other
-  # job here, the script's job lists equal to this file, and `if: always()`
-  # (a skipped job counts as passed, so this one must never skip).
+  # when every job passed, or is a scoped job skipped because `changes`
+  # answered `false` for its scope. scripts/tests/ci-result.test.sh keeps
+  # `needs` equal to every other job here, the script's job lists equal to
+  # this file, and `if: always()` (a skipped job counts as passed, so this
+  # one must never skip).
   result:
     name: ci result
     if: ${{ always() }}
