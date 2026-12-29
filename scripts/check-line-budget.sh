@@ -32,11 +32,14 @@
 # not by filename suffix: leading file-level `#![cfg(test)]` attributes (and
 # compound `cfg(...)` predicates such as `cfg(all(test, unix))` that are false
 # whenever `test` is false), outer test-only `#[cfg(...)]` items/fields/arms/
-# expressions, and child modules reachable exclusively under test-only `mod ...;`
-# declarations (never overriding Cargo crate/bin/build targets or production
-# `mod` / `include!` edges) are excluded from production line and suppression
-# counts, while production code before, after, or on the same line as an inline
-# test-only construct is still counted.
+# expressions, and child modules reachable exclusively under syntactic test-only
+# `mod ...;` declarations (never overriding Cargo crate/bin/build targets or
+# literal `mod` / `include!("...")` edges) are excluded from production line and
+# suppression counts, while production code before, after, or on the same line
+# as an inline test-only construct is still counted. Because scanning is purely
+# syntactic (without running `rustc` macro expansion or build scripts), modules,
+# `include!` paths, or attributes synthesized dynamically by macros are outside
+# this static scanner's scope.
 set -uo pipefail
 export LC_ALL=C
 
@@ -192,6 +195,120 @@ def strip_toml_comments(text: str) -> str:
     return "".join(out)
 
 
+def unescape_toml_basic_str(raw: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        if raw[i] != "\\" or i + 1 >= n:
+            out.append(raw[i])
+            i += 1
+            continue
+        esc = raw[i + 1]
+        if esc in ("\n", "\r", " ", "\t"):
+            i += 1
+            while i < n and raw[i] in " \t\r\n":
+                i += 1
+            continue
+        if esc in ('"', "\\", "/"):
+            out.append(esc)
+            i += 2
+        elif esc == "b":
+            out.append("\b")
+            i += 2
+        elif esc == "f":
+            out.append("\f")
+            i += 2
+        elif esc == "n":
+            out.append("\n")
+            i += 2
+        elif esc == "r":
+            out.append("\r")
+            i += 2
+        elif esc == "t":
+            out.append("\t")
+            i += 2
+        elif esc == "u" and i + 5 < n:
+            try:
+                out.append(chr(int(raw[i + 2:i + 6], 16)))
+                i += 6
+            except ValueError:
+                out.append(esc)
+                i += 2
+        elif esc == "U" and i + 9 < n:
+            try:
+                out.append(chr(int(raw[i + 2:i + 10], 16)))
+                i += 10
+            except ValueError:
+                out.append(esc)
+                i += 2
+        else:
+            out.append(esc)
+            i += 2
+    return "".join(out)
+
+
+def extract_toml_paths_fallback(cleaned: str) -> list[str]:
+    # Matches bare or quoted `path` / `build` keys assigned to single- or triple-quoted TOML strings.
+    key_pat = r'(?:path|build|"path"|"build"|\'path\'|\'build\')'
+    val_pat = (
+        r'(?:'
+        r'"""(.*?)"""'
+        r"|'''(.*?)'''"
+        r'|"((?:\\.|[^"\\])*)"'
+        r"|'([^']*)'"
+        r')'
+    )
+    results: list[str] = []
+    for m in re.finditer(rf'(?:^|[\n,{{])\s*(?:[A-Za-z0-9_.-]+\s*\.\s*)*{key_pat}\s*=\s*{val_pat}', cleaned, re.DOTALL):
+        if m.group(1) is not None:
+            s = m.group(1)
+            if s.startswith("\r\n"):
+                s = s[2:]
+            elif s.startswith("\n"):
+                s = s[1:]
+            results.append(unescape_toml_basic_str(s))
+        elif m.group(2) is not None:
+            s = m.group(2)
+            if s.startswith("\r\n"):
+                s = s[2:]
+            elif s.startswith("\n"):
+                s = s[1:]
+            results.append(s)
+        elif m.group(3) is not None:
+            results.append(unescape_toml_basic_str(m.group(3)))
+        elif m.group(4) is not None:
+            results.append(m.group(4))
+    return results
+
+
+def collect_toml_target_paths(raw_text: str) -> list[str]:
+    try:
+        import tomllib  # Python 3.11+
+    except ImportError:
+        tomllib = None  # type: ignore[assignment]
+    if tomllib is not None:
+        try:
+            doc = tomllib.loads(raw_text)
+            found: list[str] = []
+            pkg = doc.get("package")
+            if isinstance(pkg, dict) and isinstance(pkg.get("build"), str):
+                found.append(pkg["build"])
+            lib = doc.get("lib")
+            if isinstance(lib, dict) and isinstance(lib.get("path"), str):
+                found.append(lib["path"])
+            for sec in ("bin", "example", "test", "bench"):
+                arr = doc.get(sec)
+                if isinstance(arr, list):
+                    for item in arr:
+                        if isinstance(item, dict) and isinstance(item.get("path"), str):
+                            found.append(item["path"])
+            return found
+        except Exception:
+            pass
+    return extract_toml_paths_fallback(strip_toml_comments(raw_text))
+
+
 def cargo_entrypoints(files_set: set[str]) -> set[str]:
     roots = set()
     for f in files_set:
@@ -210,9 +327,8 @@ def cargo_entrypoints(files_set: set[str]) -> set[str]:
             if manifest.is_symlink() or not manifest.is_file():
                 continue
             crate_dir = manifest.parent
-            cleaned = strip_toml_comments(manifest.read_text(encoding="utf-8", errors="replace"))
-            for m in re.finditer(r'(?:^|[\n,{])\s*(?:path|build)\s*=\s*(?:"([^"]+)"|\'([^\']+)\')', cleaned):
-                val = m.group(1) if m.group(1) is not None else m.group(2)
+            raw_text = manifest.read_text(encoding="utf-8", errors="replace")
+            for val in collect_toml_target_paths(raw_text):
                 try:
                     rel = (crate_dir / val).resolve().relative_to(ROOT).as_posix()
                     if rel in files_set:
@@ -220,6 +336,65 @@ def cargo_entrypoints(files_set: set[str]) -> set[str]:
                 except ValueError:
                     pass
     return roots
+
+
+def unescape_rust_str(raw: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        if raw[i] != "\\" or i + 1 >= n:
+            out.append(raw[i])
+            i += 1
+            continue
+        esc = raw[i + 1]
+        if esc == "\n":
+            i += 2
+            while i < n and raw[i] in " \t\r\n":
+                i += 1
+            continue
+        if esc == "\r" and i + 2 < n and raw[i + 2] == "\n":
+            i += 3
+            while i < n and raw[i] in " \t\r\n":
+                i += 1
+            continue
+        if esc in ('"', "'", "\\"):
+            out.append(esc)
+            i += 2
+        elif esc == "n":
+            out.append("\n")
+            i += 2
+        elif esc == "r":
+            out.append("\r")
+            i += 2
+        elif esc == "t":
+            out.append("\t")
+            i += 2
+        elif esc == "0":
+            out.append("\0")
+            i += 2
+        elif esc == "x" and i + 3 < n:
+            try:
+                out.append(chr(int(raw[i + 2:i + 4], 16)))
+                i += 4
+            except ValueError:
+                out.append(esc)
+                i += 2
+        elif esc == "u" and i + 3 < n and raw[i + 2] == "{":
+            close = raw.find("}", i + 3)
+            if close != -1:
+                try:
+                    out.append(chr(int(raw[i + 3:close].replace("_", ""), 16)))
+                    i = close + 1
+                    continue
+                except ValueError:
+                    pass
+            out.append(esc)
+            i += 2
+        else:
+            out.append(esc)
+            i += 2
+    return "".join(out)
 
 
 def scan_char_or_lifetime(src: str, i: int, n: int) -> tuple[str, int] | None:
@@ -303,28 +478,28 @@ def lex_rust(src: str):
             is_plain_str = c == '"'
             sline = line
             i += 1 if is_plain_str else 2
-            chars: list[str] = []
+            content_start = i
+            content_end = i
             while i < n:
                 if src[i] == "\\":
-                    if i + 1 < n:
-                        if src[i + 1] == "\n":
-                            line += 1
-                        elif is_plain_str and len(chars) <= 512:
-                            chars.append(src[i + 1])
+                    if i + 1 < n and src[i + 1] == "\n":
+                        line += 1
                     i += 2
+                    content_end = i
                     continue
                 if src[i] == "\n":
                     line += 1
-                    if is_plain_str and len(chars) <= 512:
-                        chars.append("\n")
                 elif src[i] == '"':
+                    content_end = i
                     i += 1
                     break
-                else:
-                    if is_plain_str and len(chars) <= 512:
-                        chars.append(src[i])
                 i += 1
-            val = "".join(chars) if (is_plain_str and len(chars) <= 512) else ""
+                content_end = i
+            val = (
+                unescape_rust_str(src[content_start:content_end])
+                if (is_plain_str and content_end - content_start <= 1024)
+                else ""
+            )
             yield ("STR" if is_plain_str else "LIT", val, sline, line)
             continue
         if c == "b" and i + 1 < n and src[i + 1] == "'":
@@ -600,60 +775,6 @@ def skip_visibility(toks: list[tuple[str, str, int, int]], idx: int) -> int:
     return j
 
 
-def unescape_rust_str(raw: str) -> str:
-    out: list[str] = []
-    i = 0
-    n = len(raw)
-    while i < n:
-        if raw[i] != "\\" or i + 1 >= n:
-            out.append(raw[i])
-            i += 1
-            continue
-        esc = raw[i + 1]
-        if esc == "\n":
-            i += 2
-            while i < n and raw[i] in " \t\r\n":
-                i += 1
-            continue
-        if esc in ('"', "'", "\\"):
-            out.append(esc)
-            i += 2
-        elif esc == "n":
-            out.append("\n")
-            i += 2
-        elif esc == "r":
-            out.append("\r")
-            i += 2
-        elif esc == "t":
-            out.append("\t")
-            i += 2
-        elif esc == "0":
-            out.append("\0")
-            i += 2
-        elif esc == "x" and i + 3 < n:
-            try:
-                out.append(chr(int(raw[i + 2:i + 4], 16)))
-                i += 4
-            except ValueError:
-                out.append(esc)
-                i += 2
-        elif esc == "u" and i + 3 < n and raw[i + 2] == "{":
-            close = raw.find("}", i + 3)
-            if close != -1:
-                try:
-                    out.append(chr(int(raw[i + 3:close].replace("_", ""), 16)))
-                    i = close + 1
-                    continue
-                except ValueError:
-                    pass
-            out.append(esc)
-            i += 2
-        else:
-            out.append(esc)
-            i += 2
-    return "".join(out)
-
-
 def extract_path_attr_value(body: str) -> str | None:
     m_raw = re.match(r'^\s*(?:r#)?path\s*=\s*r(#*)"(.*)"\1\s*$', body, re.DOTALL)
     if m_raw:
@@ -772,6 +893,8 @@ def classify_cfg_target(toks: list[tuple[str, str, int, int]], start: int) -> st
             q += 1
             continue
         if kw == "const":
+            if p == start and not saw_const_qualifier and q + 1 < n and toks[q + 1][0] == "PUNCT" and toks[q + 1][1] == "{":
+                return "ctrl_block"
             if q + 1 < n and toks[q + 1][0] == "IDENT" and toks[q + 1][1] in ("fn", "unsafe", "extern"):
                 saw_const_qualifier = True
                 q += 1
@@ -996,7 +1119,7 @@ def scan_cfg_test_item_end(toks: list[tuple[str, str, int, int]], start: int) ->
                 elif kb in (")", "]"):
                     if pd == 0 and bd == 0:
                         return False
-                    pd -= 1
+                    pd = max(0, pd - 1)
                 elif kb == "{":
                     bd += 1
                 elif kb == "}":

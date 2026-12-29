@@ -280,6 +280,10 @@ block_if_src = (
     "        let _check = 1;\n"
     "    }\n"
     "    #[cfg(test)]\n"
+    "    const {\n"
+    "        let _c = 2;\n"
+    "    }\n"
+    "    #[cfg(test)]\n"
     "    std::thread_local! {\n"
     "        static TL: u8 = 0;\n"
     "    }\n"
@@ -292,7 +296,37 @@ write_tracked(r, "crates/erpc-core/src/block_if.rs", block_if_src)
 rc, err = run_gate(r)
 check(
     rc != 0 and "block_if.rs: 402 production lines" in err,
-    "#[cfg(test)] { ... } and braced macro invocations do not swallow a following production `if` block",
+    "#[cfg(test)] { ... }, const { ... }, and braced macros do not swallow a following production `if` block",
+    err,
+)
+
+r = make_fixture("cfg_test_macro_and_const_before_closure")
+closure_src = (
+    "pub struct Pair { pub a: u8 }\n"
+    "pub fn with_closures(p: Pair) -> u8 {\n"
+    "    let v = match p {\n"
+    "        #[cfg(test)]\n"
+    "        Pair { a } | Pair { a } if a > 200 => {\n"
+    "            a\n"
+    "        }\n"
+    "        Pair { a } => a,\n"
+    "    };\n"
+    "    #[cfg(test)]\n"
+    "    const {\n"
+    "        let _k = 0;\n"
+    "    }\n"
+    "    let f = |x: u8| {\n"
+    + "\n".join(f"        let _q{i} = (x, {i});" for i in range(393))
+    + "\n        x\n"
+    "    };\n"
+    "    f(v)\n"
+    "}\n"
+)
+write_tracked(r, "crates/erpc-core/src/closures.rs", closure_src)
+rc, err = run_gate(r)
+check(
+    rc != 0 and "closures.rs: 403 production lines" in err,
+    "struct-pattern match arm excludes body while const { ... } does not swallow a following closure",
     err,
 )
 
@@ -370,23 +404,30 @@ check(
     err,
 )
 
-# Case I: #[cfg(test)] #[path = "..."] cannot exclude Cargo crate roots, inline-table Cargo.toml targets
+# Case I: #[cfg(test)] #[path = "..."] cannot exclude Cargo crate roots, quoted-key / triple-quoted Cargo.toml targets
 # (including `#` inside TOML string values), raw-string #[path = r"..."] production modules, src/bin entrypoints,
-# or files pulled into production via `include!("...")`.
+# or files pulled into production via escaped / line-continued `include!("...")`.
 r = make_fixture("cannot_hide_crate_root_or_include")
 write_tracked(
     r,
     "crates/erpc-core/Cargo.toml",
     '[package]\nname = "erpc-core"\nversion = "0.1.0"\n'
-    'bin = [{ name = "a#b", path = \'src/custom_entry.rs\' }] # real comment\n',
+    '"build" = """build_custom.rs"""\n'
+    '[lib]\n"path" = \'\'\'src/lib.rs\'\'\'\n'
+    '[[bin]]\nname = "a#b"\n\'path\' = "src/custom_entry.rs" # real comment\n',
 )
 write_tracked(
     r,
     "crates/erpc-core/src/lib.rs",
-    'mod other;\n#[path = r"raw_child.rs"]\nmod raw_c;\ninclude!("inc_prod.rs");\n' + rust_lines(410),
+    'mod other;\n#[path = r"raw_child.rs"]\nmod raw_c;\n'
+    'include!("inc_\\x70rod.rs");\n'
+    'include!("inc_\\\n  cont.rs");\n'
+    + rust_lines(410),
 )
+write_tracked(r, "crates/erpc-core/build_custom.rs", rust_lines(411, "pub const BC"))
 write_tracked(r, "crates/erpc-core/src/raw_child.rs", rust_lines(414, "pub const RC"))
 write_tracked(r, "crates/erpc-core/src/inc_prod.rs", rust_lines(415, "pub const INC"))
+write_tracked(r, "crates/erpc-core/src/inc_cont.rs", rust_lines(413, "pub const INCC"))
 write_tracked(r, "crates/erpc-core/src/custom_entry.rs", rust_lines(412, "pub const CE"))
 write_tracked(r, "crates/erpc-core/src/bin/tool.rs", rust_lines(410, "pub const BT"))
 write_tracked(
@@ -396,17 +437,21 @@ write_tracked(
     '#[cfg(test)]\n#[path = "inc_prod.rs"]\nmod h2;\n'
     '#[cfg(test)]\n#[path = "custom_entry.rs"]\nmod h3;\n'
     '#[cfg(test)]\n#[path = "bin/tool.rs"]\nmod h4;\n'
-    '#[cfg(test)]\n#[path = "raw_child.rs"]\nmod h5;\n',
+    '#[cfg(test)]\n#[path = "raw_child.rs"]\nmod h5;\n'
+    '#[cfg(test)]\n#[path = "../build_custom.rs"]\nmod h6;\n'
+    '#[cfg(test)]\n#[path = "inc_cont.rs"]\nmod h7;\n',
 )
 rc, err = run_gate(r)
 check(
     rc != 0
     and "crates/erpc-core/src/lib.rs" in err
+    and "crates/erpc-core/build_custom.rs" in err
     and "crates/erpc-core/src/raw_child.rs" in err
     and "crates/erpc-core/src/inc_prod.rs" in err
+    and "crates/erpc-core/src/inc_cont.rs" in err
     and "crates/erpc-core/src/custom_entry.rs" in err
     and "crates/erpc-core/src/bin/tool.rs" in err,
-    "#[cfg(test)] #[path = ...] cannot exclude crate roots, `#`-named Cargo.toml targets, raw #[path], src/bin, or include!()",
+    "#[cfg(test)] #[path = ...] cannot exclude quoted/triple-quoted Cargo.toml targets, raw #[path], src/bin, or escaped include!()",
     err,
 )
 
@@ -418,18 +463,20 @@ rc, err = run_gate(r)
 check(rc != 0 and "quotes.rs: 401 production lines" in err, "escaped single-quote char literals lex cleanly", err)
 
 # Case K: unlisted <=400L file with #[allow(clippy::too_many_lines)], #[expect(clippy::too_many_lines)],
-# or raw-identifier #[allow(clippy::r#too_many_lines)] fails; inside #[cfg(test)] or #[cfg_attr(test, ...)] passes.
+# or raw-identifier #[allow/expect(clippy::r#too_many_lines)] fails; inside #[cfg(test)] or #[cfg_attr(test, ...)] passes.
 r = make_fixture("allow_and_expect_prod")
 write_tracked(r, "crates/erpc-core/src/a.rs", "#[allow(clippy::too_many_lines)]\npub fn f() {}\n")
 write_tracked(r, "crates/erpc-core/src/e.rs", "#[expect(clippy::too_many_lines)]\npub fn g() {}\n")
 write_tracked(r, "crates/erpc-core/src/raw_id.rs", "#[allow(clippy::r#too_many_lines)]\npub fn h() {}\n")
+write_tracked(r, "crates/erpc-core/src/raw_exp.rs", "#[expect(clippy::r#too_many_lines)]\npub fn k() {}\n")
 rc, err = run_gate(r)
 check(
     rc != 0
     and "a.rs: 1 clippy::too_many_lines" in err
     and "e.rs: 1 clippy::too_many_lines" in err
-    and "raw_id.rs: 1 clippy::too_many_lines" in err,
-    "production allow/expect (including clippy::r#too_many_lines) fail",
+    and "raw_id.rs: 1 clippy::too_many_lines" in err
+    and "raw_exp.rs: 1 clippy::too_many_lines" in err,
+    "production allow/expect (including allow/expect clippy::r#too_many_lines) fail",
     err,
 )
 
