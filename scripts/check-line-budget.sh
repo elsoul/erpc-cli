@@ -131,6 +131,67 @@ def list_tracked_rs() -> list[str]:
     return sorted(out)
 
 
+def strip_toml_comments(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text.startswith('"""', i):
+            out.append('"""')
+            i += 3
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    out.append(text[i:i + 2])
+                    i += 2
+                    continue
+                if text.startswith('"""', i):
+                    out.append('"""')
+                    i += 3
+                    break
+                out.append(text[i])
+                i += 1
+            continue
+        if text.startswith("'''", i):
+            end = text.find("'''", i + 3)
+            if end == -1:
+                out.append(text[i:])
+                break
+            out.append(text[i:end + 3])
+            i = end + 3
+            continue
+        ch = text[i]
+        if ch == '"':
+            out.append(ch)
+            i += 1
+            while i < n:
+                out.append(text[i])
+                if text[i] == "\\" and i + 1 < n:
+                    i += 1
+                    out.append(text[i])
+                elif text[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "'":
+            end = text.find("'", i + 1)
+            if end == -1:
+                out.append(text[i:])
+                break
+            out.append(text[i:end + 1])
+            i = end + 1
+            continue
+        if ch == "#":
+            nl = text.find("\n", i)
+            if nl == -1:
+                break
+            i = nl
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def cargo_entrypoints(files_set: set[str]) -> set[str]:
     roots = set()
     for f in files_set:
@@ -149,10 +210,8 @@ def cargo_entrypoints(files_set: set[str]) -> set[str]:
             if manifest.is_symlink() or not manifest.is_file():
                 continue
             crate_dir = manifest.parent
-            raw_text = manifest.read_text(encoding="utf-8", errors="replace")
-            # Strip TOML line comments outside strings before matching path/build keys.
-            cleaned = "\n".join(line.split("#", 1)[0] for line in raw_text.splitlines())
-            for m in re.finditer(r'\b(?:path|build)\s*=\s*(?:"([^"]+)"|\'([^\']+)\')', cleaned):
+            cleaned = strip_toml_comments(manifest.read_text(encoding="utf-8", errors="replace"))
+            for m in re.finditer(r'(?:^|[\n,{])\s*(?:path|build)\s*=\s*(?:"([^"]+)"|\'([^\']+)\')', cleaned):
                 val = m.group(1) if m.group(1) is not None else m.group(2)
                 try:
                     rel = (crate_dir / val).resolve().relative_to(ROOT).as_posix()
@@ -209,6 +268,13 @@ def lex_rust(src: str):
                     if src[i] == "\n":
                         line += 1
                     i += 1
+            continue
+        if c == "r" and i + 2 < n and src[i + 1] == "#" and (src[i + 2].isalpha() or src[i + 2] == "_"):
+            j = i + 3
+            while j < n and (src[j].isalnum() or src[j] == "_"):
+                j += 1
+            yield ("IDENT", src[i:j], line, line)
+            i = j
             continue
         if c in ("r", "b", "c"):
             is_raw_str = c == "r"
@@ -415,7 +481,7 @@ def split_top_level_csv(text: str) -> list[str]:
 
 
 def unwrap_call(expr: str, fn_name: str) -> str | None:
-    m = re.match(rf"^\s*{re.escape(fn_name)}\s*\((.*)\)\s*$", expr, re.DOTALL)
+    m = re.match(rf"^\s*(?:r#)?{re.escape(fn_name)}\s*\((.*)\)\s*$", expr, re.DOTALL)
     if not m:
         return None
     inner = m.group(1)
@@ -447,7 +513,7 @@ def unwrap_call(expr: str, fn_name: str) -> str | None:
 
 def cfg_pred_requires_test(pred: str) -> bool:
     s = pred.strip()
-    if s == "test":
+    if s in ("test", "r#test"):
         return True
     all_inner = unwrap_call(s, "all")
     if all_inner is not None:
@@ -464,7 +530,9 @@ def is_cfg_test(body: str) -> bool:
     return inner is not None and cfg_pred_requires_test(inner)
 
 
-SUPPRESSION_RE = re.compile(r"\b(?:allow|expect)\s*\([^)]*\bclippy\s*::\s*too_many_lines\b")
+SUPPRESSION_RE = re.compile(
+    r"\b(?:r#)?(?:allow|expect)\s*\([^)]*\b(?:r#)?clippy\s*::\s*(?:r#)?too_many_lines\b"
+)
 
 
 def has_too_many_lines_allow(body: str) -> bool:
@@ -532,6 +600,70 @@ def skip_visibility(toks: list[tuple[str, str, int, int]], idx: int) -> int:
     return j
 
 
+def unescape_rust_str(raw: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        if raw[i] != "\\" or i + 1 >= n:
+            out.append(raw[i])
+            i += 1
+            continue
+        esc = raw[i + 1]
+        if esc == "\n":
+            i += 2
+            while i < n and raw[i] in " \t\r\n":
+                i += 1
+            continue
+        if esc in ('"', "'", "\\"):
+            out.append(esc)
+            i += 2
+        elif esc == "n":
+            out.append("\n")
+            i += 2
+        elif esc == "r":
+            out.append("\r")
+            i += 2
+        elif esc == "t":
+            out.append("\t")
+            i += 2
+        elif esc == "0":
+            out.append("\0")
+            i += 2
+        elif esc == "x" and i + 3 < n:
+            try:
+                out.append(chr(int(raw[i + 2:i + 4], 16)))
+                i += 4
+            except ValueError:
+                out.append(esc)
+                i += 2
+        elif esc == "u" and i + 3 < n and raw[i + 2] == "{":
+            close = raw.find("}", i + 3)
+            if close != -1:
+                try:
+                    out.append(chr(int(raw[i + 3:close].replace("_", ""), 16)))
+                    i = close + 1
+                    continue
+                except ValueError:
+                    pass
+            out.append(esc)
+            i += 2
+        else:
+            out.append(esc)
+            i += 2
+    return "".join(out)
+
+
+def extract_path_attr_value(body: str) -> str | None:
+    m_raw = re.match(r'^\s*(?:r#)?path\s*=\s*r(#*)"(.*)"\1\s*$', body, re.DOTALL)
+    if m_raw:
+        return m_raw.group(2)
+    m_str = re.match(r'^\s*(?:r#)?path\s*=\s*"((?:\\.|[^"\\])*)"\s*$', body, re.DOTALL)
+    if m_str:
+        return unescape_rust_str(m_str.group(1))
+    return None
+
+
 def iter_external_mod_decls(toks: list[tuple[str, str, int, int]]):
     idx = 0
     n = len(toks)
@@ -550,14 +682,15 @@ def iter_external_mod_decls(toks: list[tuple[str, str, int, int]]):
             and toks[j + 2][1] == ";"
         ):
             mod_name = toks[j + 1][1]
+            mod_name = mod_name[2:] if mod_name.startswith("r#") else mod_name
             path_attr = None
             cfg_t = False
             for _, body, _, _ in attrs:
                 if is_cfg_test(body):
                     cfg_t = True
-                m = re.match(r'^\s*path\s*=\s*"([^"]+)"\s*$', body)
-                if m:
-                    path_attr = m.group(1)
+                pval = extract_path_attr_value(body)
+                if pval is not None:
+                    path_attr = pval
             yield (mod_name, path_attr, cfg_t)
             idx = j + 3
         else:
@@ -585,6 +718,30 @@ def classify_cfg_target(toks: list[tuple[str, str, int, int]], start: int) -> st
     ):
         return "item"
 
+    # Braced macro invocation: `[::] ident (:: ident)* ! { ... }`
+    mp = start
+    if mp + 1 < n and toks[mp][0] == "PUNCT" and toks[mp][1] == ":" and toks[mp + 1] == ("PUNCT", ":", toks[mp + 1][2], toks[mp + 1][3]):
+        mp += 2
+    if mp < n and toks[mp][0] == "IDENT":
+        mp += 1
+        while (
+            mp + 2 < n
+            and toks[mp][0] == "PUNCT"
+            and toks[mp][1] == ":"
+            and toks[mp + 1][0] == "PUNCT"
+            and toks[mp + 1][1] == ":"
+            and toks[mp + 2][0] == "IDENT"
+        ):
+            mp += 3
+        if (
+            mp + 1 < n
+            and toks[mp][0] == "PUNCT"
+            and toks[mp][1] == "!"
+            and toks[mp + 1][0] == "PUNCT"
+            and toks[mp + 1][1] == "{"
+        ):
+            return "ctrl_block"
+
     p = skip_visibility(toks, start)
     if p >= n:
         return "expr_or_arm"
@@ -593,9 +750,9 @@ def classify_cfg_target(toks: list[tuple[str, str, int, int]], start: int) -> st
     if (
         toks[p][0] == "IDENT"
         and toks[p][1] not in (
-            "fn", "struct", "enum", "union", "trait", "impl", "mod",
+            "fn", "struct", "enum", "trait", "impl", "mod",
             "use", "type", "static", "const", "extern", "let",
-            "if", "match", "loop", "while", "for", "unsafe", "async", "default", "auto", "try",
+            "if", "match", "loop", "while", "for", "unsafe", "async",
         )
         and p + 1 < n
         and toks[p + 1][0] == "PUNCT"
@@ -824,6 +981,33 @@ def scan_cfg_test_item_end(toks: list[tuple[str, str, int, int]], start: int) ->
         return n
 
     # kind == "expr_or_arm"
+    def has_match_arm_fat_arrow_ahead(pos: int) -> bool:
+        bd = 0
+        pd = 0
+        k = pos
+        while k < n:
+            kt, kb, _, _ = toks[k]
+            knxt = toks[k + 1] if k + 1 < n else ("", "", 0, 0)
+            if kt == "PUNCT":
+                if kb == "=" and knxt[0] == "PUNCT" and knxt[1] == ">" and bd == 0 and pd == 0:
+                    return True
+                if kb in ("(", "["):
+                    pd += 1
+                elif kb in (")", "]"):
+                    if pd == 0 and bd == 0:
+                        return False
+                    pd -= 1
+                elif kb == "{":
+                    bd += 1
+                elif kb == "}":
+                    if bd == 0:
+                        return False
+                    bd -= 1
+                elif kb == ";" and bd == 0 and pd == 0:
+                    return False
+            k += 1
+        return False
+
     seen_fat_arrow = False
     while j < n:
         tk, tb, _, _ = toks[j]
@@ -874,7 +1058,7 @@ def scan_cfg_test_item_end(toks: list[tuple[str, str, int, int]], start: int) ->
                     if nxt < n and toks[nxt][0] == "PUNCT" and toks[nxt][1] in (".", "?"):
                         j += 1
                         continue
-                    if not seen_fat_arrow and nxt < n and (
+                    if not seen_fat_arrow and nxt < n and has_match_arm_fat_arrow_ahead(nxt) and (
                         (toks[nxt][0] == "IDENT" and toks[nxt][1] == "if")
                         or (toks[nxt][0] == "PUNCT" and toks[nxt][1] == "|")
                         or (
