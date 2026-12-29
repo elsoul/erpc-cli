@@ -183,7 +183,7 @@ const FORBIDDEN: [&str; 12] = [
 /// # Errors
 ///
 /// Returns [`SshError::Effective`] naming the first setting that differs.
-pub fn check_effective(output: &str, target: &Target, known_hosts: &Path) -> Result<(), SshError> {
+fn check_effective(output: &str, target: &Target, known_hosts: &Path) -> Result<(), SshError> {
     check_settings(output, &required(target, known_hosts))
 }
 

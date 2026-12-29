@@ -20,12 +20,12 @@ use serde_json::{Value, json};
 
 /// The conversation's size, in bytes of JSON, past which it is compacted:
 /// some 40,000 tokens.
-pub const COMPACT_AT: usize = 160_000;
+pub(crate) const COMPACT_AT: usize = 160_000;
 /// The last turns kept as they were.
-pub const KEEP_TURNS: usize = 2;
+const KEEP_TURNS: usize = 2;
 /// How much a conversation grows, in bytes of JSON, before a summary that
 /// failed is tried again.
-pub const RETRY_AFTER: usize = COMPACT_AT / 4;
+pub(crate) const RETRY_AFTER: usize = COMPACT_AT / 4;
 /// The last tool results [`shrink`] leaves whole.
 const KEEP_RESULTS: usize = 4;
 /// How the summary starts, so it reads as erpc's and not the user's.
@@ -35,7 +35,7 @@ pub const SUMMARY_PREFIX: &str =
 const MAX_PIECE: usize = 600;
 
 /// What the summariser is told.
-pub const INSTRUCTIONS: &str = "Summarise this conversation between a user and the ERPC \
+pub(crate) const INSTRUCTIONS: &str = "Summarise this conversation between a user and the ERPC \
      assistant in erpc, so the assistant can carry on from the summary alone. Keep what is still \
      useful: what the user wants and decided, names and ids (hosts, VPS ids, regions, products, \
      networks), figures that were looked up and when, what was started, ended, bought or \

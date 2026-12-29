@@ -12,10 +12,10 @@ use serde_json::json;
 use crate::ApiError;
 
 /// The node check endpoint.
-pub const NODE_CHECK_URL: &str = "https://user-api.erpc.global/v3/ai/node-check";
+const NODE_CHECK_URL: &str = "https://user-api.erpc.global/v3/ai/node-check";
 
 /// The only check recognized by this client.
-pub const SOLANA_RPC_BIND: &str = "solana_rpc_bind";
+const SOLANA_RPC_BIND: &str = "solana_rpc_bind";
 
 /// A classification of the local namespace's TCP 8899 listeners.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

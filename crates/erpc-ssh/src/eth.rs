@@ -7,11 +7,11 @@
 use crate::arc::Layer;
 
 /// Reth's unit.
-pub const EXECUTION_UNIT: &str = "reth";
+pub(crate) const EXECUTION_UNIT: &str = "reth";
 /// Lighthouse's unit.
-pub const CONSENSUS_UNIT: &str = "lighthouse";
+pub(crate) const CONSENSUS_UNIT: &str = "lighthouse";
 /// The one-shot unit that fetches Reth's snapshot.
-pub const SNAPSHOT_UNIT: &str = "reth-snapshot";
+const SNAPSHOT_UNIT: &str = "reth-snapshot";
 
 /// The host's facts, as `key=value` lines.
 pub(crate) const NODE_FACTS: &str = r#"export LC_ALL=C

@@ -24,7 +24,7 @@ use crate::cli::error::{CliError, Code};
 
 /// How often a scheduled backup runs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
-pub enum Every {
+pub(crate) enum Every {
     /// Every day.
     Daily,
     /// Every Sunday.
@@ -39,7 +39,7 @@ const LABEL: &str = "global.erpc.backup";
 const SYSTEMD_DIR: &str = "/etc/systemd/system";
 
 /// What a scheduled run does.
-pub struct Plan {
+pub(crate) struct Plan {
     /// The erpc program the timer runs.
     pub program: PathBuf,
     /// When, as hour and minute.
@@ -61,7 +61,7 @@ pub struct Plan {
 /// # Errors
 ///
 /// When it is not a time of day.
-pub fn parse_at(text: &str) -> Result<(u8, u8), String> {
+pub(crate) fn parse_at(text: &str) -> Result<(u8, u8), String> {
     let bad = || format!("--at {text:?} is not a time of day such as 03:00");
     let (h, m) = text.split_once(':').ok_or_else(bad)?;
     let h: u8 = h.parse().map_err(|_| bad())?;
@@ -104,7 +104,7 @@ fn systemd_word(word: &str) -> String {
 
 /// The service and the timer, as systemd reads them.
 #[must_use]
-pub fn systemd_units(plan: &Plan) -> (String, String) {
+pub(crate) fn systemd_units(plan: &Plan) -> (String, String) {
     let mut exec = systemd_word(&plan.program.display().to_string());
     for a in run_args(plan) {
         exec.push(' ');
@@ -171,7 +171,7 @@ fn xml(text: &str) -> String {
 
 /// The launchd job, as a property list.
 #[must_use]
-pub fn launchd_plist(plan: &Plan, log: &Path) -> String {
+pub(crate) fn launchd_plist(plan: &Plan, log: &Path) -> String {
     let mut args = format!(
         "    <string>{}</string>\n",
         xml(&plan.program.display().to_string())
@@ -281,7 +281,7 @@ fn log_path() -> Result<PathBuf, String> {
 ///
 /// When the platform has no scheduler erpc knows, the user may not install
 /// one, or a file or tool fails.
-pub fn apply(plan: &Plan) -> Result<String, CliError> {
+pub(crate) fn apply(plan: &Plan) -> Result<String, CliError> {
     if cfg!(target_os = "linux") {
         apply_systemd(plan)
     } else if cfg!(target_os = "macos") {
@@ -452,7 +452,7 @@ fn last_path() -> Result<PathBuf, String> {
 
 /// Keeps what a run did, for `erpc backup status`. A failure to keep it is
 /// not the backup's failure, so it is only said.
-pub fn record(host: &str, code: i32) {
+pub(crate) fn record(host: &str, code: i32) {
     let value = json!({ "host": host, "at": crate::account::commands::now(), "exit": code });
     if let Err(e) = last_path().and_then(|p| put(&p, &value.to_string())) {
         crate::cli::interrupt::say(&format!("(the result of this run was not kept: {e})"));
@@ -482,7 +482,7 @@ fn utc(seconds: i64) -> String {
 
 /// `erpc backup status`.
 #[must_use]
-pub fn status(json: bool) -> Outcome {
+pub(crate) fn status(json: bool) -> Outcome {
     let schedule = installed();
     let last: Option<Value> = last_path()
         .ok()

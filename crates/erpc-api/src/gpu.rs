@@ -24,16 +24,16 @@ pub const CATALOG_URL: &str = "https://user-api.erpc.global/v3/gpu/catalog";
 pub const STATUS_URL: &str = "https://user-api.erpc.global/v3/gpu/status";
 
 /// Where a GPU instance is started.
-pub const START_URL: &str = "https://user-api.erpc.global/v3/gpu/start-hourly";
+const START_URL: &str = "https://user-api.erpc.global/v3/gpu/start-hourly";
 
 /// Where time is added to a GPU.
-pub const TTL_URL: &str = "https://user-api.erpc.global/v3/gpu/ttl";
+const TTL_URL: &str = "https://user-api.erpc.global/v3/gpu/ttl";
 
 /// Where a GPU instance is ended before its timer runs out.
-pub const END_URL: &str = "https://user-api.erpc.global/v3/gpu/end-hourly";
+const END_URL: &str = "https://user-api.erpc.global/v3/gpu/end-hourly";
 
 /// The SSH public keys registered on the account.
-pub const USER_SSH_URL: &str = "https://user-api.erpc.global/v3/billing/user-ssh";
+const USER_SSH_URL: &str = "https://user-api.erpc.global/v3/billing/user-ssh";
 
 /// Shortest auto-end duration user-api accepts, in minutes.
 pub const MIN_MINUTES: u32 = 30;
@@ -45,7 +45,7 @@ pub const MAX_MINUTES: u32 = 1440;
 pub const MAX_BUDGET_EUR_CENTS: u64 = 2_147_483_647;
 
 /// OpenSSH key types user-api accepts for ERPC GPU instances.
-pub const ALLOWED_SSH_KEY_TYPES: &[&str] = &[
+const ALLOWED_SSH_KEY_TYPES: &[&str] = &[
     "ssh-ed25519",
     "ecdsa-sha2-nistp256",
     "ecdsa-sha2-nistp384",

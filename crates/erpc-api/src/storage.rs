@@ -30,46 +30,44 @@ pub const BASE: &str = "https://user-api.erpc.global/v3/storage";
 pub const USAGE_URL: &str = "https://user-api.erpc.global/v3/storage/usage";
 
 /// The storage plan held, if any.
-pub const SUBSCRIPTION_URL: &str = "https://user-api.erpc.global/v3/storage/subscription";
+const SUBSCRIPTION_URL: &str = "https://user-api.erpc.global/v3/storage/subscription";
 
 /// The files, a page at a time.
-pub const LIST_URL: &str = "https://user-api.erpc.global/v3/storage/list";
+const LIST_URL: &str = "https://user-api.erpc.global/v3/storage/list";
 
 /// Deletes one file.
-pub const DELETE_URL: &str = "https://user-api.erpc.global/v3/storage/delete";
+const DELETE_URL: &str = "https://user-api.erpc.global/v3/storage/delete";
 
 /// Recounts the usage from what is actually stored.
-pub const SYNC_URL: &str = "https://user-api.erpc.global/v3/storage/sync";
+const SYNC_URL: &str = "https://user-api.erpc.global/v3/storage/sync";
 
 /// Storage access keys: list and create here, revoke under it by id.
-pub const ACCESS_KEYS_URL: &str = "https://user-api.erpc.global/v3/storage/access-keys";
+const ACCESS_KEYS_URL: &str = "https://user-api.erpc.global/v3/storage/access-keys";
 
 /// Starts a plan paid from ERPC Credit.
-pub const START_PLAN_URL: &str = "https://user-api.erpc.global/v3/storage/start-credit-recurring";
+const START_PLAN_URL: &str = "https://user-api.erpc.global/v3/storage/start-credit-recurring";
 
 /// Ends a plan paid from ERPC Credit.
-pub const END_PLAN_URL: &str = "https://user-api.erpc.global/v3/storage/end-credit-recurring";
+const END_PLAN_URL: &str = "https://user-api.erpc.global/v3/storage/end-credit-recurring";
 
 /// Changes the capacity of the plan held.
-pub const UPGRADE_PLAN_URL: &str = "https://user-api.erpc.global/v3/storage/upgrade-plan";
+const UPGRADE_PLAN_URL: &str = "https://user-api.erpc.global/v3/storage/upgrade-plan";
 
 /// Starts an upload that is sent a part at a time.
-pub const MULTIPART_CREATE_URL: &str = "https://user-api.erpc.global/v3/storage/multipart/create";
+const MULTIPART_CREATE_URL: &str = "https://user-api.erpc.global/v3/storage/multipart/create";
 
 /// Sends one part of an upload.
-pub const MULTIPART_PART_URL: &str =
-    "https://user-api.erpc.global/v3/storage/multipart/upload-part";
+const MULTIPART_PART_URL: &str = "https://user-api.erpc.global/v3/storage/multipart/upload-part";
 
 /// Puts the parts of an upload together into the file.
-pub const MULTIPART_COMPLETE_URL: &str =
-    "https://user-api.erpc.global/v3/storage/multipart/complete";
+const MULTIPART_COMPLETE_URL: &str = "https://user-api.erpc.global/v3/storage/multipart/complete";
 
 /// Streams a file back, honouring `Range`.
-pub const DOWNLOAD_URL: &str = "https://user-api.erpc.global/v3/storage/download";
+const DOWNLOAD_URL: &str = "https://user-api.erpc.global/v3/storage/download";
 
 /// How long one part, or one download, may take: long, because a part is
 /// tens of megabytes and a download can be gigabytes on a slow link.
-pub const TRANSFER_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(3600);
+const TRANSFER_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(3600);
 
 /// The regions user-api keeps files in.
 pub const REGIONS: [&str; 5] = ["eu", "asia", "us-east", "us-west", "oc"];

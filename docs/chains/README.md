@@ -104,5 +104,5 @@ All network/client/validator cells link to their chain's sourced report above.
 The inventory's CLI-support classification uses the following repository sources:
 
 [R1]: ../../crates/erpc-core/src/chain.rs "Existing chain variants and allowed node roles"
-[R2]: ../../crates/erpc/src/main.rs "CLI declarations and chain role dispatch"
+[R2]: ../../crates/erpc/src/cli/args.rs "CLI declarations and chain role dispatch (with cli/dispatch.rs)"
 [R3]: ../../crates/erpc/src/node/tree.rs "Implemented command dispatch and unimplemented fallback"

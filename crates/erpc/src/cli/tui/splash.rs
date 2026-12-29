@@ -65,17 +65,17 @@ const RACK_AT_MS: f32 = 1100.0;
 const RACK_LIGHT_MS: f32 = 40.0;
 const RACK_LIGHTS: u16 = 16;
 /// The last moment of the animation.
-pub const END: Duration = Duration::from_millis(2200);
+pub(crate) const END: Duration = Duration::from_millis(2200);
 /// One splash in this many has a UFO pass by.
-pub const UFO_ONE_IN: u32 = 128;
+pub(crate) const UFO_ONE_IN: u32 = 128;
 /// One splash in this many has a meteor shower.
-pub const SHOWER_ONE_IN: u32 = 32;
+pub(crate) const SHOWER_ONE_IN: u32 = 32;
 /// Of the rest, one in this many has a single shooting star.
-pub const SHOOTING_STAR_ONE_IN: u32 = 10;
+pub(crate) const SHOOTING_STAR_ONE_IN: u32 = 10;
 
 /// What crosses the sky on a splash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sky {
+pub(crate) enum Sky {
     /// Nothing.
     Clear,
     /// One shooting star.
@@ -90,7 +90,7 @@ impl Sky {
     /// Rolls the dice for this splash. `ERPC_SPLASH_SKY` set to `clear`,
     /// `star` or `shower` picks one instead, to see a rare one on demand.
     #[must_use]
-    pub fn roll(look: Look) -> Self {
+    pub(crate) fn roll(look: Look) -> Self {
         if !look.animate {
             return Self::Clear;
         }
@@ -210,7 +210,7 @@ const HOLD: Duration = Duration::from_millis(600);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /// The words on the splash, in the operator's language.
-pub struct Words<'a> {
+pub(crate) struct Words<'a> {
     /// One line under the name.
     pub tagline: &'a str,
     /// Shown while signing in.
@@ -221,7 +221,7 @@ pub struct Words<'a> {
 
 /// Where signing in has got to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status<'a> {
+pub(crate) enum Status<'a> {
     /// Still going.
     Connecting,
     /// Done, as this account.
@@ -229,7 +229,7 @@ pub enum Status<'a> {
 }
 
 /// How the splash ended.
-pub enum Played<T> {
+pub(crate) enum Played<T> {
     /// Signed in; the console can start.
     Ready(T),
     /// Signing in failed, for this reason.
@@ -245,7 +245,7 @@ pub enum Played<T> {
 /// # Errors
 ///
 /// Returns an error when the terminal cannot be drawn to.
-pub async fn play<T>(
+pub(crate) async fn play<T>(
     terminal: &mut DefaultTerminal,
     look: Look,
     words: &Words<'_>,
@@ -323,7 +323,7 @@ pub(crate) async fn frames<T>(
 /// Draws the splash as it is `moment` into the animation. `now` keeps the
 /// things that never stop -- stars, satellites, lights, the spinner --
 /// moving after the animation has ended.
-pub fn draw(
+pub(crate) fn draw(
     frame: &mut Frame,
     look: Look,
     words: &Words<'_>,

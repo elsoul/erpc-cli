@@ -23,11 +23,11 @@ use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
 
 /// The restic erpc installs.
-pub const VERSION: &str = "0.19.1";
+pub(crate) const VERSION: &str = "0.19.1";
 
 /// The repository: user-api's restic REST backend, in the account's default
 /// region. The same one a worker's server is given, and checks it is given.
-pub const REPOSITORY: &str = erpc_worker::server::BACKUP_REPOSITORY;
+pub(crate) const REPOSITORY: &str = erpc_worker::server::BACKUP_REPOSITORY;
 
 /// One build of restic: its release archive and the program inside.
 struct Pin {
@@ -68,15 +68,15 @@ const PINS: &[Pin] = &[
 const MAX_BYTES: usize = 96 * 1024 * 1024;
 
 /// restic's exit statuses that erpc tells apart.
-pub mod exit {
+pub(crate) mod exit {
     /// Some files could not be read; the snapshot was made without them.
-    pub const INCOMPLETE: i32 = 3;
+    pub(crate) const INCOMPLETE: i32 = 3;
     /// There is no repository there.
-    pub const NO_REPOSITORY: i32 = 10;
+    pub(crate) const NO_REPOSITORY: i32 = 10;
     /// The repository is locked by another run.
-    pub const LOCKED: i32 = 11;
+    pub(crate) const LOCKED: i32 = 11;
     /// The password opens no key of the repository.
-    pub const WRONG_PASSWORD: i32 = 12;
+    pub(crate) const WRONG_PASSWORD: i32 = 12;
 }
 
 /// The build for this machine.
@@ -125,7 +125,7 @@ fn is_pinned(path: &Path, pin: &Pin) -> bool {
 ///
 /// When there is no build for `machine`, or it cannot be downloaded or does
 /// not match its digests.
-pub async fn linux_program(machine: &str) -> Result<(Vec<u8>, &'static str), String> {
+pub(crate) async fn linux_program(machine: &str) -> Result<(Vec<u8>, &'static str), String> {
     let arch = match machine {
         "x86_64" => "amd64",
         "aarch64" => "arm64",
@@ -174,7 +174,7 @@ async fn fetch(pin: &Pin) -> Result<Vec<u8>, String> {
 ///
 /// When it cannot be downloaded, does not match its digest, or cannot be
 /// kept.
-pub async fn ensure() -> Result<PathBuf, String> {
+pub(crate) async fn ensure() -> Result<PathBuf, String> {
     let pin = pin()?;
     let path = program_path()?;
     if is_pinned(&path, pin) {
@@ -300,7 +300,7 @@ fn keep(path: &Path, program: &[u8]) -> Result<(), String> {
 }
 
 /// What restic signs in and opens the repository with.
-pub struct Credentials {
+pub(crate) struct Credentials {
     /// The storage access key id (`erpcsk_…`).
     pub key_id: String,
     /// Its secret.
@@ -311,7 +311,7 @@ pub struct Credentials {
 
 /// A restic command against the repository, with a cleared environment.
 #[must_use]
-pub fn command(program: &Path, credentials: &Credentials) -> Command {
+pub(crate) fn command(program: &Path, credentials: &Credentials) -> Command {
     let mut command = Command::new(program);
     command.env_clear();
     for name in ["HOME", "TMPDIR", "USER", "LOGNAME", "TERM", "COLUMNS"] {
@@ -334,7 +334,7 @@ pub fn command(program: &Path, credentials: &Credentials) -> Command {
 }
 
 /// What a restic run left: its status and what it wrote to stderr.
-pub struct Ran {
+pub(crate) struct Ran {
     /// How it exited.
     pub status: ExitStatus,
     /// What it printed, standard output first.
@@ -346,13 +346,13 @@ pub struct Ran {
 impl Ran {
     /// The exit code, or -1 when it was killed by a signal.
     #[must_use]
-    pub fn code(&self) -> i32 {
+    pub(crate) fn code(&self) -> i32 {
         self.status.code().unwrap_or(-1)
     }
 
     /// The last thing restic said, for an error message.
     #[must_use]
-    pub fn reason(&self) -> String {
+    pub(crate) fn reason(&self) -> String {
         self.stderr
             .lines()
             .rev()
@@ -369,7 +369,7 @@ impl Ran {
 /// # Errors
 ///
 /// When restic cannot be started.
-pub fn quiet(mut command: Command) -> Result<Ran, String> {
+pub(crate) fn quiet(mut command: Command) -> Result<Ran, String> {
     let out = command
         .stdin(Stdio::null())
         .output()
@@ -386,7 +386,7 @@ pub fn quiet(mut command: Command) -> Result<Ran, String> {
 /// # Errors
 ///
 /// When restic cannot be started.
-pub fn loud(mut command: Command) -> Result<ExitStatus, String> {
+pub(crate) fn loud(mut command: Command) -> Result<ExitStatus, String> {
     command
         .stdin(Stdio::null())
         .status()

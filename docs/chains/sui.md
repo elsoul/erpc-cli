@@ -60,7 +60,7 @@ Mainnet, Testnet and Devnet use different `genesis.blob` files from MystenLabs' 
 
 [R20]: ../../crates/erpc-skills/skills/sui-node/SKILL.md "Existing repository skill"
 
-[R21]: ../../crates/erpc/src/main.rs "Existing repository CLI"
+[R21]: ../../crates/erpc/src/cli/args.rs "Existing repository CLI"
 
 
 [R23]: ../../crates/erpc-chain-sui/templates/README.md "Sui full-node lifecycle and deferred live acceptance"

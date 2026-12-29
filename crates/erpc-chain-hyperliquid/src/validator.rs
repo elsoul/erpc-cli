@@ -57,7 +57,7 @@ pub fn address(value: &str) -> Result<(), &'static str> {
 /// An explicitly selected positive USDC ceiling in fixed six-decimal units.
 /// # Errors
 /// Refuses ambiguous notation, overflow and zero; never chooses a funding amount.
-pub fn usdc_units(value: &str) -> Result<u64, &'static str> {
+fn usdc_units(value: &str) -> Result<u64, &'static str> {
     let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
     if whole.is_empty()
         || whole.len() > 12

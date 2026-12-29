@@ -26,7 +26,7 @@ pub struct Network {
 }
 
 /// Immutable genesis repository revision, checked for both networks.
-pub const GENESIS_COMMIT: &str = "5a1fc5b1e91c9caa31f95a930848f65dfc5129f4";
+const GENESIS_COMMIT: &str = "5a1fc5b1e91c9caa31f95a930848f65dfc5129f4";
 
 /// Supported production networks. Devnet resets require a new deployment contract.
 #[must_use]

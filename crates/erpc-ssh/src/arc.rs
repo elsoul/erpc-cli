@@ -5,11 +5,11 @@
 //! Mutating operations never use raw systemctl or ciphertext overwrite commands.
 
 /// The execution layer's unit.
-pub const EXECUTION_UNIT: &str = "arc-execution";
+pub(crate) const EXECUTION_UNIT: &str = "arc-execution";
 /// The consensus layer's unit.
-pub const CONSENSUS_UNIT: &str = "arc-consensus";
+pub(crate) const CONSENSUS_UNIT: &str = "arc-consensus";
 /// The one-shot unit that fetches snapshots.
-pub const SNAPSHOTS_UNIT: &str = "arc-snapshots";
+const SNAPSHOTS_UNIT: &str = "arc-snapshots";
 /// Which layer a command is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {

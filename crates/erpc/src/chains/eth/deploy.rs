@@ -33,7 +33,7 @@ use crate::node::host::{Facts, facts};
 
 /// What a change to a node was asked to do.
 #[derive(Debug, Clone, Default)]
-pub struct Args {
+pub(crate) struct Args {
     /// The network.
     pub network: String,
     /// The node.
@@ -329,7 +329,7 @@ fn upgrade_volume(args: &Args, json_out: bool) -> Outcome {
 }
 
 /// Runs `erpc r --chain eth deploy`.
-pub fn deploy(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn deploy(args: &Args, json_out: bool) -> Outcome {
     if args.upgrade_volume_authority.is_some() {
         return upgrade_volume(args, json_out);
     }
@@ -433,7 +433,7 @@ fn with_lists(node: &EthRpc, args: &Args) -> Result<(EthRpc, Vec<String>), Strin
 }
 
 /// Runs `erpc r --chain eth update-config`.
-pub fn update_config(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn update_config(args: &Args, json_out: bool) -> Outcome {
     if args.recover_cutover.is_some() {
         return recover(args, json_out);
     }
@@ -524,7 +524,7 @@ fn same_pair(a: &EthRpc, b: &EthRpc) -> bool {
 }
 
 /// Runs `erpc r --chain eth update`.
-pub async fn update(args: &Args, json_out: bool) -> Outcome {
+pub(crate) async fn update(args: &Args, json_out: bool) -> Outcome {
     if args.recover_cutover.is_some() {
         return recover(args, json_out);
     }
@@ -627,7 +627,7 @@ fn original_operation_plan(reached: &Reached, network: &str) -> Result<Vec<Strin
 }
 
 /// Runs `erpc r --chain eth plan`.
-pub async fn plan(args: &Args, json_out: bool) -> Outcome {
+pub(crate) async fn plan(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let result = async {
         let r = reach(args, &say)?;
@@ -723,7 +723,7 @@ pub async fn plan(args: &Args, json_out: bool) -> Outcome {
 }
 
 /// Runs `erpc r --chain eth destroy`.
-pub fn destroy(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn destroy(args: &Args, json_out: bool) -> Outcome {
     if args.forget || args.purge_data {
         return Outcome::Usage("original-authority retirement preserves native data, JWT and inventory; --purge-data and --forget are not supported by this operation".into());
     }

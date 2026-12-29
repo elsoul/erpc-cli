@@ -16,6 +16,7 @@
 //! be put behind.
 
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 
 pub mod bench;
 pub mod edit;

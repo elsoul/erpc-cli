@@ -19,39 +19,39 @@ use serde::{Deserialize, Serialize};
 pub const WAF_FORMAT: u32 = 1;
 
 /// The largest `max_body_bytes`: 64 MiB.
-pub const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
 /// The smallest and the largest `max_header_bytes`: 1 KiB and 64 KiB.
-pub const HEADER_BYTES: (u32, u32) = (1024, 64 * 1024);
+const HEADER_BYTES: (u32, u32) = (1024, 64 * 1024);
 /// The largest `rate.per_second`.
-pub const MAX_RATE_PER_SECOND: u32 = 10_000;
+const MAX_RATE_PER_SECOND: u32 = 10_000;
 /// The largest `rate.burst`.
-pub const MAX_RATE_BURST: u32 = 100_000;
+const MAX_RATE_BURST: u32 = 100_000;
 /// The largest `max_connections_per_address`, which is also how many
 /// connections the proxy holds at once from every address together.
 pub const MAX_CONNECTIONS: u32 = 1024;
 /// The largest `ban.after`.
-pub const MAX_BAN_AFTER: u32 = 1000;
+const MAX_BAN_AFTER: u32 = 1000;
 /// The largest `ban.window_secs`: a day.
-pub const MAX_BAN_WINDOW_SECS: u32 = 86_400;
+const MAX_BAN_WINDOW_SECS: u32 = 86_400;
 /// The largest `ban.for_secs`: thirty days.
-pub const MAX_BAN_FOR_SECS: u32 = 30 * 86_400;
+const MAX_BAN_FOR_SECS: u32 = 30 * 86_400;
 /// The largest `header_timeout_secs`.
-pub const MAX_HEADER_TIMEOUT_SECS: u32 = 120;
+const MAX_HEADER_TIMEOUT_SECS: u32 = 120;
 /// The largest `upstream_timeout_secs`.
-pub const MAX_UPSTREAM_TIMEOUT_SECS: u32 = 600;
+const MAX_UPSTREAM_TIMEOUT_SECS: u32 = 600;
 /// The largest `body_timeout_secs`.
-pub const MAX_BODY_TIMEOUT_SECS: u32 = 600;
+const MAX_BODY_TIMEOUT_SECS: u32 = 600;
 /// The `body_timeout_secs` of a config that does not say one.
-pub const DEFAULT_BODY_TIMEOUT_SECS: u32 = 30;
+const DEFAULT_BODY_TIMEOUT_SECS: u32 = 30;
 /// The most methods in `methods`, and the longest a method is, in letters.
-pub const MAX_METHODS: usize = 16;
+const MAX_METHODS: usize = 16;
 /// The most patterns in `allow_paths`, and in `deny_paths`.
-pub const MAX_PATHS: usize = 256;
+const MAX_PATHS: usize = 256;
 /// The longest path pattern, in bytes.
-pub const MAX_PATH_BYTES: usize = 1024;
+const MAX_PATH_BYTES: usize = 1024;
 /// The lowest port the proxy listens on: it runs without any capability,
 /// so it cannot bind a port below this.
-pub const MIN_LISTEN_PORT: u16 = 1024;
+pub(crate) const MIN_LISTEN_PORT: u16 = 1024;
 /// The most of a stats file that is read: 4 KiB. The largest the proxy can
 /// write, every count at its largest, is under a fifth of that (a test
 /// here holds it), so a newer proxy's further counts fit, and a file past

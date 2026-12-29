@@ -23,7 +23,7 @@ use crate::account::session;
 
 /// An agent whose skills directory erpc can write to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum Agent {
+pub(crate) enum Agent {
     /// Claude Code: `~/.claude/skills`, or `$CLAUDE_CONFIG_DIR/skills`.
     Claude,
 }
@@ -49,7 +49,7 @@ impl Agent {
 }
 
 /// `erpc skills install`.
-pub fn install(json: bool, agents: &[Agent]) -> Outcome {
+pub(crate) fn install(json: bool, agents: &[Agent]) -> Outcome {
     match install_all(agents) {
         Ok(done) => {
             if json {
@@ -205,7 +205,7 @@ pub(crate) fn notice_once() {
 }
 
 /// `erpc skills list`.
-pub fn list(json: bool) -> Outcome {
+pub(crate) fn list(json: bool) -> Outcome {
     let skills = erpc_skills::all();
     if json {
         crate::print_json(&serde_json::Value::Array(

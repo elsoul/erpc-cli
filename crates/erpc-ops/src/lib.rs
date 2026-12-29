@@ -9,6 +9,7 @@
 //! wheels, so the operator's machine needs no Python and no Ansible.
 
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 
 pub mod bundle;
 pub mod run;

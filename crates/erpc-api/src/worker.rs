@@ -56,7 +56,7 @@ use serde_json::Value;
 use crate::ApiError;
 
 /// The apps: `GET` lists them; one app is under it by name.
-pub const APPS_URL: &str = "https://user-api.erpc.global/v3/worker/apps";
+const APPS_URL: &str = "https://user-api.erpc.global/v3/worker/apps";
 
 /// The format of [`Facts`] this version reads and writes. A record in a
 /// newer format is not read: its fields could mean something this version

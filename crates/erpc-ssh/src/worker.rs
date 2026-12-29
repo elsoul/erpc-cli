@@ -8,7 +8,7 @@
 //! unlock`.
 
 /// Where the agent is installed.
-pub const AGENT: &str = "/usr/local/lib/erpc/erpc-worker-agent";
+const AGENT: &str = "/usr/local/lib/erpc/erpc-worker-agent";
 /// Where the pinned restic is installed, for a worker's backup.
 pub const RESTIC: &str = "/usr/local/lib/erpc/restic";
 

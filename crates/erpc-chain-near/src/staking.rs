@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 /// Official CLI-selected legacy staking factory code, observed on both networks.
 /// This is a deployed code identity, not a claim of a reproducible source build.
-pub const FACTORY_CODE_HASH: &str = "FjtxkkaKDKCW1F6HgsuYvnQ9GMxrzhnkQwCm52G9gYuA";
+const FACTORY_CODE_HASH: &str = "FjtxkkaKDKCW1F6HgsuYvnQ9GMxrzhnkQwCm52G9gYuA";
 
 /// Select the factory from the official near-cli-rs network configuration.
 #[must_use]

@@ -27,21 +27,21 @@ use crate::x_search::{clean_code, disallowed_char, query_holds_secret};
 use crate::x_url_entity::detect_x_post_url_entity;
 
 /// Maximum UTF-16 code units in `x_create_post` `text`, matching `user-api`.
-pub(crate) const MAX_POST_TEXT_UTF16: usize = 4_000;
+const MAX_POST_TEXT_UTF16: usize = 4_000;
 
 /// Maximum post IDs in one `x_get_posts` batch call.
-pub(crate) const MAX_BATCH_POST_IDS: usize = 20;
+const MAX_BATCH_POST_IDS: usize = 20;
 
 /// Estimated ERPC AI tokens for a plain `x_create_post` (`$0.015 * 1.5`).
-pub(crate) const CREATE_POST_PLAIN_TOKENS: &str = "5,625";
+const CREATE_POST_PLAIN_TOKENS: &str = "5,625";
 
 /// Estimated ERPC AI tokens for an `x_create_post` carrying a URL or bare-domain
 /// entity (`$0.200 * 1.5`).
-pub(crate) const CREATE_POST_URL_TOKENS: &str = "75,000";
+const CREATE_POST_URL_TOKENS: &str = "75,000";
 
 /// Estimated ERPC AI tokens for `delete`, `like`, `unlike`, `repost` and
 /// `unrepost` (`$0.010 * 1.5`).
-pub(crate) const MUTATION_TOKENS: &str = "3,750";
+const MUTATION_TOKENS: &str = "3,750";
 
 pub(crate) const NO_TERMINAL_FOR_WRITE: &str = "this publishes or changes content on X and spends ERPC AI \
     tokens, and only the person at the terminal can say yes to each action; erpc ai without a \
@@ -501,7 +501,7 @@ pub(crate) struct PreparedCreatePost {
     pub(crate) url_entity_detected: bool,
 }
 
-pub(crate) fn build_create_post_confirmation(
+fn build_create_post_confirmation(
     account: &LinkedXAccount,
     prepared: &PreparedCreatePost,
 ) -> Confirmation {
@@ -637,7 +637,7 @@ fn parse_optional_handle(raw: Option<&Value>, field: &str) -> Result<Option<Stri
     }
 }
 
-pub(crate) fn build_get_post_request(input: &Value) -> Result<Value, String> {
+fn build_get_post_request(input: &Value) -> Result<Value, String> {
     let fields = check_allowed_keys(input, "x_get_post", &["post_id", "account"])?;
     let post_id = parse_numeric_id(fields.get("post_id"), "post_id")?;
     let account = parse_optional_account(fields.get("account"))?;
@@ -649,7 +649,7 @@ pub(crate) fn build_get_post_request(input: &Value) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
-pub(crate) fn build_get_posts_request(input: &Value) -> Result<Value, String> {
+fn build_get_posts_request(input: &Value) -> Result<Value, String> {
     let fields = check_allowed_keys(input, "x_get_posts", &["post_ids", "account"])?;
     let arr = fields
         .get("post_ids")
@@ -681,7 +681,7 @@ pub(crate) fn build_get_posts_request(input: &Value) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
-pub(crate) fn build_get_user_posts_request(input: &Value) -> Result<Value, String> {
+fn build_get_user_posts_request(input: &Value) -> Result<Value, String> {
     let fields = check_allowed_keys(
         input,
         "x_get_user_posts",
@@ -781,7 +781,7 @@ pub(crate) fn build_get_user_posts_request(input: &Value) -> Result<Value, Strin
     Ok(Value::Object(out))
 }
 
-pub(crate) fn build_get_user_request(input: &Value) -> Result<Value, String> {
+fn build_get_user_request(input: &Value) -> Result<Value, String> {
     let fields = check_allowed_keys(input, "x_get_user", &["username", "user_id", "account"])?;
     let username = parse_optional_handle(fields.get("username"), "username")?;
     let user_id = parse_optional_numeric_id(fields.get("user_id"), "user_id")?;
@@ -802,7 +802,7 @@ pub(crate) fn build_get_user_request(input: &Value) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
-pub(crate) fn parse_create_post_input(input: &Value) -> Result<PreparedCreatePost, String> {
+fn parse_create_post_input(input: &Value) -> Result<PreparedCreatePost, String> {
     let fields = check_allowed_keys(
         input,
         "x_create_post",
@@ -843,10 +843,7 @@ pub(crate) fn parse_create_post_input(input: &Value) -> Result<PreparedCreatePos
     })
 }
 
-pub(crate) fn parse_target_post_write_input(
-    input: &Value,
-    tool: &str,
-) -> Result<(String, String), String> {
+fn parse_target_post_write_input(input: &Value, tool: &str) -> Result<(String, String), String> {
     let fields = check_allowed_keys(input, tool, &["account", "post_id"])?;
     let account = parse_required_account(fields.get("account"))?;
     let post_id = parse_numeric_id(fields.get("post_id"), "post_id")?;
@@ -903,7 +900,7 @@ fn project_media(raw: Option<&Value>) -> Option<Vec<Value>> {
     if out.is_empty() { None } else { Some(out) }
 }
 
-pub(crate) fn project_single_post_reply(reply: &ai::XSearchReply) -> Result<Value, String> {
+fn project_single_post_reply(reply: &ai::XSearchReply) -> Result<Value, String> {
     if reply.status != 200 {
         return Err(account_refusal("x_get_post", reply.status, &reply.body));
     }
@@ -925,7 +922,7 @@ pub(crate) fn project_single_post_reply(reply: &ai::XSearchReply) -> Result<Valu
     Ok(Value::Object(out))
 }
 
-pub(crate) fn project_batch_posts_reply(
+fn project_batch_posts_reply(
     tool: &str,
     reply: &ai::XSearchReply,
     is_timeline: bool,
@@ -970,7 +967,7 @@ pub(crate) fn project_batch_posts_reply(
     Ok(Value::Object(out))
 }
 
-pub(crate) fn project_user_reply(reply: &ai::XSearchReply) -> Result<Value, String> {
+fn project_user_reply(reply: &ai::XSearchReply) -> Result<Value, String> {
     if reply.status != 200 {
         return Err(account_refusal("x_get_user", reply.status, &reply.body));
     }
@@ -1005,7 +1002,7 @@ pub(crate) fn project_user_reply(reply: &ai::XSearchReply) -> Result<Value, Stri
     }))
 }
 
-pub(crate) fn project_create_post_reply(reply: &ai::XSearchReply) -> Result<Value, String> {
+fn project_create_post_reply(reply: &ai::XSearchReply) -> Result<Value, String> {
     if reply.status != 200 {
         return Err(account_refusal("x_create_post", reply.status, &reply.body));
     }
@@ -1033,7 +1030,7 @@ pub(crate) fn project_create_post_reply(reply: &ai::XSearchReply) -> Result<Valu
     }))
 }
 
-pub(crate) fn project_target_mutation_reply(
+fn project_target_mutation_reply(
     mutation: TargetPostMutation,
     reply: &ai::XSearchReply,
 ) -> Result<Value, String> {

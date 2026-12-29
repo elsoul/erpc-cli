@@ -47,7 +47,7 @@ const MAX_BYTES: u64 = 256 * 1024;
 
 /// The most addresses one firewall list holds, as the SSH allow list on an
 /// ERPC VPS does.
-pub const MAX_ALLOW: usize = 16;
+const MAX_ALLOW: usize = 16;
 
 /// The chain an app is written for. Each has its own templates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,7 +119,7 @@ pub const SEAL_SERVICE: &str = "erpc-worker-seal";
 /// Whether `service` is [`SEAL_SERVICE`], in any case (a keychain may fold
 /// case).
 #[must_use]
-pub fn is_seal_service(service: &str) -> bool {
+fn is_seal_service(service: &str) -> bool {
     service.eq_ignore_ascii_case(SEAL_SERVICE)
 }
 
@@ -913,7 +913,7 @@ pub struct Inventory {
 
 /// The largest monthly token cap `[access]` takes: `2^53 - 1`, matching
 /// `Number.MAX_SAFE_INTEGER`.
-pub const MAX_ACCESS_CAP_TOKENS: u64 = (1 << 53) - 1;
+const MAX_ACCESS_CAP_TOKENS: u64 = (1 << 53) - 1;
 
 /// `[access]`: short-lived ERPC AI and RPC credentials minted on deploy for
 /// an environment kept in the ERPC account (`account = true`).

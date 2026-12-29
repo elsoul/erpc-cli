@@ -17,7 +17,7 @@ use erpc_auth::store::StoreKind;
 
 /// The keys this build reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Config {
+pub(crate) struct Config {
     /// Where sessions are kept: `credential_store`.
     pub credential_store: Option<StoreKind>,
     /// Which 1Password vault holds them: `credential_vault`.
@@ -33,7 +33,7 @@ pub struct Config {
 /// store this build does not know. A configuration that cannot be read is
 /// not quietly ignored: it would send the session somewhere the operator
 /// did not choose.
-pub fn load(path: &Path) -> Result<Config, String> {
+pub(crate) fn load(path: &Path) -> Result<Config, String> {
     let table = read_table(path)?;
     let credential_store = match table.get("credential_store") {
         None => None,
@@ -77,7 +77,7 @@ pub fn load(path: &Path) -> Result<Config, String> {
 /// Returns a message when the file cannot be read back or written. A file
 /// that is not valid TOML is left alone rather than overwritten, because it
 /// may hold the operator's other settings.
-pub fn save_store(path: &Path, kind: StoreKind, vault: Option<&str>) -> Result<(), String> {
+pub(crate) fn save_store(path: &Path, kind: StoreKind, vault: Option<&str>) -> Result<(), String> {
     let mut table = read_table(path)?;
     table.insert(
         "credential_store".to_owned(),
@@ -98,7 +98,7 @@ pub fn save_store(path: &Path, kind: StoreKind, vault: Option<&str>) -> Result<(
 }
 
 /// The keys `erpc config` reads and writes, and what each holds.
-pub const KEYS: &[(&str, &str)] = &[
+pub(crate) const KEYS: &[(&str, &str)] = &[
     (
         "credential_store",
         "where sessions are kept: keychain, 1password or file",
@@ -176,7 +176,7 @@ fn shown(value: &toml::Value) -> String {
 /// # Errors
 ///
 /// Returns a message when the file cannot be read.
-pub fn get(path: &Path, key: &str) -> Result<Option<String>, String> {
+pub(crate) fn get(path: &Path, key: &str) -> Result<Option<String>, String> {
     Ok(read_table(path)?.get(key).map(shown))
 }
 
@@ -185,7 +185,7 @@ pub fn get(path: &Path, key: &str) -> Result<Option<String>, String> {
 /// # Errors
 ///
 /// Returns a message when the file cannot be read.
-pub fn all(path: &Path) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn all(path: &Path) -> Result<Vec<(String, String)>, String> {
     Ok(read_table(path)?
         .iter()
         .map(|(k, v)| (k.clone(), shown(v)))
@@ -198,7 +198,7 @@ pub fn all(path: &Path) -> Result<Vec<(String, String)>, String> {
 ///
 /// Returns a message for an unknown key, a value the key cannot hold, or a
 /// file that cannot be read or written.
-pub fn set(path: &Path, key: &str, value: &str) -> Result<(), String> {
+pub(crate) fn set(path: &Path, key: &str, value: &str) -> Result<(), String> {
     let value = checked(key, value)?;
     let mut table = read_table(path)?;
     table.insert(key.to_owned(), value);
@@ -211,7 +211,7 @@ pub fn set(path: &Path, key: &str, value: &str) -> Result<(), String> {
 /// # Errors
 ///
 /// Returns a message when the file cannot be written.
-pub fn init(path: &Path) -> Result<bool, String> {
+pub(crate) fn init(path: &Path) -> Result<bool, String> {
     if path.exists() {
         return Ok(false);
     }

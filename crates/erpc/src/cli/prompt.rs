@@ -19,7 +19,11 @@ use std::io::ErrorKind;
 ///
 /// Returns a message when the terminal cannot be used, or when the
 /// operator presses Esc instead of choosing.
-pub fn pick(question: &str, options: &[String], default: Option<usize>) -> Result<usize, String> {
+pub(crate) fn pick(
+    question: &str,
+    options: &[String],
+    default: Option<usize>,
+) -> Result<usize, String> {
     let options: Vec<(&str, &str)> = options.iter().map(|o| (o.as_str(), "")).collect();
     pick_described(question, &options, default)
 }
@@ -30,7 +34,7 @@ pub fn pick(question: &str, options: &[String], default: Option<usize>) -> Resul
 /// # Errors
 ///
 /// As [`pick`].
-pub fn pick_described(
+pub(crate) fn pick_described(
     question: &str,
     options: &[(&str, &str)],
     default: Option<usize>,
@@ -53,27 +57,27 @@ pub fn pick_described(
 // a terminal; a line that cannot be drawn has nothing to report.
 
 /// The heading an exchange hangs from.
-pub fn intro(title: &str) {
+pub(crate) fn intro(title: &str) {
     let _ = cliclack::intro(console::style(format!(" {title} ")).on_cyan().black());
 }
 
 /// The closing line of an exchange that did what it set out to.
-pub fn outro(message: &str) {
+pub(crate) fn outro(message: &str) {
     let _ = cliclack::outro(message);
 }
 
 /// The closing line of an exchange that stopped short.
-pub fn outro_cancel(message: &str) {
+pub(crate) fn outro_cancel(message: &str) {
     let _ = cliclack::outro_cancel(message);
 }
 
 /// A line of information.
-pub fn info(message: &str) {
+pub(crate) fn info(message: &str) {
     let _ = cliclack::log::info(message);
 }
 
 /// A line to heed.
-pub fn warning(message: &str) {
+pub(crate) fn warning(message: &str) {
     let _ = cliclack::log::warning(wrapped(message));
 }
 
@@ -100,15 +104,15 @@ fn wrapped(text: &str) -> String {
 }
 
 /// A titled box of lines, such as the commands to run next.
-pub fn note(title: &str, body: &str) {
+pub(crate) fn note(title: &str, body: &str) {
     let _ = cliclack::note(title, body);
 }
 
 /// A spinner for a step under way, stopped with what the step did.
-pub struct Spinner(cliclack::ProgressBar);
+pub(crate) struct Spinner(cliclack::ProgressBar);
 
 impl Spinner {
-    pub fn start(message: &str) -> Self {
+    pub(crate) fn start(message: &str) -> Self {
         let spinner = cliclack::spinner();
         spinner.start(message);
         Self(spinner)
@@ -118,24 +122,24 @@ impl Spinner {
     // spinner's line is padded to the width the terminal reports, which
     // pushes the gutter after it out of place where that is not the width
     // the text has.
-    pub fn stop(self, message: &str) {
+    pub(crate) fn stop(self, message: &str) {
         self.0.clear();
         let _ = cliclack::log::step(message);
     }
 
-    pub fn error(self, message: &str) {
+    pub(crate) fn error(self, message: &str) {
         self.0.clear();
         let _ = cliclack::log::error(message);
     }
 
     /// What the step is doing now, in place of the message it started with.
-    pub fn set_message(&self, message: &str) {
+    pub(crate) fn set_message(&self, message: &str) {
         self.0.set_message(message);
     }
 
     /// Takes the spinner down without a line: the caller says what the step
     /// did, through its own channel.
-    pub fn done(self) {
+    pub(crate) fn done(self) {
         self.0.clear();
     }
 }

@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 use crate::tools::{pick, read};
 
 /// The regions a stock search may be narrowed to.
-pub const REGIONS: &[&str] = &[
+pub(crate) const REGIONS: &[&str] = &[
     "amsterdam",
     "frankfurt",
     "london",
@@ -242,7 +242,7 @@ async fn with_product_names(
 }
 
 /// The plan families whose prices `plan_prices` gives.
-pub const PLAN_FAMILIES: &[&str] = &[
+pub(crate) const PLAN_FAMILIES: &[&str] = &[
     "erpc_plan",
     "unlimited_rpc",
     "dedicated_rpc",

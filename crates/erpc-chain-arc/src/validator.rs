@@ -15,8 +15,6 @@ pub const SOURCE: &str = "ab09dbfd9553a7ad48f9c134ec5e808c36512c74";
 pub const REGISTRY: &str = "0x3600000000000000000000000000000000000002";
 /// Permissioned governance manager; ERPC never holds its controller/owner keys.
 pub const MANAGER: &str = "0x3600000000000000000000000000000000000003";
-/// Official external signer's publicly released source; its tested image is partner-delivered.
-pub const REMOTE_SIGNER_SOURCE: &str = "a95f05b2d8e90af0bc9e890efd9ee7bc8b51b5b0";
 /// Dedicated immutable helper namespace, separate from RPC ownership.
 pub const NAMESPACE: &str = "/usr/local/lib/erpc/arc-validator";
 
@@ -677,7 +675,8 @@ pub fn prepare_governance(
 ///
 /// # Errors
 /// Refuses any substituted network, destination, sender, value, key or calldata.
-pub fn validate_governance(
+#[cfg(test)]
+fn validate_governance(
     contract: &Contract,
     step: &GovernanceStep,
     sender: &str,

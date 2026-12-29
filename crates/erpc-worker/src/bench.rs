@@ -15,11 +15,11 @@
 use serde::{Deserialize, Serialize};
 
 /// The most targets one run compares.
-pub const MAX_TARGETS: usize = 6;
+const MAX_TARGETS: usize = 6;
 /// The most rounds one run makes.
 pub const MAX_ROUNDS: u32 = 1000;
 /// The longest pause between rounds, in milliseconds.
-pub const MAX_INTERVAL_MS: u32 = 10_000;
+const MAX_INTERVAL_MS: u32 = 10_000;
 /// The calls a target gets before the counted ones.
 pub const WARM_UP: u32 = 2;
 

@@ -6,6 +6,7 @@
 //! [`session`] is the conversation every front end drives.
 
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 
 pub mod actions;
 mod ask;

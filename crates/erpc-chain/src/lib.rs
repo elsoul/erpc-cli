@@ -7,6 +7,7 @@
 //! primary and spare hosts that run each) in 1Password, for every chain.
 
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 
 pub mod inventory;
 

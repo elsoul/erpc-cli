@@ -12,7 +12,7 @@ use crate::worker;
 /// prompt. Made from the same definition as `--help`, so it cannot list a
 /// command this binary does not have.
 #[must_use]
-pub fn command_reference() -> String {
+pub(crate) fn command_reference() -> String {
     use core::fmt::Write as _;
     fn walk(command: &clap::Command, path: &str, out: &mut Vec<String>) {
         for sub in command.get_subcommands() {

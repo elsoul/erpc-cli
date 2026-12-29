@@ -16,7 +16,7 @@ use erpc_core::endpoints;
 
 /// Why a browser was not opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NoBrowser {
+pub(crate) enum NoBrowser {
     /// The operator asked for the URL instead.
     Requested,
     /// The session is over SSH, so any window would open elsewhere.
@@ -42,7 +42,7 @@ impl core::fmt::Display for NoBrowser {
 ///
 /// `var` reads the environment, so a test can describe a machine without
 /// being on one.
-pub fn decide<F>(requested_no_browser: bool, var: F) -> Result<(), NoBrowser>
+pub(crate) fn decide<F>(requested_no_browser: bool, var: F) -> Result<(), NoBrowser>
 where
     F: Fn(&str) -> Option<OsString>,
 {
@@ -101,7 +101,7 @@ fn withheld(names: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::Os
 ///
 /// Returns a message when the URL is not an allowed destination or the
 /// opener could not be started.
-pub fn open(url: &str) -> Result<(), String> {
+pub(crate) fn open(url: &str) -> Result<(), String> {
     endpoints::ensure_service_url(url).map_err(|e| format!("refusing to open {url}: {e}"))?;
     if !url
         .bytes()

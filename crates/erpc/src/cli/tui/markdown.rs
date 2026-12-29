@@ -10,13 +10,13 @@ use ratatui::text::Span;
 
 /// What the renderer remembers between lines.
 #[derive(Debug, Default)]
-pub struct Markdown {
+pub(crate) struct Markdown {
     in_code_block: bool,
 }
 
 impl Markdown {
     /// Styles one line.
-    pub fn line(&mut self, line: &str) -> Vec<Span<'static>> {
+    pub(crate) fn line(&mut self, line: &str) -> Vec<Span<'static>> {
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") {
             self.in_code_block = !self.in_code_block;

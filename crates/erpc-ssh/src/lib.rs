@@ -13,6 +13,7 @@
 //!   arguments. Secrets go in on standard input, never on a command line.
 
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 
 pub mod arc;
 pub mod avax;

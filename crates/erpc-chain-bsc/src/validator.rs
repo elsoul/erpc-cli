@@ -108,7 +108,8 @@ pub fn registration(
 /// Fixed read-only `StakeHub` calls for an exact public operator address.
 /// # Errors
 /// Rejects a malformed/zero address. No mutable contract method is exposed.
-pub fn registration_queries(operator: &str) -> Result<Value, &'static str> {
+#[cfg(test)]
+fn registration_queries(operator: &str) -> Result<Value, &'static str> {
     let operator = bytes::<20>(&address(operator)?)?;
     let mut word = [0; 32];
     word[12..].copy_from_slice(&operator);

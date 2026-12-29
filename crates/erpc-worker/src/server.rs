@@ -53,7 +53,7 @@ use crate::manifest::is_slug;
 /// Where every worker's files are.
 pub const BASE: &str = "/opt/erpc/workers";
 /// Where the agent binary is installed.
-pub const AGENT_PATH: &str = "/usr/local/lib/erpc/erpc-worker-agent";
+const AGENT_PATH: &str = "/usr/local/lib/erpc/erpc-worker-agent";
 /// The launch file's name in a release.
 pub const LAUNCH_FILE: &str = "launch.json";
 /// The launch file's format.
@@ -342,7 +342,7 @@ pub const BACKUP_REPOSITORY: &str = "rest:https://user-api.erpc.global/v3/storag
 /// Where each worker's backup credentials are kept, root only.
 pub const BACKUP_DIR: &str = "/etc/erpc/backup";
 /// The variables a worker's backup credentials hold, and nothing else.
-pub const BACKUP_KEYS: [&str; 5] = [
+const BACKUP_KEYS: [&str; 5] = [
     "RESTIC_REPOSITORY",
     "RESTIC_REST_USERNAME",
     "RESTIC_REST_PASSWORD",
@@ -536,9 +536,9 @@ pub const FIREWALL_DIR: &str = "/etc/erpc/worker-firewall";
 pub const FIREWALL_ROLLBACK_SECONDS: u32 = 120;
 
 /// The most new connections a second [`NewConnections::per_second`] allows.
-pub const MAX_NEW_CONNECTIONS_PER_SECOND: u32 = 10_000;
+const MAX_NEW_CONNECTIONS_PER_SECOND: u32 = 10_000;
 /// The largest [`NewConnections::burst`].
-pub const MAX_NEW_CONNECTIONS_BURST: u32 = 100_000;
+const MAX_NEW_CONNECTIONS_BURST: u32 = 100_000;
 
 /// A limit on the new TCP connections one client address may open to an
 /// opening, kept by the firewall itself: a connection over it is dropped

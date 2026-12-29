@@ -3,6 +3,7 @@
 
 //! Chain-specific follower profiles and carried host programs.
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 
 pub mod profile;
 pub mod upstreams;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Monad native operations. Financial signing and transaction submission remain external.
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 pub mod contract;
 pub mod registration;
 use include_dir::{Dir, include_dir};

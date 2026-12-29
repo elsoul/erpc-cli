@@ -21,25 +21,25 @@ use crate::hourly::Reply;
 
 /// Account ERPC Runner overview: trust tier, limits, credit balance, 24-hour
 /// usage, linked GitHub App installations, and machine-size rate catalogue.
-pub const OVERVIEW_URL: &str = "https://user-api.erpc.global/v3/runner/overview";
+const OVERVIEW_URL: &str = "https://user-api.erpc.global/v3/runner/overview";
 
 /// Recent ERPC Runner executions for the signed-in account, newest first.
-pub const RUNS_URL: &str = "https://user-api.erpc.global/v3/runner/runs";
+const RUNS_URL: &str = "https://user-api.erpc.global/v3/runner/runs";
 
 /// Starts a secretless GitHub Device Flow session for the ERPC Runner GitHub
 /// App.
-pub const DEVICE_START_URL: &str = "https://user-api.erpc.global/v3/runner/github-device/start";
+const DEVICE_START_URL: &str = "https://user-api.erpc.global/v3/runner/github-device/start";
 
 /// Polls a sealed GitHub Device Flow session and returns a short-lived
 /// verification ticket listing authorized GitHub App installations.
-pub const DEVICE_POLL_URL: &str = "https://user-api.erpc.global/v3/runner/github-device/poll";
+const DEVICE_POLL_URL: &str = "https://user-api.erpc.global/v3/runner/github-device/poll";
 
 /// Links one verified GitHub App installation to the signed-in ERPC account.
-pub const LINK_URL: &str = "https://user-api.erpc.global/v3/runner/installations/link";
+const LINK_URL: &str = "https://user-api.erpc.global/v3/runner/installations/link";
 
 /// Base URL under which a linked GitHub App installation is unlinked by ID
 /// (`DELETE /v3/runner/installations/{installationId}`).
-pub const INSTALLATIONS_URL: &str = "https://user-api.erpc.global/v3/runner/installations";
+const INSTALLATIONS_URL: &str = "https://user-api.erpc.global/v3/runner/installations";
 
 /// Default GitHub App installation page when an older overview reply omits
 /// `githubAppInstallUrl`.

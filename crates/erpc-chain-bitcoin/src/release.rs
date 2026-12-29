@@ -14,16 +14,16 @@ pub const FLOOR: &str = "31.1";
 /// Default and currently source-qualified executable release.
 pub const RECOMMENDED: &str = "31.1";
 /// Source commit of the default release.
-pub const RECOMMENDED_COMMIT: &str = "9be056a8a72b624dae9623b2f7bded92c2a21c91";
+const RECOMMENDED_COMMIT: &str = "9be056a8a72b624dae9623b2f7bded92c2a21c91";
 /// Primary public key fingerprints independently authenticated during research.
 pub const SIGNERS: [&str; 2] = [
     "E777299FC265DD04793070EB944D35F9AC3DB76A",
     "152812300785C96444D3334D17565732E08E5E41",
 ];
 /// Michael Ford's public release key from the pinned Guix signatures repository.
-pub const FANQUAKE_KEY: &str = include_str!("../templates/gpg/fanquake.asc");
+pub(crate) const FANQUAKE_KEY: &str = include_str!("../templates/gpg/fanquake.asc");
 /// Ava Chow's public release key from the same pinned repository.
-pub const ACHOW_KEY: &str = include_str!("../templates/gpg/achow101.asc");
+pub(crate) const ACHOW_KEY: &str = include_str!("../templates/gpg/achow101.asc");
 
 /// Error in an untrusted release input. No arbitrary input is echoed.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -158,7 +158,7 @@ pub fn archive_url(version: &Version, platform: Platform) -> String {
 
 /// Official checksum manifest and its detached signature bundle.
 #[must_use]
-pub fn manifest_urls(version: &Version) -> (String, String) {
+pub(crate) fn manifest_urls(version: &Version) -> (String, String) {
     let base = format!("https://bitcoincore.org/bin/bitcoin-core-{version}/SHA256SUMS");
     (base.clone(), format!("{base}.asc"))
 }

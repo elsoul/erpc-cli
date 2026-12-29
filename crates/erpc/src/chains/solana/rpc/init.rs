@@ -36,7 +36,7 @@ use crate::node::host::{facts, gb};
 
 /// What `erpc r --chain solana init` was asked to do.
 #[derive(Debug, Clone, Default)]
-pub struct Args {
+pub(crate) struct Args {
     /// The network.
     pub network: String,
     /// The node's name.
@@ -132,7 +132,7 @@ impl Done {
 }
 
 /// Runs `erpc r --chain solana init`.
-pub async fn run(args: Args, json_out: bool) -> Outcome {
+pub(crate) async fn run(args: Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     match init(&args, &say).await {
         Ok(done) => {

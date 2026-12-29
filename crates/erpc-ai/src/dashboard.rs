@@ -26,7 +26,7 @@ pub trait Browser {
 /// The dashboard's home, where products are bought, in `lang`. The
 /// dashboard has a page in every language erpc speaks.
 #[must_use]
-pub fn home_url(lang: Lang) -> String {
+fn home_url(lang: Lang) -> String {
     format!("https://dashboard.erpc.global/{}/user", lang.code())
 }
 

@@ -1130,7 +1130,7 @@ fn keys_command() -> Command {
 }
 
 /// Runs `erpc <role> ...`.
-pub async fn run(role: Role, args: &[String], json: bool) -> Outcome {
+pub(crate) async fn run(role: Role, args: &[String], json: bool) -> Outcome {
     if args.is_empty() && json {
         // A script gets an error it can test for, not help text.
         return Outcome::Usage(format!(

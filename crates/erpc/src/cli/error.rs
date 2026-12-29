@@ -26,7 +26,7 @@ use core::fmt;
 
 /// What kind of failure it was. Each has its own exit status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Code {
+pub(crate) enum Code {
     /// The command could not do what was asked.
     Failed,
     /// The command line was not usable as given.
@@ -46,7 +46,7 @@ pub enum Code {
 impl Code {
     /// Every code, in exit-status order.
     #[cfg(test)]
-    pub const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Failed,
         Self::Usage,
         Self::NeedsTerminal,
@@ -58,7 +58,7 @@ impl Code {
 
     /// The name a script reads, in `--json` output.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Failed => "failed",
             Self::Usage => "usage",
@@ -73,7 +73,7 @@ impl Code {
     /// The exit status. 0 is success; a stop by Ctrl-C ends erpc by the
     /// signal itself, as a shell expects.
     #[must_use]
-    pub const fn exit(self) -> u8 {
+    pub(crate) const fn exit(self) -> u8 {
         match self {
             Self::Failed => 1,
             Self::Usage => 2,
@@ -88,7 +88,7 @@ impl Code {
     /// The mark a failure of this code has at a terminal: a plain failure
     /// is ❌; one that only needs something done first is gentler.
     #[must_use]
-    pub const fn mark(self) -> &'static str {
+    pub(crate) const fn mark(self) -> &'static str {
         match self {
             Self::Failed => "❌",
             Self::Usage => "🤔",
@@ -127,7 +127,7 @@ impl fmt::Display for Code {
 
 /// A failure, as it is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CliError {
+pub(crate) struct CliError {
     /// What kind it was.
     pub code: Code,
     /// What went wrong, and why when that is known. Empty when the command
@@ -145,7 +145,7 @@ pub struct CliError {
 
 impl CliError {
     /// A failure of `code` saying `message`.
-    pub fn new(code: Code, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: Code, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -157,21 +157,21 @@ impl CliError {
 
     /// Shows `mark` at a terminal in place of the code's.
     #[must_use]
-    pub fn mark(mut self, mark: &'static str) -> Self {
+    pub(crate) fn mark(mut self, mark: &'static str) -> Self {
         self.mark = Some(mark);
         self
     }
 
     /// The same, with what the command did before it failed, for scripts.
     #[must_use]
-    pub fn details(mut self, details: serde_json::Value) -> Self {
+    pub(crate) fn details(mut self, details: serde_json::Value) -> Self {
         self.details = Some(details);
         self
     }
 
     /// The same, with a hint of what to do next.
     #[must_use]
-    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+    pub(crate) fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
     }
@@ -179,7 +179,7 @@ impl CliError {
     /// The hint shown: the one given, else the code's own unless the
     /// message already names it.
     #[must_use]
-    pub fn shown_hint(&self) -> Option<String> {
+    pub(crate) fn shown_hint(&self) -> Option<String> {
         self.hint.clone().or_else(|| {
             self.code
                 .default_hint()
@@ -191,7 +191,7 @@ impl CliError {
 
     /// The lines a person reads, on standard error.
     #[must_use]
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let mut out = format!("error: {}", self.message);
         if let Some(hint) = self.shown_hint() {
             out.push_str("\nhint: ");
@@ -203,7 +203,7 @@ impl CliError {
     /// The lines a person reads at a terminal: the code's mark, the
     /// message, and the hint under it, without `error:` and `hint:`.
     #[must_use]
-    pub fn drawn(&self) -> String {
+    pub(crate) fn drawn(&self) -> String {
         let mut lines = self.message.lines();
         let first = lines.next().unwrap_or_default();
         let mut out = format!(
@@ -226,7 +226,7 @@ impl CliError {
 
     /// The object a script reads, on standard output.
     #[must_use]
-    pub fn json(&self) -> serde_json::Value {
+    pub(crate) fn json(&self) -> serde_json::Value {
         let mut error = serde_json::json!({
             "code": self.code.as_str(),
             "exit": self.code.exit(),
@@ -264,7 +264,7 @@ impl From<&str> for CliError {
 
 /// `error`, with [`Code::Network`] when somewhere in its chain a request
 /// never reached the server.
-pub fn classify(error: &(dyn std::error::Error + 'static)) -> CliError {
+pub(crate) fn classify(error: &(dyn std::error::Error + 'static)) -> CliError {
     let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(e) = cause {
         if matches!(

@@ -27,7 +27,7 @@ const RPC_PORT: u16 = 7211;
 
 /// What `erpc v deploy` and `erpc v status` were asked about.
 #[derive(Debug, Clone)]
-pub struct Args {
+pub(crate) struct Args {
     /// The network.
     pub network: String,
     /// The validator.
@@ -205,7 +205,7 @@ fn unit(validator: &Validator) -> &'static str {
 }
 
 /// Runs `erpc v status`.
-pub fn status(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn status(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let result = (|| {
         let (_, _, _, inventory) = open_vault(&args.network, None, &say)?;
@@ -259,7 +259,7 @@ pub fn status(args: &Args, json_out: bool) -> Outcome {
 }
 
 /// Runs `erpc v deploy`.
-pub fn deploy(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn deploy(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     match run(args, &say) {
         Ok((host, run, status)) => {

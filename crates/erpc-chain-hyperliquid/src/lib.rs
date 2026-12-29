@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 // SPDX-License-Identifier: Apache-2.0
 //! Qualified Hyperliquid supervisor identity. Child updates remain vendor managed.
+
+#![warn(unreachable_pub)]
+
 pub mod aqa;
 pub mod contract;
 pub mod validator;

@@ -33,7 +33,7 @@ use crate::node::common::{Say, confirm};
 
 /// Where a key comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Source {
+pub(crate) enum Source {
     /// Made now.
     New,
     /// An existing 1Password item.
@@ -73,7 +73,7 @@ fn is_pubkey(text: &str) -> bool {
 /// # Errors
 ///
 /// Returns a message naming the forms erpc takes.
-pub fn parse_source(text: &str) -> Result<Source, String> {
+pub(crate) fn parse_source(text: &str) -> Result<Source, String> {
     let text = text.trim();
     let path = |p: &str| KeyFilePath::new(p).map_err(|e| e.to_string());
     if text == "new" {
@@ -131,7 +131,7 @@ fn expand_home(rest: &str, home: Option<PathBuf>) -> Result<PathBuf, String> {
 
 /// What reading a remote key needs: the operator's key and agent, and the
 /// fingerprint of a machine outside the inventory.
-pub struct Reach<'a> {
+pub(crate) struct Reach<'a> {
     /// The `.pub` of the key that logs in.
     pub ssh_key: Option<&'a Path>,
     /// The agent socket.
@@ -143,7 +143,7 @@ pub struct Reach<'a> {
 }
 
 /// Where a validator's keys are kept: the vault, and whose keys they are.
-pub struct KeyVault<'a> {
+pub(crate) struct KeyVault<'a> {
     /// `op`.
     pub runner: &'a OpCli,
     /// The vault id.
@@ -156,7 +156,7 @@ pub struct KeyVault<'a> {
 
 /// A key once it is where erpc keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Obtained {
+pub(crate) struct Obtained {
     /// The public key.
     pub pubkey: String,
     /// The `op://` reference; empty for a public key alone.
@@ -179,7 +179,7 @@ impl From<StoredIdentity> for Obtained {
 ///
 /// Returns a message when the source cannot be read, its key is not a
 /// keypair, or 1Password refuses.
-pub fn obtain(
+pub(crate) fn obtain(
     source: &Source,
     role: KeyRole,
     keys: &KeyVault<'_>,
@@ -353,7 +353,7 @@ fn read_remote(
 
 /// What `erpc v keys` was asked to do.
 #[derive(Debug, Clone)]
-pub struct Args {
+pub(crate) struct Args {
     /// The network.
     pub network: String,
     /// The validator.
@@ -380,7 +380,7 @@ pub struct Args {
 ///
 /// Returns a message when a key cannot be obtained or the keys clash.
 #[allow(clippy::too_many_arguments)]
-pub fn fill(
+pub(crate) fn fill(
     mut validator: Validator,
     vote: Option<&Source>,
     authority: Option<&Source>,
@@ -424,7 +424,7 @@ fn check_distinct(v: &Validator) -> Result<(), String> {
 
 /// Runs `erpc v keys`: shows the validator's keys and fills in the vote and
 /// authority keys.
-pub fn run(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn run(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: json_out };
     match keys(args, &say) {
         Ok(v) => {

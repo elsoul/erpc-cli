@@ -24,7 +24,7 @@ use super::session;
 /// Returns [`StoreError::Unavailable`] when the chosen backend is not
 /// usable here: `op` missing for a 1Password store, or no vault chosen
 /// for it by `vault`, the configuration or `ERPC_CREDENTIAL_VAULT`.
-pub fn store_for(
+pub(crate) fn store_for(
     kind: StoreKind,
     vault: Option<&str>,
 ) -> Result<Arc<dyn erpc_auth::CredentialStore + Send + Sync>, StoreError> {

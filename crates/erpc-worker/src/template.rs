@@ -48,7 +48,7 @@ pub struct Template {
 /// The setting that holds the account's own RPC API key, in every
 /// template that reads ERPC's shared RPC: `init` names
 /// `secret put --from-account` for it.
-pub const ACCOUNT_RPC_KEY: &str = "ERPC_API_KEY";
+const ACCOUNT_RPC_KEY: &str = "ERPC_API_KEY";
 
 impl Template {
     /// The flag `erpc worker secret put` takes for `setting`, with its

@@ -25,18 +25,14 @@ pub(crate) const CAUGHT_UP_BLOCKS: u64 = 10;
 
 /// What one of these verbs is asked about.
 #[derive(Debug, Clone, Default)]
-pub struct Args {
-    /// The network.
+pub(crate) struct Args {
     pub network: String,
-    /// The node.
     pub name: String,
-    /// How to log in.
     pub login: Login,
 }
 
-/// Runs `erpc r --chain arc list`, for one network or every network with a
-/// vault.
-pub fn list(network: Option<&str>, json_out: bool) -> Outcome {
+/// Runs `erpc r --chain arc list`, for one network or every network with a vault.
+pub(crate) fn list(network: Option<&str>, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let keyless =
         match crate::account::keyless::path().and_then(|p| crate::account::keyless::load(&p)) {
@@ -544,7 +540,7 @@ fn status_json(node: &RpcNode, network: &str, s: &Status, problems: &[String]) -
 }
 
 /// Runs `erpc r --chain arc status`.
-pub fn status(args: &Args, json_out: bool) -> Outcome {
+pub(crate) fn status(args: &Args, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let result = (|| {
         let opened = open(&args.network, None, &say)?;
@@ -594,7 +590,7 @@ fn journal_output(
 }
 
 /// Runs `erpc r --chain arc logs`.
-pub fn logs(args: &Args, layer: &str, lines: u32, follow: bool, json_out: bool) -> Outcome {
+pub(crate) fn logs(args: &Args, layer: &str, lines: u32, follow: bool, json_out: bool) -> Outcome {
     let say = Say { quiet: true };
     let Some(layer) = Layer::parse(layer) else {
         return Outcome::Usage(format!(
@@ -677,7 +673,13 @@ fn started_result(
 }
 
 /// Runs `erpc r --chain arc start|stop|restart`, then reads the node's state.
-pub fn service(args: &Args, action: Action, layer: &str, yes: bool, json_out: bool) -> Outcome {
+pub(crate) fn service(
+    args: &Args,
+    action: Action,
+    layer: &str,
+    yes: bool,
+    json_out: bool,
+) -> Outcome {
     let say = Say { quiet: json_out };
     let Some(layer) = Layer::parse(layer) else {
         return Outcome::Usage(format!(
@@ -708,17 +710,12 @@ pub fn service(args: &Args, action: Action, layer: &str, yes: bool, json_out: bo
             go_ahead(yes, "nothing was changed")?;
         }
         say.line(&format!("service    {verb}…"));
-        let layer_name = match layer {
-            Layer::Execution => "execution",
-            Layer::Consensus => "consensus",
-            Layer::Both => "both",
-        };
         crate::chains::arc::authority::invoke(
             &session,
             &node,
             &opened.network,
             verb,
-            json!({"layer":layer_name}),
+            json!({"layer":match layer{Layer::Both=>"both",Layer::Execution=>"execution",Layer::Consensus=>"consensus"}}),
         )?;
         let s = read_status(&session, &node, &opened.network)?;
         Ok::<_, CliError>((node, s, opened.network.chain_id))
