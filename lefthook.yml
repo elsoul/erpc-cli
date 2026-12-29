@@ -19,6 +19,9 @@ pre-commit:
     chain-imports:
       glob: "crates/erpc/src/chains/**/*.rs"
       run: scripts/check-chain-imports.sh
+    line-budget:
+      glob: "{crates/**/*.rs,scripts/line-budget/*.tsv,scripts/check-line-budget.sh}"
+      run: scripts/check-line-budget.sh
     fmt:
       glob: "*.rs"
       run: cargo fmt --all -- --check
@@ -34,8 +37,10 @@ pre-push:
       run: scripts/check-endpoints.sh
     chain-imports:
       run: scripts/check-chain-imports.sh
+    line-budget:
+      run: scripts/check-line-budget.sh
     gate-self-tests:
-      run: scripts/tests/check-oss-hygiene.test.sh && scripts/tests/check-endpoints.test.sh && scripts/tests/check-chain-imports.test.sh && scripts/tests/build-manifest.test.sh && scripts/tests/release-wiring.test.sh && scripts/tests/check-security-check-archive.test.sh && scripts/tests/release-smoke-wiring.test.sh && scripts/tests/workflow-audit.test.sh && scripts/tests/installer-deploy.test.sh && scripts/tests/self-hosted-routing.test.sh && scripts/tests/ci-result.test.sh && scripts/tests/check-lockfile-age.test.sh && scripts/tests/ansible-harnesses.test.sh && scripts/tests/windows-unzip.test.sh && scripts/tests/run-parallel-tests.test.sh
+      run: scripts/tests/check-oss-hygiene.test.sh && scripts/tests/check-endpoints.test.sh && scripts/tests/check-chain-imports.test.sh && scripts/tests/check-line-budget.test.sh && scripts/tests/build-manifest.test.sh && scripts/tests/release-wiring.test.sh && scripts/tests/check-security-check-archive.test.sh && scripts/tests/release-smoke-wiring.test.sh && scripts/tests/workflow-audit.test.sh && scripts/tests/installer-deploy.test.sh && scripts/tests/self-hosted-routing.test.sh && scripts/tests/ci-result.test.sh && scripts/tests/check-lockfile-age.test.sh && scripts/tests/ansible-harnesses.test.sh && scripts/tests/windows-unzip.test.sh && scripts/tests/run-parallel-tests.test.sh
     installer-tests:
       run: cd installer && npm test
     maintenance-tests:

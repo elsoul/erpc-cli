@@ -171,8 +171,14 @@ def wiring(ci_text, other_workflows, result_module):
     step_ifs = [l for l in b_lines if "needs.changes.outputs" in l]
     if step_ifs != [BASH32_STEP_IF]:
         found.append(f"gates-bash32 step-level changes gate is {step_ifs!r}")
-    if "/bin/bash scripts/check-oss-hygiene.sh" not in bash32 or "/bin/bash scripts/check-endpoints.sh" not in bash32:
-        found.append("gates-bash32 lost its unconditional live gate scans")
+    for live_gate in (
+        "/bin/bash scripts/check-oss-hygiene.sh",
+        "/bin/bash scripts/check-endpoints.sh",
+        "/bin/bash scripts/check-chain-imports.sh",
+        "/bin/bash scripts/check-line-budget.sh",
+    ):
+        if live_gate not in bash32:
+            found.append(f"gates-bash32 lost unconditional live scan: {live_gate}")
 
     loose = {
         job for job, body in js.items()
@@ -489,16 +495,19 @@ ok(answer(merge_repo("not-merge", write("maintenance/b.mjs"), merge=False)) == "
    "ci-changes: HEAD is not a merge commit -> run")
 ok(answer(work) == "true", "ci-changes: not a git repository -> run")
 
-# --- Live repository disjointness invariants ---
+# --- Live repository disjointness invariants (derived from scripts/ci-changes.sh) ---
 tracked = subprocess.check_output(["git", "-C", root, "ls-files"], text=True, env=CLEAN).splitlines()
+changes_text = open(changes_sh, encoding="utf-8").read()
 
-ANSIBLE_ALLOW = re.compile(
-    r"^(maintenance/|installer/|\.github/actions/(federation|maintenance)/|\.claude/|"
-    r"docs/|(README|CHANGELOG|SECURITY|CONTRIBUTING|CODE_OF_CONDUCT|GOVERNANCE)\.md$|"
-    r"crates/erpc-(core|secret|auth|api|wallet|x402|ai|skills|worker|worker-agent)/|"
-    r"crates/erpc/locales/|crates/erpc/src/(account|ai|cli|federation|gpu|rpc|runner|storage|worker)/|"
-    r"crates/erpc/src/main\.rs$)"
-)
+
+def extract_scope_regex(scope_name: str) -> re.Pattern[str]:
+    m = re.search(rf"{scope_name}\)\s+outside=[^\n]+\n\s+!/\^(\([^\n]+?\))/[ \t]*\{{", changes_text)
+    assert m, f"could not extract {scope_name} awk allowlist from scripts/ci-changes.sh"
+    raw_pat = "^" + m.group(1).replace(r"\/", "/")
+    return re.compile(raw_pat)
+
+
+ANSIBLE_ALLOW = extract_scope_regex("ansible")
 ansible_skipped_files = [f for f in tracked if ANSIBLE_ALLOW.search(f)]
 bad_py = [f for f in ansible_skipped_files if f.endswith(".py")]
 ok(not bad_py, f"live tree: no .py file sits inside ansible's skip-allowlist ({bad_py})")
@@ -510,12 +519,7 @@ for f in ansible_skipped_files:
             bad_callers.append(f)
 ok(not bad_callers, f"live tree: no .rs file in ansible's skip-allowlist invokes Python/Ansible harnesses ({bad_callers})")
 
-TEMPLATES_ALLOW = re.compile(
-    r"^(maintenance/|installer/|\.github/actions/(federation|maintenance)/|\.claude/|"
-    r"docs/|(README|CHANGELOG|SECURITY|CONTRIBUTING|CODE_OF_CONDUCT|GOVERNANCE)\.md$|"
-    r"crates/erpc-(chain|chain-[a-z0-9-]+|ops|ssh|ai|skills|api|wallet|x402|worker-agent)/|"
-    r"crates/erpc/src/(account|ai|chains|federation|gpu|node|rpc|runner|storage)/)"
-)
+TEMPLATES_ALLOW = extract_scope_regex("templates")
 worker_cargo = open(os.path.join(root, "crates/erpc-worker/Cargo.toml")).read()
 worker_deps = [
     m.group(1)

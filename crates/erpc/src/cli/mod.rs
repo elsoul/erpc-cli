@@ -18,5 +18,7 @@ pub(crate) mod long_commands;
 pub(crate) mod output;
 pub(crate) mod parse;
 pub(crate) mod prompt;
+#[cfg(test)]
+mod surface_contract;
 pub(crate) mod tui;
 pub(crate) mod ui;
