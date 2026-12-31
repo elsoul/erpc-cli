@@ -3,7 +3,9 @@
 
 use super::agent::{Agent, WaitingAgent, keep_agent, needrestart_said, remote_path, upload, value};
 use super::missing_vps::EffectiveAccess;
-use super::pipeline_finish::{finish_activated, finish_prepared, hand_over_and_activate};
+use super::pipeline_finish::{
+    ActivatedCtx, finish_activated, finish_prepared, hand_over_and_activate,
+};
 use super::pipeline_provision::{
     LineProvisionCtx, build_and_secure, confirm_server_and_starts, open_deploying_account,
     provision_lines_and_launch, sync_firewall_and_record, upload_and_install_release,
@@ -198,9 +200,7 @@ pub(super) async fn run<A: Account>(
         p.env_before,
         bought,
         &asked_lines,
-        app,
-        &m.name,
-        id,
+        (app, &m.name, id),
         &server,
         yes,
         say,
@@ -218,8 +218,7 @@ pub(super) async fn run<A: Account>(
         say,
     )?;
     let (mut synced, ssh_allow, mut env, saved) = sync_firewall_and_record(
-        &session,
-        &server,
+        (&session, &server),
         (m, path, app, at),
         (id, &env_before, agent_setup.controller, p.is_federation),
         &kept,
@@ -268,7 +267,13 @@ pub(super) async fn run<A: Account>(
         (say, lang, &scope),
         (m, app, id, release.as_str(), new_env),
         (&session, &server, &synced, &ssh_allow),
-        (&agent, &agent_setup, restarted, answer, built.release),
+        ActivatedCtx {
+            agent: &agent,
+            agent_setup: &agent_setup,
+            restarted,
+            answer,
+            release_rec: built.release,
+        },
         (&env, &kept, &forgotten, udp_state),
         (&mut account, shipped, saved),
     )

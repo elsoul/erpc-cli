@@ -6,7 +6,7 @@ use super::delete_guards::{
 };
 use super::delete_prompts::{
     PinLeft, agreed, ended_pins, failure_details, forget_prompt, ids, json_fields,
-    server_left_running, unreached, unreached_hint, what_was_released, with_pin_left,
+    server_left_running, unreached_hint, what_was_released, with_pin_left,
 };
 use super::host_sharing::{app_dir, listed_on_this_machine, must_keep, say_still_charged};
 use super::release_exec::{Again, backup_forgotten, left_over, partly_released, release};
@@ -31,22 +31,19 @@ pub(crate) struct DeleteAsk {
     pub(crate) yes: bool,
 }
 
-fn remove_worker_on_host(
-    app: &App,
+pub(super) fn remove_worker_on_host_with(
     env: &Env,
     id: &UnitId,
     ask: &DeleteAsk,
     forgotten: &[Line],
     scope: &str,
     say: &Say,
+    remove_remote: impl FnOnce() -> Result<Value, CliError>,
 ) -> Result<Removal, CliError> {
     match &env.host {
         None => Ok(Removal::NoHost),
         Some(_) if ask.forget => Ok(Removal::Skipped),
-        Some(_) => match target(app, env)
-            .and_then(|t| open(&t))
-            .and_then(|s| ctl_ok(&s, id, Verb::Remove, None))
-        {
+        Some(_) => match remove_remote() {
             Ok(answer) => {
                 if let Some(error) = answer["waf_error"].as_str() {
                     let unit = erpc_worker::server::waf_unit_name(id.as_str());
@@ -68,10 +65,10 @@ fn remove_worker_on_host(
                     hint = unreached_hint(env, forgotten, scope)
                 );
                 let hint = match e.hint.clone() {
-                    Some(h) => format!("{h}\n{more}"),
+                    Some(h) => format!("{h}; {more}"),
                     None => more,
                 };
-                Err(unreached(app, e.hint(hint)))
+                Err(e.hint(hint))
             }
         },
     }
@@ -163,7 +160,11 @@ pub(crate) async fn delete(json: bool, app: &App, ask: &DeleteAsk) -> Outcome {
         Ok(account) => account,
         Err(e) => return e.into(),
     };
-    let removal = match remove_worker_on_host(app, &env, &id, ask, &forgotten, &scope, &say) {
+    let removal = match remove_worker_on_host_with(&env, &id, ask, &forgotten, &scope, &say, || {
+        target(app, &env)
+            .and_then(|t| open(&t))
+            .and_then(|s| ctl_ok(&s, &id, Verb::Remove, None))
+    }) {
         Ok(r) => r,
         Err(e) => return e.into(),
     };

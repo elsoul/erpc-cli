@@ -229,7 +229,7 @@ pub(crate) use access_issue::{
 use access_issue::{json_string, status_is_locked};
 pub(crate) use delete_cmd::{DeleteAsk, delete};
 #[cfg(test)]
-use delete_cmd::{Settling, settle};
+use delete_cmd::{Settling, remove_worker_on_host_with, settle};
 #[cfg(test)]
 use delete_guards::{
     Removal, delete_prompt, refuse_delete, refuse_unconfirmed, shared_server_stop,

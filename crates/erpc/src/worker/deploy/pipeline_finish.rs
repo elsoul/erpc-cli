@@ -196,7 +196,14 @@ pub(super) fn finish_prepared<A: Account>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct ActivatedCtx<'a> {
+    pub(super) agent: &'a Agent,
+    pub(super) agent_setup: &'a AgentSetup,
+    pub(super) restarted: bool,
+    pub(super) answer: Option<Value>,
+    pub(super) release_rec: erpc_worker::release::Release,
+}
+
 pub(super) async fn finish_activated<A: Account>(
     io_ctx: (&Say, Lang, &str),
     app_ctx: (&Manifest, &App, &UnitId, &str, bool),
@@ -206,13 +213,7 @@ pub(super) async fn finish_activated<A: Account>(
         &crate::worker::firewall::Synced,
         &[std::net::IpAddr],
     ),
-    act_ctx: (
-        &Agent,
-        &AgentSetup,
-        bool,
-        Option<Value>,
-        erpc_worker::release::Release,
-    ),
+    act: ActivatedCtx<'_>,
     env_ctx: (&Env, &EnvRecord<'_>, &[Line], UdpState),
     acct_ctx: (
         &mut Option<crate::worker::deploy_account::Deploying<'_, A>>,
@@ -223,16 +224,15 @@ pub(super) async fn finish_activated<A: Account>(
     let (say, lang, scope) = io_ctx;
     let (m, app, id, rel, new_env) = app_ctx;
     let (session, server, synced, ssh_allow) = net_ctx;
-    let (agent, agent_setup, restarted, answer, release_rec) = act_ctx;
     let (env, kept, forgotten, udp_state) = env_ctx;
     let (account, shipped, saved) = acct_ctx;
     let (name, worker) = (&m.name, id.as_str());
     let release = ReleaseId::new(rel).map_err(failed)?;
-    let answer = if let Some(already_activated) = answer {
+    let answer = if let Some(already_activated) = act.answer {
         already_activated
     } else {
-        let restarted_said = |e: CliError| if restarted { agent_restarted(e) } else { e };
-        if !restarted {
+        let restarted_said = |e: CliError| if act.restarted { agent_restarted(e) } else { e };
+        if !act.restarted {
             crate::worker::remote::positions_warning(m, app, say);
         }
         say.line(&t!("worker_deploy.starting"));
@@ -284,16 +284,16 @@ pub(super) async fn finish_activated<A: Account>(
         &app.env,
     ));
     let report = json!({
-        "release": release_rec,
+        "release": act.release_rec,
         "host": server.target.host,
         "worker": id.as_str(),
         "activation": answer,
         "agent": agent_said(
-            agent,
-            &agent_setup.set_up,
-            agent_setup.agent_changed,
+            act.agent,
+            &act.agent_setup.set_up,
+            act.agent_setup.agent_changed,
             false,
-            restarted,
+            act.restarted,
         ),
         "ssh_allow": ssh_allow,
         "lines": env.lines,

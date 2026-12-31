@@ -70,7 +70,7 @@ async fn run_server(json: bool, action: ServerAction) -> Outcome {
     }
 }
 
-async fn run_secret(json: bool, action: SecretAction) -> Outcome {
+async fn run_stored_values(json: bool, action: SecretAction) -> Outcome {
     match action {
         SecretAction::Put {
             dir,
@@ -267,7 +267,7 @@ pub(crate) async fn run(json: bool, mut action: Action, asking: Asking) -> Outco
         Action::Key { action } => run_key(json, action).await,
         Action::Seal { action } => run_seal(json, action).await,
         Action::Server { action } => run_server(json, action).await,
-        Action::Secret { action } => run_secret(json, action).await,
+        Action::Secret { action } => run_stored_values(json, action).await,
         Action::Deploy(args) => {
             let (app, at, yes) = args.into_where();
             Box::pin(run_deploy(json, app, at, yes)).await

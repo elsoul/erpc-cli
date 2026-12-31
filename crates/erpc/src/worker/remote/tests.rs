@@ -2220,3 +2220,57 @@ fn what_a_release_did_is_in_the_json_done_or_not() {
     assert_eq!(fields["lines_dropped"][0], "Shreds line 100003");
     assert_eq!(fields["lines_ended"], json!([]));
 }
+
+/// When a plain `erpc worker delete` (without `--release-server` or
+/// `--forget`) cannot reach the server, it keeps `nothing_removed`, joins
+/// any prior hint with `"; "`, and carries `--forget-line` for lines
+/// already taken off the in-memory environment without re-reading disk.
+#[test]
+fn plain_delete_on_unreachable_host_keeps_nothing_removed_and_forget_line_hint() {
+    let mut own = Env {
+        resource: None,
+        ..env()
+    };
+    let forgotten =
+        crate::worker::deploy::take_lines(&mut own, &["100002".to_owned(), "100003".to_owned()])
+            .expect("lines on record");
+    assert!(own.lines.is_empty());
+    let id = UnitId::new("bot-prod").expect("valid unit id");
+    let ask = super::DeleteAsk {
+        release_server: false,
+        forget: false,
+        forget_lines: vec!["100002".to_owned(), "100003".to_owned()],
+        yes: true,
+    };
+    let say = super::Say { quiet: true };
+    let scope = " --env prod --dir app";
+
+    let timed_out =
+        super::remove_worker_on_host_with(&own, &id, &ask, &forgotten, scope, &say, || {
+            Err(super::failed(
+                "ssh: connect to host 192.0.2.48 port 22: Connection timed out",
+            ))
+        })
+        .expect_err("host unreachable");
+    assert_eq!(
+        timed_out.message,
+        "ssh: connect to host 192.0.2.48 port 22: Connection timed out"
+    );
+    let hint = timed_out.hint.unwrap_or_default();
+    assert!(hint.contains("nothing was removed"));
+    assert!(
+        hint.contains(
+            "`erpc worker delete --forget --forget-line 100002 --forget-line 100003 --env prod --dir app`"
+        )
+    );
+    assert!(!hint.contains("--release-server"));
+
+    let with_prior =
+        super::remove_worker_on_host_with(&own, &id, &ask, &forgotten[..1], scope, &say, || {
+            Err(super::failed("key rejected").hint("check your SSH key"))
+        })
+        .expect_err("host rejected");
+    let joined = with_prior.hint.unwrap_or_default();
+    assert!(joined.starts_with("check your SSH key; "));
+    assert!(joined.contains("--forget-line 100002"));
+}

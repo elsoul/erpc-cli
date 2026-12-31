@@ -329,12 +329,8 @@ async fn api_and_trades_go_to_the_account_for_an_environment_kept_there() {
             pick: never,
         };
         let e = error(super::run(true, action, asking).await);
-        assert_eq!(e.code, super::Code::NotSignedIn, "{line}: {}", e.message);
-        assert!(
-            !e.message.contains("does not work"),
-            "{line}: {}",
-            e.message
-        );
+        assert_eq!(e.code, super::Code::NotSignedIn, "{line}");
+        assert!(!e.message.contains("does not work"), "{line}");
     }
     let action = worker_action(&format!("erpc worker rollback --yes --dir {dir}"));
     let asking = super::Asking {
@@ -342,13 +338,9 @@ async fn api_and_trades_go_to_the_account_for_an_environment_kept_there() {
         pick: never,
     };
     let e = error(super::run(true, action, asking).await);
-    assert!(
-        e.message.contains("does not work on such an environment"),
-        "{}",
-        e.message
-    );
+    assert!(e.message.contains("does not work on such an environment"));
     let hint = e.hint.unwrap_or_default();
-    assert!(hint.contains("`api`, `trades`"), "{hint}");
+    assert!(hint.contains("`api`, `trades`"));
 }
 
 /// Apps for the picker's tests: two with a name, one whose directory
@@ -1897,10 +1889,10 @@ async fn an_environment_kept_in_the_account_takes_the_accounts_firewall_path() {
         pins,
     )
     .await;
-    assert!(
-        matches!(&said, Outcome::Error(e) if e.code == crate::cli::error::Code::NeedsTerminal),
-        "{said:?}"
-    );
+    assert!(matches!(
+        &said,
+        Outcome::Error(e) if e.code == crate::cli::error::Code::NeedsTerminal
+    ));
     assert!(fake.log.borrow().is_empty());
     // Kept in erpc.toml (none here): erpc.toml's path, which finds no
     // erpc.toml.
@@ -1912,10 +1904,10 @@ async fn an_environment_kept_in_the_account_takes_the_accounts_firewall_path() {
         std::path::PathBuf::new(),
     )
     .await;
-    assert!(
-        !matches!(&said, Outcome::Error(e) if e.code == crate::cli::error::Code::NeedsTerminal),
-        "{said:?}"
-    );
+    assert!(!matches!(
+        &said,
+        Outcome::Error(e) if e.code == crate::cli::error::Code::NeedsTerminal
+    ));
 }
 
 #[tokio::test]
@@ -1955,9 +1947,9 @@ async fn an_environment_kept_in_erpc_toml_takes_erpc_tomls_firewall_path_for_eac
         },
     ] {
         let said = ask(verb).await;
-        assert!(
-            matches!(&said, Outcome::Error(e) if e.message.contains("has no host yet")),
-            "{said:?}"
-        );
+        assert!(matches!(
+            &said,
+            Outcome::Error(e) if e.message.contains("has no host yet")
+        ));
     }
 }

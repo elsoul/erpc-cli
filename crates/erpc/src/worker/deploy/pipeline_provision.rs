@@ -38,18 +38,16 @@ pub(super) fn open_deploying_account<'a, A: Account>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn confirm_server_and_starts(
     env_before: Env,
     bought: bool,
     asked_lines: &[(LineKind, Option<&str>)],
-    app: &App,
-    app_name: &str,
-    id: &UnitId,
+    unit_ctx: (&App, &str, &UnitId),
     server: &Waiting,
     yes: bool,
     say: &Say,
 ) -> Result<Env, CliError> {
+    let (app, app_name, id) = unit_ctx;
     let env_before = if bought {
         let mut env = env_before;
         env.starting.remove(&StartOf::Server);
@@ -110,10 +108,8 @@ pub(super) async fn build_and_secure(
     Ok((built, server, release, agent, env_before))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn sync_firewall_and_record<A: Account>(
-    session: &Session,
-    server: &Server,
+    net_ctx: (&Session, &Server),
     app_ctx: (&Manifest, &Path, &App, &Where),
     fw_ctx: (&UnitId, &Env, Option<std::net::IpAddr>, bool),
     kept: &EnvRecord<'_>,
@@ -129,6 +125,7 @@ pub(super) async fn sync_firewall_and_record<A: Account>(
     ),
     CliError,
 > {
+    let (session, server) = net_ctx;
     let (m, path, app, at) = app_ctx;
     let (id, env_before, controller, is_federation) = fw_ctx;
     let ask = crate::worker::firewall::Ask {
