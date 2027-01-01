@@ -234,6 +234,7 @@ impl Drop for Held {
 mod setup;
 
 pub(crate) use setup::run;
+#[cfg(test)]
 use setup::write_line;
 
 #[cfg(test)]

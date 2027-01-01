@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{FREE_DISKS_SCRIPT, PING_PREFIX, RESULT_MARKER, RemoteCommand, RemotePath};
+use super::{
+    FREE_DISKS_SCRIPT, PING_PREFIX, PingTargets, RESULT_MARKER, RemoteCommand, RemotePath, RunId,
+    RunPrepare, RunStart,
+};
 
 impl RemoteCommand {
     /// The line the node's shell runs.
@@ -16,47 +19,10 @@ impl RemoteCommand {
             Self::OsRelease => "cat /etc/os-release".to_owned(),
             Self::WriteFile(path) => write_file(path),
             Self::Sha256(path) => format!("sha256sum -- '{}'", path.as_str()),
-            Self::PrepareRun(prepared) => format!(
-                "sudo -n /usr/bin/python3 -I - seal '{}' '{}' \
-                 \"$(id -u)\" \"$(id -g)\" '{}' '{}'",
-                prepared.start.run.dir(),
-                prepared.start.sha256,
-                prepared.runner,
-                prepared.helper,
-            ),
-            Self::StartRun(start) => {
-                let dir = start.run.dir();
-                let id = start.run.as_str();
-                format!(
-                    "sudo -n systemd-run --quiet --collect --unit='erpc-{id}' \
-                     --uid=\"$(id -u)\" --gid=\"$(id -g)\" \
-                     --setenv=HOME=\"$HOME\" --setenv=USER=\"$(id -un)\" \
-                     --property=WorkingDirectory='{dir}' \
-                     --property=StandardOutput='append:{dir}/log' --property=StandardError='append:{dir}/log' \
-                     /bin/bash '{dir}/node-run.sh' '{dir}' '{sha}' '{play}'",
-                    sha = start.sha256,
-                    play = start.play,
-                )
-            }
-            Self::Ping(targets) => {
-                let hosts: Vec<String> = targets.0.iter().map(|h| format!("'{h}'")).collect();
-                format!(
-                    "for h in {}; do printf '{PING_PREFIX} %s ' \"$h\"; \
-                     ping -n -c 3 -W 2 -q -- \"$h\" 2>/dev/null | tail -n 1; echo; done; true",
-                    hosts.join(" ")
-                )
-            }
-            Self::FollowRun(run) => {
-                let dir = run.dir();
-                let id = run.as_str();
-                format!(
-                    "d='{dir}'; u='erpc-{id}'; i=0; \
-                     until [ -e \"$d/log\" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i+1)); done; \
-                     ( while [ ! -e \"$d/result.json\" ] && systemctl is-active --quiet \"$u\"; do sleep 1; done ) & w=$!; \
-                     tail -n +1 -F --pid=\"$w\" \"$d/log\" 2>/dev/null; \
-                     echo '{RESULT_MARKER}'; cat \"$d/result.json\" 2>/dev/null; true"
-                )
-            }
+            Self::PrepareRun(prepared) => prepare_run(prepared),
+            Self::StartRun(start) => start_run(start),
+            Self::Ping(targets) => ping(targets),
+            Self::FollowRun(run) => follow_run(run),
             Self::Remove(path) => format!("rm -f -- '{}'", path.as_str()),
             Self::FreeDisks => FREE_DISKS_SCRIPT.to_owned(),
             Self::ReadKeyFile(path) => format!("cat -- '{}'", path.as_str()),
@@ -84,7 +50,49 @@ impl RemoteCommand {
             #[cfg(feature = "node-check-pilot")]
             Self::NodeSecurityPosture => "/usr/bin/python3 -I -".to_owned(),
             Self::VpsController => "printf 'controller=%s\\n' \"${SSH_CLIENT%% *}\"".to_owned(),
-            _ => self.backend_line(),
+            Self::NearControl { .. }
+            | Self::NearLogs { .. }
+            | Self::NearFirewallConfirm { .. }
+            | Self::BscControl(_)
+            | Self::BscLogs { .. }
+            | Self::BscFirewallConfirm { .. }
+            | Self::NitroControl
+            | Self::NitroValidatorControl
+            | Self::NitroValidatorResult(_)
+            | Self::NitroValidatorStage { .. }
+            | Self::RobinhoodValidatorControl { .. }
+            | Self::RobinhoodValidatorResult(_)
+            | Self::RobinhoodValidatorStage { .. }
+            | Self::RobinhoodAdmissionResult(_)
+            | Self::NitroLogs { .. }
+            | Self::NitroFirewallConfirm { .. }
+            | Self::EthValidatorControl
+            | Self::EthValidatorLogs { .. }
+            | Self::AvaxStatus
+            | Self::AvaxCheckContract { .. }
+            | Self::AvaxService { .. }
+            | Self::AvaxLogs { .. }
+            | Self::AvaxIdentity { .. }
+            | Self::AvaxFirewallConfirm { .. }
+            | Self::Sui(_)
+            | Self::Tron(_)
+            | Self::SolanaNative(_)
+            | Self::Monad(_)
+            | Self::Hyperliquid(_)
+            | Self::HyperliquidAqa(_)
+            | Self::BitcoinControl { .. }
+            | Self::BitcoinLogs { .. }
+            | Self::Rollup(_)
+            | Self::Worker(_)
+            | Self::EthFacts
+            | Self::EthStatus
+            | Self::EthAuthority
+            | Self::EthLogs { .. }
+            | Self::SolanaRpcStatus
+            | Self::SolanaRpcService { .. }
+            | Self::SolanaRpcLogs { .. }
+            | Self::SolanaRpcFirewallConfirm { .. }
+            | Self::ValidatorStatus { .. } => self.backend_line(),
         }
     }
 
@@ -229,6 +237,53 @@ pub(super) fn write_file(path: &RemotePath) -> String {
     format!(
         "sudo -n /usr/bin/python3 -I -c '{program}' '{}' \"$(id -u)\" \"$(id -g)\"",
         path.as_str(),
+    )
+}
+
+fn prepare_run(prepared: &RunPrepare) -> String {
+    format!(
+        "sudo -n /usr/bin/python3 -I - seal '{}' '{}' \
+         \"$(id -u)\" \"$(id -g)\" '{}' '{}'",
+        prepared.start.run.dir(),
+        prepared.start.sha256,
+        prepared.runner,
+        prepared.helper,
+    )
+}
+
+fn start_run(start: &RunStart) -> String {
+    let dir = start.run.dir();
+    let id = start.run.as_str();
+    format!(
+        "sudo -n systemd-run --quiet --collect --unit='erpc-{id}' \
+         --uid=\"$(id -u)\" --gid=\"$(id -g)\" \
+         --setenv=HOME=\"$HOME\" --setenv=USER=\"$(id -un)\" \
+         --property=WorkingDirectory='{dir}' \
+         --property=StandardOutput='append:{dir}/log' --property=StandardError='append:{dir}/log' \
+         /bin/bash '{dir}/node-run.sh' '{dir}' '{sha}' '{play}'",
+        sha = start.sha256,
+        play = start.play,
+    )
+}
+
+fn ping(targets: &PingTargets) -> String {
+    let hosts: Vec<String> = targets.0.iter().map(|h| format!("'{h}'")).collect();
+    format!(
+        "for h in {}; do printf '{PING_PREFIX} %s ' \"$h\"; \
+         ping -n -c 3 -W 2 -q -- \"$h\" 2>/dev/null | tail -n 1; echo; done; true",
+        hosts.join(" ")
+    )
+}
+
+fn follow_run(run: &RunId) -> String {
+    let dir = run.dir();
+    let id = run.as_str();
+    format!(
+        "d='{dir}'; u='erpc-{id}'; i=0; \
+         until [ -e \"$d/log\" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i+1)); done; \
+         ( while [ ! -e \"$d/result.json\" ] && systemctl is-active --quiet \"$u\"; do sleep 1; done ) & w=$!; \
+         tail -n +1 -F --pid=\"$w\" \"$d/log\" 2>/dev/null; \
+         echo '{RESULT_MARKER}'; cat \"$d/result.json\" 2>/dev/null; true"
     )
 }
 

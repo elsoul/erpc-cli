@@ -234,10 +234,9 @@ use operations::{Asked, Host, copy_tree, prune, setup};
 pub(crate) use operations::{INSTALLED, runs_installed, systemctl};
 #[cfg(test)]
 use setup::healthy;
+#[cfg(test)]
 pub(crate) use setup::kept_running;
-use setup::{
-    activate, checked, port_clash, release_ids, releases, restart, rollback, wanted_running,
-};
+use setup::{activate, checked, port_clash, release_ids, releases, rollback, wanted_running};
 
 #[cfg(test)]
 mod tests {

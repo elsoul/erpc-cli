@@ -240,12 +240,13 @@ mod operations;
 mod runtime;
 mod setup;
 
-use lifecycle::{Guard, pass};
+use lifecycle::pass;
 #[cfg(test)]
 use operations::relay;
-use operations::{Failure, forward, named_by_connection, plain, upstream_headers};
-use runtime::{ClientWire, stalled};
-use setup::{BodyTime, Judged, linger, serve, stamp};
+use operations::{Failure, forward, named_by_connection, upstream_headers};
+use runtime::ClientWire;
+pub(super) use setup::serve;
+use setup::{BodyTime, Judged, linger, stamp};
 
 #[cfg(test)]
 mod tests {

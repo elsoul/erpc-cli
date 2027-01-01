@@ -243,10 +243,10 @@ mod operations;
 mod runtime;
 mod setup;
 
-use lifecycle::up;
 pub(crate) use lifecycle::{apply, listen_port, remove};
 pub(crate) use operations::config_on_stdin;
 use operations::{Applied, Before};
+#[cfg(test)]
 use runtime::counted;
 pub(crate) use runtime::status;
 pub(crate) use setup::Started;

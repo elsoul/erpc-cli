@@ -257,7 +257,7 @@ mod operations;
 mod setup;
 
 pub(crate) use operations::show;
-pub(crate) use setup::{Held, apply, close, confirm, hold};
+pub(crate) use setup::{apply, close, confirm, hold};
 #[cfg(test)]
 use setup::{apply_to, check, refuse_everyone, refuse_shape, within};
 

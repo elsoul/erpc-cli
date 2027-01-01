@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 // SPDX-License-Identifier: Apache-2.0
 
-use super::*;
+use super::{Value, dir, json, openings, run};
 
 /// `firewall-show`: the table in force, and the openings.
 pub(crate) fn show() -> Result<Value, String> {

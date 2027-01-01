@@ -156,7 +156,7 @@ pub(super) fn verdict(shared: &Shared, head: &Head, key: IpAddr) -> Result<(), B
 
 /// Serves one client connection until it ends: a request at a time, each
 /// read and judged afresh.
-pub(super) async fn serve(
+pub(in crate::waf) async fn serve(
     shared: Arc<Shared>,
     stream: TcpStream,
     peer: IpAddr,

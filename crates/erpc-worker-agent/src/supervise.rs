@@ -191,11 +191,9 @@ fn accept(listener: &UnixListener, tx: &Sender<Asked>) {
 mod operations;
 mod setup;
 
+use setup::answer;
 #[cfg(test)]
-use operations::probe;
-#[cfg(test)]
-use setup::refused;
-use setup::{answer, request};
+use setup::request;
 
 #[cfg(test)]
 mod tests {

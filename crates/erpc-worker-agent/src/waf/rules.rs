@@ -251,9 +251,9 @@ struct Probe {
 
 mod setup;
 
-use setup::probe;
+pub(super) use setup::Rules;
 #[cfg(test)]
-use setup::{PROBES, Rules};
+use setup::{PROBES, probe};
 
 #[cfg(test)]
 mod tests {

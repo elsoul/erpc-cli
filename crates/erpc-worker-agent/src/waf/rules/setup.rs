@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 // SPDX-License-Identifier: Apache-2.0
 
-use super::*;
+use super::{At, Block, Pattern, Probe, Reason, Target, WafConfig, hex_pair, normalise};
 
 /// What scanners ask every address on the internet for, and an app made
 /// with `erpc worker` does not serve. Compared in lower case with the
@@ -145,7 +145,7 @@ pub(super) fn probe(target: &Target<'_>) -> Option<&'static Probe> {
 /// The rules of one config that need nothing but the request's method and
 /// target.
 #[derive(Debug)]
-pub(super) struct Rules {
+pub(in crate::waf) struct Rules {
     pub(super) methods: Vec<String>,
     pub(super) allow: Vec<Pattern>,
     pub(super) deny: Vec<Pattern>,
@@ -153,7 +153,7 @@ pub(super) struct Rules {
 }
 
 impl Rules {
-    pub(super) fn new(config: &WafConfig) -> Self {
+    pub(in crate::waf) fn new(config: &WafConfig) -> Self {
         let patterns = |list: &[String]| list.iter().map(|p| Pattern::new(p)).collect();
         Self {
             methods: config.methods.clone(),
@@ -164,14 +164,14 @@ impl Rules {
     }
 
     /// The methods forwarded, as an `Allow` header lists them.
-    pub(super) fn allowed_methods(&self) -> String {
+    pub(in crate::waf) fn allowed_methods(&self) -> String {
         self.methods.join(", ")
     }
 
     /// Judges a request by its method and its target, in this order, the
     /// first rule that fails being the answer: the method, the path's
     /// normal form, `deny_paths`, `allow_paths`, the probe list.
-    pub(super) fn judge(&self, method: &str, target: &str) -> Result<(), Block> {
+    pub(in crate::waf) fn judge(&self, method: &str, target: &str) -> Result<(), Block> {
         if !self.methods.iter().any(|m| m == method) {
             return Err(Block::new(Reason::Method, 405, "the method is not listed"));
         }
