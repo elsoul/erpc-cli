@@ -252,7 +252,7 @@ mod setup;
 #[cfg(test)]
 pub(crate) use operations::report_status;
 pub(crate) use operations::run;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use setup::bundle;
 #[cfg(test)]
 use setup::emit_log;

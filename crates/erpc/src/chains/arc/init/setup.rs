@@ -71,10 +71,12 @@ pub(super) fn confirm_arc_init_plan(
     ));
     match kind.rpc_type.as_str() {
         "archive" => say.line(
-            "type       archive keeps every block, so the data only grows (both layers were              about 250 GB when Arc last measured); watch the disk with `status`",
+            "type       archive keeps every block, so the data only grows (both layers were \
+             about 250 GB when Arc last measured); watch the disk with `status`",
         ),
         "provider" => say.line(&format!(
-            "type       provider: peers with {} execution and {} consensus peers from onboarding;              30303 opens to all, 27000 to the sentries",
+            "type       provider: peers with {} execution and {} consensus peers from onboarding; \
+             30303 opens to all, 27000 to the sentries",
             kind.trusted_peers.len(),
             kind.sentry_peers.len()
         )),

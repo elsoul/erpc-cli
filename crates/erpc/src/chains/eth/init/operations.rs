@@ -132,7 +132,8 @@ pub(super) async fn init(args: &Args, say: &Say) -> Result<Done, CliError> {
     ));
     if kind == RpcType::Archive {
         say.line(
-            "type       archive keeps every block and serves debug and trace: about 3 TB on disk              today, growing; keep --rpc-allow to your own proxies",
+            "type       archive keeps every block and serves debug and trace: about 3 TB on disk \
+             today, growing; keep --rpc-allow to your own proxies",
         );
     }
     if let Some(warning) = crate::node::host::lockout_warning(&management, &facts.controller) {

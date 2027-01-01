@@ -255,7 +255,7 @@ use operations::emit_log;
 #[cfg(test)]
 pub(crate) use operations::report_status;
 pub(crate) use operations::run;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use setup::add_templates;
 use setup::{authenticated, change, find, init, open, readiness};
 

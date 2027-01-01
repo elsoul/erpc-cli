@@ -239,7 +239,9 @@ pub(crate) use operations::run;
 #[cfg(test)]
 use operations::{deployment_order, desired_phase};
 #[cfg(test)]
-use setup::{custody_stage, provider_stage_request};
+use setup::custody_stage;
+#[cfg(all(test, unix))]
+use setup::provider_stage_request;
 use setup::{host_check, initialize, management, stage_upstreams, stage_wallet};
 
 #[cfg(test)]
