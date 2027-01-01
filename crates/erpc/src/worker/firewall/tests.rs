@@ -2621,10 +2621,10 @@ async fn the_dispatch_asks_as_go_ahead_does_and_lists_through_the_account() {
     let clean = held_of(PORT_WAF, &record_with(&["198.51.100.7/32"], &[]));
     let ask = super::FirewallAsk::Sync { yes: false };
     let said = super::account(false, &bot(), ask, (&fake, &clean), pins.clone(), never).await;
-    assert!(
-        matches!(&said, crate::account::commands::Outcome::Error(e) if e.code == Code::NeedsTerminal),
-        "{said:?}"
-    );
+    assert!(matches!(
+        &said,
+        crate::account::commands::Outcome::Error(e) if e.code == Code::NeedsTerminal
+    ));
     let ask = super::FirewallAsk::Change {
         to: Port::App,
         addresses: strings(&["198.51.100.20"]),
@@ -2632,10 +2632,10 @@ async fn the_dispatch_asks_as_go_ahead_does_and_lists_through_the_account() {
         yes: false,
     };
     let said = super::account(false, &bot(), ask, (&fake, &clean), pins.clone(), never).await;
-    assert!(
-        matches!(&said, crate::account::commands::Outcome::Error(e) if e.code == Code::NeedsTerminal),
-        "{said:?}"
-    );
+    assert!(matches!(
+        &said,
+        crate::account::commands::Outcome::Error(e) if e.code == Code::NeedsTerminal
+    ));
     assert!(fake.log.borrow().is_empty());
     // `list` reads the account's lists, and says what stops them.
     let on_server = on(&held);
@@ -2652,11 +2652,8 @@ async fn the_dispatch_asks_as_go_ahead_does_and_lists_through_the_account() {
     let crate::account::commands::Outcome::Done(text) = said else {
         panic!("unexpected list outcome");
     };
-    assert!(
-        text.contains("warning:") && text.contains("10.0.0.2/24"),
-        "{text}"
-    );
-    assert!(text.contains("has not put"), "{text}");
+    assert!(text.contains("warning:") && text.contains("10.0.0.2/24"));
+    assert!(text.contains("has not put"));
     let listed = super::list_json((&held.manifest, &bot(), &held, &pins), &Value::Null);
     assert_eq!(listed["account"]["app_allow"], json!(["10.0.0.2/24"]));
     assert_eq!(listed["unread"]["app_allow"], json!(["10.0.0.2/24"]));
@@ -3133,12 +3130,8 @@ fn nothing_to_change_answers_with_the_accounts_lists_as_it_keeps_them() {
     ) else {
         panic!("JSON");
     };
-    assert_eq!(
-        body["account"]["app_allow"],
-        json!(["2001:DB8::1/128"]),
-        "{body}"
-    );
-    assert!(body.get("erpc_toml").is_none(), "{body}");
+    assert_eq!(body["account"]["app_allow"], json!(["2001:DB8::1/128"]));
+    assert!(body.get("erpc_toml").is_none());
 }
 
 #[tokio::test]

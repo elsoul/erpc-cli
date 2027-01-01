@@ -49,8 +49,8 @@ fn app() -> App {
 #[test]
 fn a_pin_is_kept_per_account_app_and_environment_and_names_no_account() {
     let key = pin_key("user-100001", "bot", "prod");
-    assert!(key.ends_with("/bot/prod"), "{key}");
-    assert!(!key.contains("100001"), "{key}");
+    assert!(key.ends_with("/bot/prod"));
+    assert!(!key.contains("100001"));
     assert_eq!(key, pin_key("user-100001", "bot", "prod"));
     assert_ne!(key, pin_key("user-200002", "bot", "prod"));
     assert_ne!(key, pin_key("user-100001", "bot", "staging"));

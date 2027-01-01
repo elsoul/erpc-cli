@@ -170,7 +170,7 @@ fn no_line_of_a_value_reaches_erpc_toml_as_a_name() {
         "LOST",
         "never closed",
     ] {
-        assert!(!text.contains(line), "{line} reached erpc.toml:\n{text}");
+        assert!(!text.contains(line), "{line} reached erpc.toml");
     }
     let m = Manifest::parse(&text).expect("a manifest check accepts");
     assert_eq!(m.vars.len(), 1, "{:?}", m.vars);
@@ -477,11 +477,8 @@ fn a_setting_a_service_provides_is_left_out_of_vars() {
     );
     assert!(found.secrets.is_empty() && found.unset.is_empty());
     let text = manifest_text(&found, Chain::Solana);
-    assert!(!text.contains("devpass"), "{text}");
-    assert!(
-        text.contains("#   DATABASE_URL: set by the postgres service above"),
-        "{text}"
-    );
+    assert!(!text.contains("devpass"));
+    assert!(text.contains("#   DATABASE_URL: set by the postgres service above"));
     let m = Manifest::parse(&text).expect("a manifest check accepts");
     assert!(m.services.postgres);
     assert!(!m.vars.contains_key("DATABASE_URL"), "{:?}", m.vars);
@@ -903,7 +900,7 @@ fn what_import_does_not_read_is_said_and_nothing_of_it_is_taken() {
     assert_eq!(found.port, None);
     assert!(found.services.is_empty() && !found.docker);
     let text = manifest_text(&found, Chain::Solana);
-    assert!(!text.contains("ELSEWHERE"), "{text}");
+    assert!(!text.contains("ELSEWHERE"));
     // Each is said, by its own name.
     let said = crate::cli::i18n::speaking(erpc_core::i18n::Lang::En, || {
         super::report(&found, dir.path(), None, &[], "").text()
@@ -986,7 +983,7 @@ fn an_example_that_is_a_link_copies_nothing_of_what_it_leads_to() {
         );
         let text = manifest_text(&found, Chain::Solana);
         for value in ["tokyo", "feed.internal", "= \"7\""] {
-            assert!(!text.contains(value), "{example}: {value} in\n{text}");
+            assert!(!text.contains(value), "{example}: {value}");
         }
     }
 }
@@ -1013,10 +1010,7 @@ fn an_example_that_is_env_itself_gives_names_only() {
     assert!(found.unread.is_empty(), "{:?}", found.unread);
     assert_eq!(found.names_only, [".env.example"]);
     let text = manifest_text(&found, Chain::Solana);
-    assert!(
-        !text.contains("tokyo") && !text.contains("= \"7\""),
-        "{text}"
-    );
+    assert!(!text.contains("tokyo") && !text.contains("= \"7\""));
     // Said, and there for a script.
     let said = crate::cli::i18n::speaking(erpc_core::i18n::Lang::En, || {
         super::report(&found, root, None, &[], "").text()
@@ -1084,7 +1078,7 @@ fn an_example_that_is_one_file_with_another_name_gives_names_only() {
             "case {case}"
         );
         let text = manifest_text(&found, Chain::Solana);
-        assert!(!text.contains("tokyo"), "case {case}:\n{text}");
+        assert!(!text.contains("tokyo"), "case {case}");
     }
     // One example as a link to another is no private file's doing:
     // the link is not read, and the file it leads to is copied.
@@ -1217,7 +1211,7 @@ fn a_line_that_names_no_setting_is_counted_and_never_shown() {
             "Mixed_Case",
             "sslmode",
         ] {
-            assert!(!out.contains(marker), "{marker} in:\n{out}");
+            assert!(!out.contains(marker), "{marker}");
         }
     }
     assert!(
@@ -1445,7 +1439,7 @@ fn a_setting_taken_for_a_secret_is_named_in_erpc_toml() {
     for item_name in &found.secrets {
         assert!(text.contains(&format!("\n#   {item_name}\n")));
     }
-    assert!(text.contains("# Taken for secrets"), "{text}");
+    assert!(text.contains("# Taken for secrets"));
     // Comments only: the file reads as it did.
     let m = Manifest::parse(&text).expect("valid");
     assert!(m.secrets.is_empty());
@@ -1512,7 +1506,7 @@ fn what_is_not_a_port_is_skipped_and_said_plainly() {
         super::report(&found, dir.path(), None, &[], "").text()
     });
     for out in [&text, &said] {
-        assert!(!out.contains("not-a-port-at-all"), "{out}");
+        assert!(!out.contains("not-a-port-at-all"));
     }
     assert!(
         said.contains(".env gives SERVER_PORT something that is not a port from 1 to 65535"),
@@ -1600,10 +1594,7 @@ fn a_setting_is_reported_from_the_file_that_names_it() {
         .find("# Named only where erpc reads no values")
         .expect("said");
     let at = |name: &str| text.find(&format!("# {name} = \"\"")).expect("named");
-    assert!(
-        example < at("RPC_URL") && at("CLUSTER") < env && env < at("REGION"),
-        "{text}"
-    );
+    assert!(example < at("RPC_URL") && at("CLUSTER") < env && env < at("REGION"));
     let json = super::as_json(&found, dir.path(), dir.path(), true, &[]);
     assert_eq!(
         json["unset"],
