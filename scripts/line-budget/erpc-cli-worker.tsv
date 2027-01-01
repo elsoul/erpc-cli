@@ -1,17 +1,4 @@
 # SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 # SPDX-License-Identifier: Apache-2.0
 # path	kind	max_prod_lines	max_too_many_lines_allows
-crates/erpc/src/worker/backup.rs	ratchet	1039	1
-crates/erpc/src/worker/build.rs	ratchet	886	0
-crates/erpc/src/worker/delete_account.rs	ratchet	1105	0
-crates/erpc/src/worker/first_deploy.rs	ratchet	1049	0
-crates/erpc/src/worker/first_login.rs	ratchet	510	0
-crates/erpc/src/worker/keys.rs	ratchet	1271	1
-crates/erpc/src/worker/keystore.rs	ratchet	589	0
-crates/erpc/src/worker/move_account.rs	ratchet	1112	0
-crates/erpc/src/worker/run.rs	ratchet	671	0
-crates/erpc/src/worker/seal.rs	ratchet	564	0
-crates/erpc/src/worker/seal_keys.rs	ratchet	1264	0
 crates/erpc/src/worker/secrets.rs	ratchet	878	0
-crates/erpc/src/worker/server_end.rs	ratchet	768	0
-crates/erpc/src/worker/waf.rs	ratchet	636	0

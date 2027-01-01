@@ -840,6 +840,108 @@ const CLI_NAMED_SOURCES: &[(&str, &str)] = &[
         "worker/server/start_flow.rs",
         include_str!("server/start_flow.rs"),
     ),
+    (
+        "worker/backup/off_status.rs",
+        include_str!("backup/off_status.rs"),
+    ),
+    ("worker/backup/on_cmd.rs", include_str!("backup/on_cmd.rs")),
+    (
+        "worker/backup/revocation.rs",
+        include_str!("backup/revocation.rs"),
+    ),
+    (
+        "worker/build/cargo_probe.rs",
+        include_str!("build/cargo_probe.rs"),
+    ),
+    (
+        "worker/build/prebuilt.rs",
+        include_str!("build/prebuilt.rs"),
+    ),
+    (
+        "worker/delete_account/agreed.rs",
+        include_str!("delete_account/agreed.rs"),
+    ),
+    (
+        "worker/delete_account/end_kept.rs",
+        include_str!("delete_account/end_kept.rs"),
+    ),
+    (
+        "worker/delete_account/run_flow.rs",
+        include_str!("delete_account/run_flow.rs"),
+    ),
+    (
+        "worker/first_deploy/owing_step.rs",
+        include_str!("first_deploy/owing_step.rs"),
+    ),
+    (
+        "worker/first_deploy/server_step.rs",
+        include_str!("first_deploy/server_step.rs"),
+    ),
+    (
+        "worker/first_deploy/sizing.rs",
+        include_str!("first_deploy/sizing.rs"),
+    ),
+    (
+        "worker/first_login/wait_write.rs",
+        include_str!("first_login/wait_write.rs"),
+    ),
+    (
+        "worker/keys/balance_rpc.rs",
+        include_str!("keys/balance_rpc.rs"),
+    ),
+    ("worker/keys/list_rm.rs", include_str!("keys/list_rm.rs")),
+    ("worker/keys/put_ops.rs", include_str!("keys/put_ops.rs")),
+    ("worker/keys/send_cmd.rs", include_str!("keys/send_cmd.rs")),
+    (
+        "worker/keystore/commands.rs",
+        include_str!("keystore/commands.rs"),
+    ),
+    (
+        "worker/move_account/adopt_ops.rs",
+        include_str!("move_account/adopt_ops.rs"),
+    ),
+    (
+        "worker/move_account/pricing.rs",
+        include_str!("move_account/pricing.rs"),
+    ),
+    (
+        "worker/move_account/run_flow.rs",
+        include_str!("move_account/run_flow.rs"),
+    ),
+    (
+        "worker/run/check_stop.rs",
+        include_str!("run/check_stop.rs"),
+    ),
+    (
+        "worker/run/spawn_watch.rs",
+        include_str!("run/spawn_watch.rs"),
+    ),
+    ("worker/seal/open_ops.rs", include_str!("seal/open_ops.rs")),
+    (
+        "worker/seal_keys/commands.rs",
+        include_str!("seal_keys/commands.rs"),
+    ),
+    (
+        "worker/seal_keys/list_ops.rs",
+        include_str!("seal_keys/list_ops.rs"),
+    ),
+    (
+        "worker/seal_keys/show_ops.rs",
+        include_str!("seal_keys/show_ops.rs"),
+    ),
+    (
+        "worker/seal_keys/trust_revoke.rs",
+        include_str!("seal_keys/trust_revoke.rs"),
+    ),
+    (
+        "worker/server_end/end_clear.rs",
+        include_str!("server_end/end_clear.rs"),
+    ),
+    (
+        "worker/server_end/run_flow.rs",
+        include_str!("server_end/run_flow.rs"),
+    ),
+    ("worker/waf/settle.rs", include_str!("waf/settle.rs")),
     ("node/common.rs", include_str!("../node/common.rs")),
 ];
 
@@ -1099,6 +1201,20 @@ fn every_worker_source_is_scanned() {
         "worker/elf.rs",
         "worker/udp_line_tests.rs",
         "worker/user_api_stub.rs",
+        "worker/build/tests.rs",
+        "worker/delete_account/tests.rs",
+        "worker/first_deploy/tests.rs",
+        "worker/first_login/tests.rs",
+        "worker/keys/send_tests.rs",
+        "worker/keys/tests.rs",
+        "worker/keystore/fake.rs",
+        "worker/keystore/tests.rs",
+        "worker/move_account/tests.rs",
+        "worker/run/tests.rs",
+        "worker/seal/tests.rs",
+        "worker/seal_keys/tests.rs",
+        "worker/server_end/tests.rs",
+        "worker/waf/tests.rs",
         "worker/account/stand_in.rs",
         "worker/account/tests.rs",
         "worker/deploy_account/tests.rs",
