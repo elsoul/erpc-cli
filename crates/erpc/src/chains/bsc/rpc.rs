@@ -4,18 +4,27 @@
 //! Dedicated BSC RPC nodes with fixed network/retention and official snapshot bootstrap.
 
 use crate::chains::bsc::owned::{self, Node};
+
 use crate::{
     account::commands::Outcome,
     node::common::{self, Say},
     node::host::Facts,
 };
+
 use clap::ArgMatches;
+
 use erpc_auth::store::one_password::OpCli;
+
 use erpc_chain::inventory::{Store, bsc::BscRpc};
+
 use erpc_chain_bsc::Network;
+
 use erpc_ops::bundle::{Built, Bundle};
+
 use erpc_ssh::{RemoteCommand, Session, Target};
+
 use serde_json::{Value, json};
+
 use sha2::{Digest, Sha256};
 
 fn one<'a>(args: &'a ArgMatches, name: &str) -> Option<&'a str> {
@@ -24,6 +33,7 @@ fn one<'a>(args: &'a ArgMatches, name: &str) -> Option<&'a str> {
         .flatten()
         .map(String::as_str)
 }
+
 fn yes(args: &ArgMatches) -> bool {
     args.try_get_one::<bool>("yes")
         .ok()
@@ -31,6 +41,7 @@ fn yes(args: &ArgMatches) -> bool {
         .copied()
         .unwrap_or(false)
 }
+
 fn owner(node: &Node) -> Result<&str, String> {
     node.id
         .as_deref()
@@ -43,6 +54,7 @@ fn owner(node: &Node) -> Result<&str, String> {
         })
         .ok_or_else(|| "invalid BSC inventory owner".into())
 }
+
 pub(crate) fn request(node: &Node, network: Network, action: &str) -> Result<Value, String> {
     let qualified = network.qualify(&node.version)?;
     if Some(node.commit.as_str()) != qualified["commit"].as_str()
@@ -65,6 +77,7 @@ pub(crate) fn control(
 ) -> Result<Value, String> {
     control_request(session, &request(node, network, action)?)
 }
+
 pub(crate) fn control_request(session: &Session, request: &Value) -> Result<Value, String> {
     let body = request.to_string();
     let output = session
@@ -75,6 +88,7 @@ pub(crate) fn control_request(session: &Session, request: &Value) -> Result<Valu
         .map_err(|e| e.to_string())?;
     serde_json::from_slice(&output.stdout).map_err(|_| "invalid BSC controller response".into())
 }
+
 fn target(node: &Node, args: &ArgMatches) -> Result<Target, String> {
     crate::node::host::target(
         crate::node::host::Endpoint {
@@ -86,6 +100,7 @@ fn target(node: &Node, args: &ArgMatches) -> Result<Target, String> {
         &crate::node::host::Login::from_args(args),
     )
 }
+
 fn host_check(facts: &Facts, validator: bool, network: Network) -> Result<&'static str, String> {
     let ubuntu = facts
         .os
@@ -118,6 +133,7 @@ fn host_check(facts: &Facts, validator: bool, network: Network) -> Result<&'stat
         _ => Err("BSC binaries support Linux x86-64 or ARM64".into()),
     }
 }
+
 fn open(network: Network, args: &ArgMatches) -> Result<(Store<OpCli>, String), String> {
     let vault = common::vault_for(
         network.name(),
@@ -129,6 +145,7 @@ fn open(network: Network, args: &ArgMatches) -> Result<(Store<OpCli>, String), S
         vault,
     ))
 }
+
 fn find(store: &Store<OpCli>, args: &ArgMatches, validator: bool) -> Result<Node, String> {
     let name = one(args, "name").ok_or("BSC operation requires --name")?;
     owned::list(store, validator)
@@ -137,6 +154,7 @@ fn find(store: &Store<OpCli>, args: &ArgMatches, validator: bool) -> Result<Node
         .find(|n| n.name == name)
         .ok_or_else(|| "BSC node is not initialized in this network".into())
 }
+
 fn management(args: &ArgMatches, old: &[String]) -> Result<Vec<String>, String> {
     let values = args
         .try_get_many::<String>("management-allow")
@@ -145,6 +163,7 @@ fn management(args: &ArgMatches, old: &[String]) -> Result<Vec<String>, String> 
         .map_or_else(|| old.to_vec(), |v| v.cloned().collect());
     crate::node::host::allow_list("management", &values, false)
 }
+
 fn helper_sha() -> Result<String, String> {
     let mut hash = Sha256::new();
     for path in ["node/control.py", "node/bootstrap.py", "node/validator.py"] {
@@ -158,6 +177,7 @@ fn helper_sha() -> Result<String, String> {
     hash.update(erpc_chain_bsc::CATALOG_BYTES);
     Ok(base16ct::lower::encode_string(&hash.finalize()))
 }
+
 fn systemd_control() -> Result<String, String> {
     erpc_ssh::python::systemd_command(&format!(
         "/usr/local/lib/erpc/bsc/releases/{}/control.py",
@@ -214,6 +234,7 @@ fn add_templates(dir: &include_dir::Dir<'_>, bundle: &mut Bundle) -> Result<(), 
     }
     Ok(())
 }
+
 fn bundle(inventory: &str) -> Result<Built, String> {
     let mut bundle = Bundle::new();
     add_templates(&erpc_chain_bsc::TEMPLATES, &mut bundle)?;
@@ -228,355 +249,16 @@ fn bundle(inventory: &str) -> Result<Built, String> {
         .map_err(|e| e.to_string())?;
     bundle.finish().map_err(|e| e.to_string())
 }
-fn play(
-    session: &Session,
-    target: &Target,
-    inventory: &str,
-    play: &str,
-    say: &Say,
-) -> Result<String, String> {
-    let built = bundle(inventory)?;
-    let run = erpc_ops::run::start(session, &built, play).map_err(|e| e.to_string())?;
-    let result = common::follow(
-        target,
-        &run,
-        "Resume BSC deployment using its stored owner and release",
-        say,
-    )?;
-    if !result.ok() {
-        return Err(format!(
-            "BSC play failed; data and ownership retained (run {})",
-            run.as_str()
-        ));
-    }
-    Ok(run.as_str().into())
-}
-fn deploy(
-    session: &Session,
-    target: &Target,
-    node: &Node,
-    network: Network,
-    inventory: &str,
-    say: &Say,
-) -> Result<String, String> {
-    // Short policy application completes before confirmation. No slow image/snapshot
-    // work holds the run lock while its rollback timer is awaiting confirmation.
-    let preparation = bundle(inventory)?;
-    let prepared = erpc_ops::run::start(session, &preparation, "node/firewall.yml")
-        .map_err(|e| e.to_string())?;
-    let result = common::follow(target, &prepared, "Retry BSC firewall preparation", say)?;
-    if !result.ok() {
-        return Err("BSC firewall preparation failed; deployment did not start".into());
-    }
-    let fresh = Session::open(target).map_err(|e| e.to_string())?;
-    // A new connection also verifies that the same immutable node owns this host.
-    control(&fresh, node, network, "status")?;
-    fresh
-        .run(
-            &RemoteCommand::BscFirewallConfirm {
-                control: erpc_ssh::bsc::Control::new()?,
-                token: erpc_ssh::firewall::FirewallToken::new(
-                    prepared.clone(),
-                    &preparation.sha256,
-                )?,
-            },
-            None,
-        )
-        .map_err(|_| "BSC firewall confirmation failed; await rollback before retrying")?;
-    let confirmed = erpc_ops::firewall_inventory(inventory, &prepared, &preparation.sha256)?;
-    play(session, target, &confirmed, "node/deploy.yml", say)
-}
 
-fn init(network: Network, args: &ArgMatches, say: &Say, validator: bool) -> Result<Value, String> {
-    let (store, vault) = open(network, args)?;
-    let name = one(args, "name").ok_or("init requires --name")?;
-    erpc_chain::inventory::check_name(name).map_err(|e| e.to_string())?;
-    let existing = owned::list(&store, validator)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|n| n.name == name);
-    let mut node = if let Some(node) = existing {
-        if one(args, "host").is_some_and(|v| v != node.address)
-            || one(args, "storage").is_some_and(|v| v != node.storage)
-            || one(args, "version").is_some_and(|v| v != node.version)
-        {
-            return Err(
-                "init cannot retarget an owned node; host and retention are immutable".into(),
-            );
-        }
-        node
-    } else {
-        let version = one(args, "version").unwrap_or(network.recommended());
-        let qualified = network.qualify(version)?;
-        let storage = one(args, "storage").unwrap_or("full");
-        let snapshot = network.catalog()["recommended_snapshots"][storage]
-            .as_str()
-            .ok_or("invalid BSC storage mode")?;
-        let host = one(args, "host").ok_or("new node requires --host")?;
-        let port = args.get_one::<u16>("port").copied().unwrap_or(22);
-        let host_key = common::host_key(host, port, None, one(args, "fingerprint"), say)?;
-        let common = BscRpc {
-            name: name.into(),
-            address: host.into(),
-            ssh_user: one(args, "user").unwrap_or("ubuntu").into(),
-            ssh_port: port,
-            host_key: host_key.to_openssh(),
-            version: version.into(),
-            commit: qualified["commit"]
-                .as_str()
-                .ok_or("missing source pin")?
-                .into(),
-            storage: storage.into(),
-            snapshot: snapshot.into(),
-            management_allow: management(args, &[])?,
-            ..BscRpc::default()
-        };
-        if validator {
-            Node::Validator(erpc_chain::inventory::bsc_validator::BscValidator {
-                node: common,
-                operator: erpc_chain_bsc::validator::address(
-                    one(args, "operator")
-                        .ok_or("new validator requires its external --operator address")?,
-                )?,
-                custody: "unprovisioned".into(),
-                ..erpc_chain::inventory::bsc_validator::BscValidator::default()
-            })
-        } else {
-            Node::Rpc(common)
-        }
-    };
-    if let Some(value) = one(args, "operator") {
-        let canonical = erpc_chain_bsc::validator::address(value)?;
-        if Some(canonical.as_str()) != node.operator() {
-            return Err("BSC operator address is immutable".into());
-        }
-    }
-    network.qualify(&node.version)?;
-    let target = target(&node, args)?;
-    let session = Session::open(&target).map_err(|e| e.to_string())?;
-    let facts = crate::node::host::facts(&session)?;
-    let platform = host_check(&facts, node.is_validator(), network)?;
-    if node.id.is_some() && node.platform != platform {
-        return Err("stored BSC platform differs from host".into());
-    }
-    node.platform = platform.into();
-    common::go_ahead(yes(args), "no BSC host changed").map_err(|e| e.to_string())?;
-    if node.id.is_none() {
-        node = owned::add(&store, &node).map_err(|e| e.to_string())?;
-    }
-    let vars = variables(&node, network, &facts)?;
-    let inventory = json!({"all":{"hosts":{node.name.clone():vars}}}).to_string();
-    node.last_run = play(&session, &target, &inventory, "node/prepare.yml", say)?;
-    let status = control(&session, &node, network, "status")?;
-    node.last_result = "prepared; deploy required".into();
-    owned::save(&store, &mut node).map_err(|e| e.to_string())?;
-    common::save_vault(network.name(), &vault)?;
-    Ok(json!({"name":node.name,"family":"bsc","network":network.name(),"state":status["phase"]}))
-}
-fn authorize_deploy(session: &Session, node: &Node, network: Network) -> Result<String, String> {
-    let mut entropy = [0u8; 16];
-    getrandom::fill(&mut entropy).map_err(|_| "cannot create BSC deployment intent")?;
-    let intent = format!("{:032x}", u128::from_be_bytes(entropy));
-    let mut authorization = request(node, network, "authorize-deploy")?;
-    authorization["intent"] = json!(intent);
-    control_request(session, &authorization)?;
-    Ok(intent)
-}
-fn emit_log(
-    stream: erpc_ssh::Stream,
-    line: &str,
-    json_out: bool,
-    stdout: &mut impl FnMut(&str),
-    stderr: &mut impl FnMut(&str),
-) {
-    if json_out {
-        stdout(
-            &json!({"journal":line,"stream":match stream { erpc_ssh::Stream::Stdout=>"stdout", erpc_ssh::Stream::Stderr=>"stderr" }}).to_string(),
-        );
-    } else {
-        stderr(line);
-    }
-}
-fn logs(session: &Session, args: &ArgMatches, json_out: bool) -> Result<Value, String> {
-    let output = Say { quiet: false };
-    session
-        .stream(
-            &RemoteCommand::BscLogs {
-                lines: args.get_one::<u32>("lines").copied().unwrap_or(100),
-                follow: args.get_flag("follow"),
-            },
-            &mut |stream, line| {
-                emit_log(
-                    stream,
-                    line,
-                    json_out,
-                    &mut crate::print_line,
-                    &mut |text| output.line(text),
-                );
-            },
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(json!({"logs":"complete"}))
-}
-fn plan(node: &Node, network: Network, args: &ArgMatches) -> Result<Value, String> {
-    if one(args, "change") == Some("register") {
-        let target = target(node, args)?;
-        let session = Session::open(&target).map_err(|e| e.to_string())?;
-        return crate::chains::bsc::signer::registration(&session, node, network);
-    }
-    let wanted = one(args, "version").unwrap_or(&node.version);
-    network.qualify(wanted)?;
-    let snapshot = &network.catalog()["snapshots"][&node.snapshot];
-    let initial_free = snapshot["files"]
-        .as_array()
-        .ok_or("stored snapshot is outside the catalog")?
-        .iter()
-        .try_fold(200_000_000_000u64, |sum, file| {
-            file["estimated_bytes"]
-                .as_u64()
-                .and_then(|size| size.checked_add(32_000_000))
-                .and_then(|size| size.checked_mul(2))
-                .and_then(|size| sum.checked_add(size))
-                .ok_or("snapshot capacity metadata is invalid")
-        })?;
-    Ok(
-        json!({"name":node.name,"family":"bsc","network":network.name(),"change":one(args,"change").unwrap_or("deploy"),"current_version":node.version,"version":wanted,"recommended_version":network.recommended(),"network_upgrade":network.catalog()["network_upgrade"],"storage":node.storage,"snapshot":node.snapshot,"initial_free_bytes_before_allocated_data":initial_free,"rpc":if node.is_validator(){"disabled; private IPC only"}else{"loopback HTTP/WS"},"validator":node.is_validator(),"destroy_preserves_data":true,"financial_transactions":"external tools only"}),
-    )
-}
-fn operation(
-    verb: &str,
-    network: Network,
-    args: &ArgMatches,
-    say: &Say,
-    json_out: bool,
-    validator: bool,
-) -> Result<Value, String> {
-    if verb == "init" {
-        return init(network, args, say, validator);
-    }
-    let (store, vault) = open(network, args)?;
-    if verb == "list" {
-        let nodes = owned::list(&store, validator)
-            .map_err(|e| e.to_string())?
-            .iter()
-            .map(Node::public)
-            .collect::<Result<Vec<_>, _>>()?;
-        return Ok(json!({"nodes":nodes}));
-    }
-    let mut node = find(&store, args, validator)?;
-    if verb == "plan" {
-        return plan(&node, network, args);
-    }
-    let target = target(&node, args)?;
-    let session = Session::open(&target).map_err(|e| e.to_string())?;
-    let before = control(&session, &node, network, "status")?;
-    if verb == "status" {
-        return Ok(before);
-    }
-    if verb == "logs" {
-        return logs(&session, args, json_out);
-    }
-    if args
-        .try_get_one::<bool>("restore-custody")
-        .ok()
-        .flatten()
-        .copied()
-        .unwrap_or(false)
-    {
-        common::go_ahead(yes(args), "no signer material changed").map_err(|e| e.to_string())?;
-        return crate::chains::bsc::signer::restore(&session, &node, network);
-    }
-    if before["phase"] == "installing" && !["deploy", "stop", "destroy"].contains(&verb) {
-        return Err("resume deploy at the stored target before another operation".into());
-    }
-    common::go_ahead(yes(args), "no BSC host changed").map_err(|e| e.to_string())?;
-    match verb {
-        "deploy" | "update" | "update-config" => {
-            let facts = crate::node::host::facts(&session)?;
-            host_check(&facts, node.is_validator(), network)?;
-            if verb == "update" {
-                let wanted = one(args, "version").ok_or("update requires --version")?;
-                let qualified = network.qualify(wanted)?;
-                let numbers = |value: &str| {
-                    value
-                        .split('.')
-                        .map(str::parse::<u16>)
-                        .collect::<Result<Vec<_>, _>>()
-                };
-                if numbers(wanted).map_err(|_| "invalid wanted version")?
-                    < numbers(&node.version).map_err(|_| "invalid current version")?
-                {
-                    return Err("BSC database downgrades are refused".into());
-                }
-                node.version = wanted.into();
-                node.commit = qualified["commit"]
-                    .as_str()
-                    .ok_or("missing source pin")?
-                    .into();
-            }
-            node.management_allow = management(args, &node.management_allow)?;
-            owned::save(&store, &mut node).map_err(|e| e.to_string())?;
-            let mut vars = variables(&node, network, &facts)?;
-            let intent = authorize_deploy(&session, &node, network)?;
-            vars["bsc_request"]["intent"] = json!(intent);
-            vars["bsc_prepare_action"] = json!("begin-install");
-            let inventory = json!({"all":{"hosts":{node.name.clone():vars}}}).to_string();
-            // The carried controller understands this CLI's release catalog. It
-            // fences/stops the old owner before replacing the installed helper.
-            play(&session, &target, &inventory, "node/prepare.yml", say)?;
-            node.last_run = deploy(&session, &target, &node, network, &inventory, say)?;
-            node.last_result = format!("{verb} complete; synchronization observed separately");
-            owned::save(&store, &mut node).map_err(|e| e.to_string())?;
-            crate::chains::bsc::signer::finish(&session, &mut node, network, &store, &vault)
-        }
-        "start" | "stop" | "restart" | "destroy" => {
-            let result = control(&session, &node, network, verb)?;
-            node.last_result = format!("{verb} complete; data retained");
-            owned::save(&store, &mut node).map_err(|e| e.to_string())?;
-            Ok(result)
-        }
-        _ => Err("unsupported BSC operation".into()),
-    }
-}
-pub(crate) fn report_status(
-    result: Result<Value, String>,
-    json_out: bool,
-    output: &mut dyn FnMut(&str),
-) -> Outcome {
-    crate::node::report::status(result, "/ready", json_out, output)
-}
+mod operations;
+mod setup;
 
-pub(crate) fn run_role(
-    verb: &str,
-    args: &ArgMatches,
-    network: Option<&str>,
-    json_out: bool,
-    validator: bool,
-) -> Outcome {
-    let Some(network) = network.and_then(Network::parse) else {
-        return Outcome::Usage("BSC requires an explicit mainnet or chapel network".into());
-    };
-    let say = Say { quiet: json_out };
-    let result = operation(verb, network, args, &say, json_out, validator);
-    if verb == "status" {
-        return report_status(result, json_out, &mut crate::print_line);
-    }
-    match result {
-        Ok(value) => {
-            if json_out {
-                if verb == "logs" {
-                    crate::print_line(&value.to_string());
-                } else {
-                    crate::print_json(&value);
-                }
-            } else {
-                say.line(&serde_json::to_string_pretty(&value).unwrap_or_default());
-            }
-            Outcome::Done(String::new())
-        }
-        Err(error) => Outcome::Failed(error),
-    }
-}
+#[cfg(test)]
+pub(crate) use operations::report_status;
+pub(crate) use operations::run_role;
+#[cfg(test)]
+use setup::emit_log;
+use setup::{authorize_deploy, deploy, init, logs, plan, play};
 
 #[cfg(test)]
 mod tests {

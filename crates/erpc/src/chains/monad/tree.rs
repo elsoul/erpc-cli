@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit native ownership, device authorization and external registration.
+
 use clap::{Arg, ArgAction, Command, value_parser};
+
 use erpc_core::chain::Verb;
+
 pub(crate) const EXTRA: &[Verb] = &[
     Verb {
         name: "check-identity",
@@ -40,10 +43,50 @@ pub(crate) const EXTRA: &[Verb] = &[
         read_only: true,
     },
 ];
+
 pub(crate) fn extras(validator: bool) -> &'static [Verb] {
     if validator { EXTRA } else { &EXTRA[..4] }
 }
-#[allow(clippy::too_many_lines)]
+
+fn init_verb_args(mut command: Command, validator: bool) -> Command {
+    for name in [
+        "host",
+        "fingerprint",
+        "device-partuuid",
+        "public-ip",
+        "secp-public-key",
+        "bls-public-key",
+        "keys-ref",
+    ] {
+        command = command.arg(Arg::new(name).long(name));
+    }
+    command = command
+        .arg(Arg::new("user").long("user").default_value("ubuntu"))
+        .arg(
+            Arg::new("port")
+                .long("port")
+                .default_value("22")
+                .value_parser(value_parser!(u16)),
+        )
+        .arg(
+            Arg::new("name-record-sequence")
+                .long("name-record-sequence")
+                .value_parser(value_parser!(u64)),
+        )
+        .arg(
+            Arg::new("exclusive-identity")
+                .long("exclusive-identity")
+                .action(ArgAction::SetTrue)
+                .help("Assert these dedicated consensus keys have never been hosted elsewhere and are not transaction keys"),
+        );
+    if validator {
+        for name in ["beneficiary", "auth-address"] {
+            command = command.arg(Arg::new(name).long(name));
+        }
+    }
+    command
+}
+
 pub(crate) fn args(mut command: Command, verb: &Verb, validator: bool) -> Command {
     command = command.arg(Arg::new("vault").long("vault"));
     if verb.name != "list" {
@@ -74,30 +117,62 @@ pub(crate) fn args(mut command: Command, verb: &Verb, validator: bool) -> Comman
         }
     }
     match verb.name {
-        "init"=> {
-            for name in ["host","fingerprint","device-partuuid","public-ip","secp-public-key","bls-public-key","keys-ref"] {command=command.arg(Arg::new(name).long(name));}
-            command=command.arg(Arg::new("user").long("user").default_value("ubuntu"))
-                .arg(Arg::new("port").long("port").default_value("22").value_parser(value_parser!(u16)))
-                .arg(Arg::new("name-record-sequence").long("name-record-sequence").value_parser(value_parser!(u64)))
-                .arg(Arg::new("exclusive-identity").long("exclusive-identity").action(ArgAction::SetTrue)
-                     .help("Assert these dedicated consensus keys have never been hosted elsewhere and are not transaction keys"));
-            if validator {for name in ["beneficiary","auth-address"] {command=command.arg(Arg::new(name).long(name));}}
-            command
-        },
-        "deploy"=>command.arg(Arg::new("initialize-device").long("initialize-device").action(ArgAction::SetTrue)
-             .help("Explicit first-write authorization for the preselected blank raw partition; never truncate existing data")),
-        "recover-data-filesystem"=>command.arg(Arg::new("original-uuid").long("original-uuid").required(true)),
-        "update"=>command.arg(Arg::new("version").long("version").required(true)),
-        "plan"=>command.arg(Arg::new("change").long("change").value_parser(["deploy","update","update-config"]).default_value("deploy"))
-             .arg(Arg::new("version").long("version")),
-        "logs"=>command.arg(Arg::new("lines").long("lines").default_value("100").value_parser(value_parser!(u32)))
-             .arg(Arg::new("follow").long("follow").short('f').action(ArgAction::SetTrue)),
-        "prepare-registration"=>command.arg(Arg::new("stake-wei").long("stake-wei").required(true))
-             .arg(Arg::new("commission").long("commission").required(true).value_parser(value_parser!(u64))),
-        "validate-registration"=>command.arg(Arg::new("file").long("file").required(true).value_parser(value_parser!(std::path::PathBuf))),
-        "registration-status"=>command.arg(Arg::new("validator-id").long("validator-id").required(true).value_parser(value_parser!(u64))),
-        "destroy"=>command.about("Retire native services and preserve the raw device, data, credentials and ownership"),
-        _=>command,
+        "init" => init_verb_args(command, validator),
+        "deploy" => command.arg(
+            Arg::new("initialize-device")
+                .long("initialize-device")
+                .action(ArgAction::SetTrue)
+                .help("Explicit first-write authorization for the preselected blank raw partition; never truncate existing data"),
+        ),
+        "recover-data-filesystem" => {
+            command.arg(Arg::new("original-uuid").long("original-uuid").required(true))
+        }
+        "update" => command.arg(Arg::new("version").long("version").required(true)),
+        "plan" => command
+            .arg(
+                Arg::new("change")
+                    .long("change")
+                    .value_parser(["deploy", "update", "update-config"])
+                    .default_value("deploy"),
+            )
+            .arg(Arg::new("version").long("version")),
+        "logs" => command
+            .arg(
+                Arg::new("lines")
+                    .long("lines")
+                    .default_value("100")
+                    .value_parser(value_parser!(u32)),
+            )
+            .arg(
+                Arg::new("follow")
+                    .long("follow")
+                    .short('f')
+                    .action(ArgAction::SetTrue),
+            ),
+        "prepare-registration" => command
+            .arg(Arg::new("stake-wei").long("stake-wei").required(true))
+            .arg(
+                Arg::new("commission")
+                    .long("commission")
+                    .required(true)
+                    .value_parser(value_parser!(u64)),
+            ),
+        "validate-registration" => command.arg(
+            Arg::new("file")
+                .long("file")
+                .required(true)
+                .value_parser(value_parser!(std::path::PathBuf)),
+        ),
+        "registration-status" => command.arg(
+            Arg::new("validator-id")
+                .long("validator-id")
+                .required(true)
+                .value_parser(value_parser!(u64)),
+        ),
+        "destroy" => command.about(
+            "Retire native services and preserve the raw device, data, credentials and ownership",
+        ),
+        _ => command,
     }
 }
 

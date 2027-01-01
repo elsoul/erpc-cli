@@ -2,27 +2,39 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Owned Bor/Heimdall RPC lifecycle; parent credentials are carried only on stdin.
+
 use crate::{
     account::commands::Outcome,
     node::common::{self, Say},
     node::host::Facts,
 };
+
 use clap::ArgMatches;
+
 use erpc_auth::store::one_password::{OpCli, OpRunner};
+
 use erpc_chain::inventory::{
     Store,
     polygon::{PolygonNode, PolygonSentry, PolygonValidator},
 };
+
 use erpc_chain_polygon::network::Network;
+
 use erpc_chain_rollup::upstreams::ExecutionCredential;
+
 use erpc_ops::bundle::{Built, Bundle};
+
 use erpc_secret::OpRef;
+
 use erpc_ssh::{
     RemoteCommand, Session, Target,
     polygon::{Command, Contract},
 };
+
 use secrecy::{ExposeSecret, SecretString};
+
 use serde_json::{Value, json};
+
 use sha2::{Digest, Sha256};
 
 fn one<'a>(args: &'a ArgMatches, name: &str) -> Option<&'a str> {
@@ -31,6 +43,7 @@ fn one<'a>(args: &'a ArgMatches, name: &str) -> Option<&'a str> {
         .flatten()
         .map(String::as_str)
 }
+
 fn flag(args: &ArgMatches, name: &str) -> bool {
     args.try_get_one::<bool>(name)
         .ok()
@@ -38,6 +51,7 @@ fn flag(args: &ArgMatches, name: &str) -> bool {
         .copied()
         .unwrap_or(false)
 }
+
 fn owner(node: &PolygonNode) -> Result<&str, String> {
     node.id
         .as_deref()
@@ -49,6 +63,7 @@ fn owner(node: &PolygonNode) -> Result<&str, String> {
         })
         .ok_or_else(|| "Polygon requires a reserved stable inventory owner".into())
 }
+
 fn contract(node: &PolygonNode) -> Result<Value, String> {
     let profile = Network::get(&node.network)?;
     profile.platform(&node.architecture)?;
@@ -71,6 +86,7 @@ fn contract(node: &PolygonNode) -> Result<Value, String> {
     }
     Ok(value)
 }
+
 fn reviewed(node: &PolygonNode) -> Result<Network, String> {
     let profile = Network::get(&node.network)?;
     if node.profile
@@ -81,6 +97,7 @@ fn reviewed(node: &PolygonNode) -> Result<Network, String> {
     profile.platform(&node.architecture)?;
     Ok(profile)
 }
+
 fn helpers() -> Result<String, String> {
     let mut digest = Sha256::new();
     for name in erpc_chain_polygon::HELPER_FILES {
@@ -97,9 +114,11 @@ fn helpers() -> Result<String, String> {
     }
     Ok(base16ct::lower::encode_string(&digest.finalize()))
 }
+
 fn request(node: &PolygonNode, action: &str) -> Result<Value, String> {
     Ok(json!({"contract":contract(node)?,"action":action}))
 }
+
 fn control(session: &Session, body: &Value) -> Result<Value, String> {
     let output = session
         .run(
@@ -109,6 +128,7 @@ fn control(session: &Session, body: &Value) -> Result<Value, String> {
         .map_err(|e| e.to_string())?;
     serde_json::from_slice(&output.stdout).map_err(|_| "invalid Polygon controller response".into())
 }
+
 fn credential<R: OpRunner>(runner: &R, reference: &str) -> Result<ExecutionCredential, String> {
     let reference = OpRef::parse(reference)
         .map_err(|_| "Polygon parent requires an identifier-only op reference")?;
@@ -117,6 +137,7 @@ fn credential<R: OpRunner>(runner: &R, reference: &str) -> Result<ExecutionCrede
     )?)
     .map_err(|_| "invalid concealed Polygon execution-parent configuration".to_string())
 }
+
 fn secret_request(base: &Value, secret: &ExecutionCredential) -> Result<SecretString, String> {
     if !base.is_object() {
         return Err("Polygon request must be a public object".into());
@@ -130,6 +151,7 @@ fn secret_request(base: &Value, secret: &ExecutionCredential) -> Result<SecretSt
         secret.secret().expose_secret()
     )))
 }
+
 fn send_credential(
     session: &Session,
     base: &Value,
@@ -146,6 +168,7 @@ fn send_credential(
         .map_err(|_| "Polygon parent credential import or chain identity verification failed")?;
     Ok(())
 }
+
 fn send_secret_action(
     session: &Session,
     base: &Value,
@@ -156,6 +179,7 @@ fn send_secret_action(
         .map_err(|_| "Polygon original admission authorization failed; retain the observer and inspect external registration")?;
     Ok(())
 }
+
 fn signer_request(base: &Value, secret: &SecretString) -> Result<SecretString, String> {
     let scalar = secret
         .expose_secret()
@@ -185,6 +209,7 @@ fn signer_request(base: &Value, secret: &SecretString) -> Result<SecretString, S
         "{prefix},\"original_signer\":\"{scalar}\"}}"
     )))
 }
+
 fn send_signer(session: &Session, base: &Value, secret: &SecretString) -> Result<(), String> {
     let encoded = signer_request(base, secret)?;
     session
@@ -195,6 +220,7 @@ fn send_signer(session: &Session, base: &Value, secret: &SecretString) -> Result
         .map_err(|_| "Polygon original signer import failed; no new signer was generated")?;
     Ok(())
 }
+
 fn target(node: &PolygonNode, args: &ArgMatches) -> Result<Target, String> {
     crate::node::host::target(
         crate::node::host::Endpoint {
@@ -206,12 +232,14 @@ fn target(node: &PolygonNode, args: &ArgMatches) -> Result<Target, String> {
         &crate::node::host::Login::from_args(args),
     )
 }
+
 fn facts(session: &Session) -> Result<Facts, String> {
     let output = session
         .run(&RemoteCommand::Polygon(Command::facts()), None)
         .map_err(|e| e.to_string())?;
     Ok(Facts::parse(&String::from_utf8_lossy(&output.stdout)))
 }
+
 fn host_check(facts: &Facts, network: &str) -> Result<(), String> {
     let memory = if network == "mainnet" {
         60_000_000
@@ -223,845 +251,23 @@ fn host_check(facts: &Facts, network: &str) -> Result<(), String> {
     }
     Network::get(network)?.platform(&facts.machine)
 }
-fn open(network: &str, args: &ArgMatches) -> Result<(Store<OpCli>, String), String> {
-    let vault = common::vault_for(
-        network,
-        one(args, "vault"),
-        "erpc r --chain polygon init --network <mainnet|amoy> --vault <vault>",
-    )?;
-    Ok((
-        common::store(&common::op_runner()?, &vault, "polygon", network)?,
-        vault,
-    ))
-}
-fn find(store: &Store<OpCli>, args: &ArgMatches, role: &str) -> Result<PolygonNode, String> {
-    let name = one(args, "name").ok_or("Polygon operation requires --name")?;
-    store
-        .polygon_nodes(role)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|n| n.name == name)
-        .ok_or_else(|| "Polygon RPC node is not initialized in this network".into())
-}
-fn access(args: &ArgMatches, name: &str, old: &[String]) -> Result<Vec<String>, String> {
-    let values = args
-        .try_get_many::<String>(name)
-        .ok()
-        .flatten()
-        .map_or_else(|| old.to_vec(), |v| v.cloned().collect());
-    erpc_chain_op::access::list(&values, false)
-}
-fn advertise(value: &str) -> Result<String, String> {
-    // Native configuration also applies the shared explicit IANA policy before use.
-    value
-        .parse::<std::net::IpAddr>()
-        .map(|ip| ip.to_string())
-        .map_err(|_| "Polygon P2P advertisement requires a numeric public IP".into())
-}
-fn operation_profile(node: &PolygonNode) -> Value {
-    let mut profile = node.profile.clone();
-    if let Some(validator) = &node.validator {
-        profile["validator"] = json!({"phase":validator.phase,"signer":validator.signer,"sentries":validator.sentries});
-    }
-    profile
-}
 
-fn variables(
-    node: &PolygonNode,
-    facts: Option<&Facts>,
-    intent: &str,
-    restore: bool,
-) -> Result<Value, String> {
-    let mut management = erpc_chain_op::access::list(&node.management_allow, false)?;
-    if let Some(facts) = facts {
-        host_check(facts, &node.network)?;
-        if facts.machine != node.architecture {
-            return Err("Polygon host architecture differs from its inventory".into());
-        }
-        let controller = facts.controller_ip()?.to_string();
-        if !management.contains(&controller) {
-            management.push(controller);
-        }
-    }
-    let split = |values: Vec<String>| -> (Vec<String>, Vec<String>) {
-        values.into_iter().partition(|v| !v.contains(':'))
-    };
-    let (management_v4, management_v6) = split(management);
-    let (rpc_v4, rpc_v6) = split(erpc_chain_op::access::list(&node.rpc_allow, false)?);
-    let (metrics_v4, metrics_v6) =
-        split(erpc_chain_op::access::list(&node.monitoring_allow, false)?);
-    Ok(
-        json!({"ansible_connection":"local","polygon_network":node.network,"polygon_contract":contract(node)?,"polygon_profile":operation_profile(node),
-        "polygon_helpers":helpers()?,"polygon_credential_condition":erpc_ssh::python::systemd_condition_command(&format!("/usr/local/lib/erpc/polygon/releases/{}/control.py",helpers()?))?,"polygon_service_guard":erpc_ssh::python::systemd_command(&format!("/usr/local/lib/erpc/polygon/releases/{}/control.py",helpers()?))?,"polygon_intent":intent,"polygon_advertise":advertise(&node.advertise_ip)?,"polygon_restore_keys":restore,
-        "polygon_management_v4":management_v4,"polygon_management_v6":management_v6,"polygon_rpc_v4":rpc_v4,"polygon_rpc_v6":rpc_v6,
-        "polygon_metrics_v4":metrics_v4,"polygon_metrics_v6":metrics_v6,"polygon_ssh_port":facts.map_or(node.ssh_port,|f|f.ssh_port)}),
-    )
-}
-fn inventory(node: &PolygonNode, vars: &Value) -> String {
-    json!({"all":{"hosts":{node.name.clone():vars}}}).to_string()
-}
-fn add_templates(dir: &include_dir::Dir<'_>, bundle: &mut Bundle) -> Result<(), String> {
-    for file in dir.files() {
-        bundle
-            .add(
-                file.path().to_str().ok_or("invalid template path")?,
-                file.contents().to_vec(),
-            )
-            .map_err(|e| e.to_string())?;
-    }
-    for child in dir.dirs() {
-        add_templates(child, bundle)?;
-    }
-    Ok(())
-}
-fn bundle(inventory: &str) -> Result<Built, String> {
-    let mut bundle = Bundle::new();
-    add_templates(&erpc_chain_polygon::TEMPLATES, &mut bundle)?;
-    for (name, bytes) in [
-        ("inventory.yml", inventory.as_bytes()),
-        (
-            "scripts/upstreams.py",
-            erpc_chain_rollup::UPSTREAM_PROXY.as_bytes(),
-        ),
-        ("rpc-firewall.py", erpc_ops::RPC_FIREWALL),
-    ] {
-        bundle
-            .add(name, bytes.to_vec())
-            .map_err(|e| e.to_string())?;
-    }
-    bundle.finish().map_err(|e| e.to_string())
-}
-fn play(
-    session: &Session,
-    target: &Target,
-    built: &Built,
-    play: &str,
-    say: &Say,
-) -> Result<erpc_ssh::RunId, String> {
-    let run = erpc_ops::run::start(session, built, play).map_err(|e| e.to_string())?;
-    let result = common::follow(
-        target,
-        &run,
-        "Retry the stored Polygon target; original identities and consensus history are retained",
-        say,
-    )?;
-    if !result.ok() {
-        return Err(format!(
-            "Polygon operation failed; ownership and data retained (run {})",
-            run.as_str()
-        ));
-    }
-    Ok(run)
-}
-fn intent() -> Result<String, String> {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| "cannot generate a deployment intent")?;
-    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
-}
-fn validator_sentries(
-    args: &ArgMatches,
-    previous: &[PolygonSentry],
-) -> Result<Vec<PolygonSentry>, String> {
-    let Some(values) = args.try_get_many::<String>("sentry").ok().flatten() else {
-        return if previous.is_empty() {
-            Err("a validator requires at least one explicit --sentry IP,BOR_NODE_ID,HEIMDALL_NODE_ID".into())
-        } else {
-            Ok(previous.to_vec())
-        };
-    };
-    let mut peers = Vec::new();
-    let mut addresses = std::collections::BTreeSet::new();
-    for value in values {
-        let fields: Vec<_> = value.split(',').collect();
-        if fields.len() != 3 {
-            return Err("expected --sentry IP,BOR_NODE_ID,HEIMDALL_NODE_ID".into());
-        }
-        let address = advertise(fields[0])?;
-        let hex = |value: &str, size: usize| {
-            value.len() == size && value.bytes().all(|b| b.is_ascii_hexdigit())
-        };
-        if !hex(fields[1], 128) || !hex(fields[2], 40) || !addresses.insert(address.clone()) {
-            return Err("invalid or duplicate Polygon sentry identity".into());
-        }
-        peers.push(PolygonSentry {
-            address,
-            bor_node_id: fields[1].to_ascii_lowercase(),
-            heimdall_node_id: fields[2].to_ascii_lowercase(),
-        });
-    }
-    if peers.is_empty() || peers.len() > 8 {
-        return Err("select between one and eight distinct Polygon sentries".into());
-    }
-    Ok(peers)
-}
-fn stake_owner(args: &ArgMatches) -> Result<String, String> {
-    let value = one(args, "stake-owner")
-        .ok_or("a fresh validator requires its external --stake-owner address")?;
-    let parsed = erpc_wallet::evm::Address::parse(value)
-        .map_err(|_| "invalid external Polygon stake-owner address")?;
-    let normalized = parsed.to_string().to_ascii_lowercase();
-    if normalized[2..].bytes().all(|b| b == b'0') {
-        return Err("stake owner cannot be the zero address".into());
-    }
-    Ok(normalized)
-}
-fn original_signer<R: OpRunner>(
-    op: &R,
-    node: &PolygonNode,
-    vault: &str,
-    fresh: Option<&SecretString>,
-) -> Result<crate::chains::polygon::custody::Original, String> {
-    let authority = node
-        .validator
-        .as_ref()
-        .ok_or("Polygon validator authority is absent")?;
-    let binding = crate::chains::polygon::custody::Binding {
-        vault,
-        network: &node.network,
-        owner: owner(node)?,
-        creation: &authority.creation,
-        address: &authority.signer,
-    };
-    let original = crate::chains::polygon::custody::original(op, &binding, fresh)?;
-    if authority.original_ready && authority.original_ref != original.reference {
-        return Err("the original Polygon signer item cannot be reassigned".into());
-    }
-    Ok(original)
-}
+mod lifecycle;
+mod operations;
+mod setup;
 
-fn reserve_validator<R: OpRunner>(
-    store: &Store<R>,
-    op: &impl OpRunner,
-    vault: &str,
-    mut node: PolygonNode,
-    fresh: Option<&SecretString>,
-) -> Result<PolygonNode, String> {
-    if node.role != "validator" || node.validator.is_none() {
-        return Err("expected dedicated validator reservation".into());
-    }
-    if node.id.is_some() && fresh.is_some() {
-        return Err("an existing validator can only recover its original key".into());
-    }
-    if node.id.is_none() {
-        if fresh.is_none() {
-            return Err("a new validator needs freshly generated original material".into());
-        }
-        node = store.add_polygon_node(&node).map_err(|e| e.to_string())?;
-    }
-    let original = original_signer(op, &node, vault, fresh)?;
-    if !node
-        .validator
-        .as_ref()
-        .ok_or("missing validator authority")?
-        .original_ready
-    {
-        let authority = node
-            .validator
-            .as_mut()
-            .ok_or("missing validator authority")?;
-        authority.original_ref = original.reference;
-        authority.original_ready = true;
-        node = store
-            .update_polygon_node(&node)
-            .map_err(|e| e.to_string())?;
-    }
-    // contract() is also the host-transfer barrier: a public reservation alone
-    // cannot authorize remote initialization or secret transfer.
-    contract(&node)?;
-    Ok(node)
-}
-
-fn initial_node(
-    store: &Store<OpCli>,
-    role: &str,
-    network: &str,
-    args: &ArgMatches,
-    say: &Say,
-) -> Result<PolygonNode, String> {
-    let name = one(args, "name").ok_or("Polygon init requires --name")?;
-    erpc_chain::inventory::check_name(name).map_err(|e| e.to_string())?;
-    let existing = store
-        .polygon_nodes(role)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|n| n.name == name);
-    let node = if let Some(node) = existing {
-        if one(args, "host").is_some_and(|v| v != node.address)
-            || one(args, "l1-execution").is_some_and(|v| v != node.upstream_ref)
-            || one(args, "advertise-ip").is_some_and(|v| v != node.advertise_ip)
-        {
-            return Err("init cannot retarget an owned Polygon host; use update-config for policy or credential rotation".into());
-        }
-        node
-    } else {
-        let host = one(args, "host").ok_or("new Polygon node requires --host")?;
-        let port = args.get_one::<u16>("port").copied().unwrap_or(22);
-        let key = common::host_key(host, port, None, one(args, "fingerprint"), say)?;
-        PolygonNode {
-            name: name.into(),
-            address: host.into(),
-            ssh_user: one(args, "user").unwrap_or("ubuntu").into(),
-            ssh_port: port,
-            host_key: key.to_openssh(),
-            network: network.into(),
-            role: role.into(),
-            advertise_ip: advertise(
-                one(args, "advertise-ip").ok_or("new Polygon node requires --advertise-ip")?,
-            )?,
-            upstream_ref: one(args, "l1-execution")
-                .ok_or("new Polygon node requires --l1-execution")?
-                .into(),
-            profile: serde_json::to_value(Network::get(network)?)
-                .map_err(|_| "cannot encode reviewed profile")?,
-            rpc_allow: access(args, "rpc-allow", &[])?,
-            management_allow: access(args, "management-allow", &[])?,
-            monitoring_allow: access(args, "monitoring-allow", &[])?,
-            ..PolygonNode::default()
-        }
-    };
-    Ok(node)
-}
-fn init(role: &str, network: &str, args: &ArgMatches, say: &Say) -> Result<Value, String> {
-    let (store, vault) = open(network, args)?;
-    let mut node = initial_node(&store, role, network, args, say)?;
-    let public_validator = if role == "validator" {
-        if let Some(authority) = node.validator.as_ref() {
-            if one(args, "stake-owner").is_some() && stake_owner(args)? != authority.stake_owner {
-                return Err("the external Polygon stake owner is immutable".into());
-            }
-            if args
-                .try_get_many::<String>("sentry")
-                .ok()
-                .flatten()
-                .is_some()
-                && validator_sentries(args, &authority.sentries)? != authority.sentries
-            {
-                return Err("init cannot change sentries; use update-config".into());
-            }
-            None
-        } else {
-            Some((stake_owner(args)?, validator_sentries(args, &[])?))
-        }
-    } else {
-        None
-    };
-    // Validate concealed schema before reserving the host; init never imports or rotates it.
-    let _secret = credential(&common::op_runner()?, &node.upstream_ref)?;
-    let target = target(&node, args)?;
-    let session = Session::open(&target).map_err(|e| e.to_string())?;
-    let facts = facts(&session)?;
-    host_check(&facts, network)?;
-    if node.id.is_some() && node.architecture != facts.machine {
-        return Err("stored Polygon architecture differs from host".into());
-    }
-    node.architecture.clone_from(&facts.machine);
-    reviewed(&node)?;
-    common::go_ahead(flag(args, "yes"), "no Polygon host changed").map_err(|e| e.to_string())?;
-    let mut fresh_key = None;
-    if node.id.is_none() {
-        if let Some((stake_owner, sentries)) = public_validator {
-            let key = erpc_wallet::evm::EvmKey::generate()
-                .map_err(|_| "cannot generate a fresh dedicated Polygon signer")?;
-            let signer = key.address().to_string().to_ascii_lowercase();
-            if signer == stake_owner {
-                return Err("hot signer must differ from the external stake owner".into());
-            }
-            fresh_key = Some(SecretString::from(key.secret_hex().to_string()));
-            node.validator = Some(PolygonValidator {
-                phase: "observing".into(),
-                stake_owner,
-                signer,
-                creation: intent()?,
-                original_ref: String::new(),
-                original_ready: false,
-                sentries,
-            });
-        }
-        if role == "fullnode" {
-            node = store.add_polygon_node(&node).map_err(|e| e.to_string())?;
-        }
-    }
-    if role == "validator" {
-        // Public binding read-back precedes original secret creation, and the
-        // ready transition follows exact concealed-key read-back.
-        node = reserve_validator(
-            &store,
-            &common::op_runner()?,
-            &vault,
-            node,
-            fresh_key.as_ref(),
-        )?;
-    }
-    // The stable item ID exists before constructing any remote ownership contract.
-    let vars = variables(&node, Some(&facts), &intent()?, false)?;
-    node.last_run = play(
-        &session,
-        &target,
-        &bundle(&inventory(&node, &vars))?,
-        "ansible/polygon/init.yml",
-        say,
-    )?
-    .as_str()
-    .into();
-    if node.last_result.is_empty() {
-        node.last_result = "initialized; deploy required".into();
-    }
-    store
-        .update_polygon_node(&node)
-        .map_err(|e| e.to_string())?;
-    common::save_vault(network, &vault)?;
-    Ok(
-        json!({"name":node.name,"network":network,"initialized":true,"deployment":"explicit deploy required"}),
-    )
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DeploymentStep {
-    Init,
-    RestoreOriginal,
-    AuthorizeActive,
-    PersistTarget,
-    Prepare,
-    ImportParent,
-    ImportSigner,
-    FinalizeValidator,
-    ApplyFirewall,
-    ConfirmFirewall,
-    Activate,
-}
-fn deployment_steps(
-    phase: Option<&str>,
-    restore: bool,
-    mut step: impl FnMut(DeploymentStep) -> Result<String, String>,
-) -> Result<String, String> {
-    if phase.is_some_and(|value| !["observing", "active"].contains(&value)) {
-        return Err("unsupported Polygon validator phase".into());
-    }
-    step(DeploymentStep::Init)?;
-    if restore && phase == Some("active") {
-        step(DeploymentStep::RestoreOriginal)?;
-    }
-    if phase == Some("active") {
-        step(DeploymentStep::AuthorizeActive)?;
-    }
-    step(DeploymentStep::PersistTarget)?;
-    step(DeploymentStep::Prepare)?;
-    step(DeploymentStep::ImportParent)?;
-    if phase.is_some() {
-        step(DeploymentStep::ImportSigner)?;
-        step(DeploymentStep::FinalizeValidator)?;
-    }
-    step(DeploymentStep::ApplyFirewall)?;
-    step(DeploymentStep::ConfirmFirewall)?;
-    step(DeploymentStep::Activate)
-}
-fn deploy(
-    session: &Session,
-    target: &Target,
-    node: &mut PolygonNode,
-    store: &Store<OpCli>,
-    vault: &str,
-    args: &ArgMatches,
-    say: &Say,
-) -> Result<String, String> {
-    reviewed(node)?;
-    let op = common::op_runner()?;
-    let secret = credential(&op, &node.upstream_ref)?;
-    let original = if node.role == "validator" {
-        Some(original_signer(&op, node, vault, None)?)
-    } else {
-        None
-    };
-    let facts = facts(session)?;
-    let vars = variables(node, Some(&facts), &intent()?, flag(args, "restore-keys"))?;
-    let inventory = inventory(node, &vars);
-    let built = bundle(&inventory)?;
-    let mut body = request(node, "credential")?;
-    for (key, variable) in [
-        ("profile", "polygon_profile"),
-        ("helpers", "polygon_helpers"),
-        ("intent", "polygon_intent"),
-    ] {
-        body[key] = vars[variable].clone();
-    }
-    let phase = node.validator.as_ref().map(|value| value.phase.clone());
-    let mut pending = None;
-    let mut confirmed = None;
-    deployment_steps(phase.as_deref(), flag(args, "restore-keys"), |step| {
-        let play_name = match step {
-            DeploymentStep::Init => Some("ansible/polygon/init.yml"),
-            DeploymentStep::Prepare => Some("ansible/polygon/prepare.yml"),
-            DeploymentStep::FinalizeValidator => Some("ansible/polygon/validator-finalize.yml"),
-            _ => None,
-        };
-        if let Some(name) = play_name {
-            return Ok(play(session, target, &built, name, say)?.as_str().into());
-        }
-        match step {
-            DeploymentStep::RestoreOriginal => {
-                let mut recovery = body.clone();
-                recovery["action"] = json!("recover-original");
-                control(session, &recovery)?;
-            }
-            DeploymentStep::PersistTarget => {
-                *node = store
-                    .update_polygon_node(node)
-                    .map_err(|error| error.to_string())?;
-            }
-            DeploymentStep::AuthorizeActive => {
-                let mut authorization = body.clone();
-                authorization["action"] = json!("authorize-active");
-                send_secret_action(session, &authorization, &secret)?;
-            }
-            DeploymentStep::ImportParent => send_credential(session, &body, &secret)?,
-            DeploymentStep::ImportSigner => send_signer(
-                session,
-                &body,
-                &original
-                    .as_ref()
-                    .ok_or("original Polygon signer is missing")?
-                    .secret,
-            )?,
-            DeploymentStep::ApplyFirewall => {
-                // Every original/credential read, download and native preparation
-                // has completed before the bounded firewall transaction begins.
-                pending = Some(play(
-                    session,
-                    target,
-                    &built,
-                    "ansible/polygon/firewall.yml",
-                    say,
-                )?);
-            }
-            DeploymentStep::ConfirmFirewall => {
-                let run = pending
-                    .as_ref()
-                    .ok_or("no exact Polygon firewall candidate")?;
-                let fresh = Session::open(target).map_err(|error| error.to_string())?;
-                let mut confirmation = body.clone();
-                confirmation["action"] = json!("confirm");
-                confirmation["firewall"] = json!({"run":run.as_str(),"bundle":built.sha256});
-                control(&fresh, &confirmation)?;
-                confirmed = Some(bundle(&erpc_ops::firewall_inventory(
-                    &inventory,
-                    run,
-                    &built.sha256,
-                )?)?);
-            }
-            DeploymentStep::Activate => {
-                return Ok(play(
-                    session,
-                    target,
-                    confirmed
-                        .as_ref()
-                        .ok_or("Polygon firewall was not confirmed")?,
-                    "ansible/polygon/activate.yml",
-                    say,
-                )?
-                .as_str()
-                .into());
-            }
-            _ => return Err("unsupported Polygon deployment step".into()),
-        }
-        Ok(String::new())
-    })
-}
-
-fn emit_json(value: &Value, stdout: &mut impl FnMut(&str)) {
-    stdout(&value.to_string());
-}
-fn emit_log(
-    stream: erpc_ssh::Stream,
-    line: &str,
-    json_out: bool,
-    stdout: &mut impl FnMut(&str),
-    stderr: &mut impl FnMut(&str),
-) {
-    if json_out {
-        emit_json(
-            &json!({"journal":line,"stream":match stream {
-            erpc_ssh::Stream::Stdout=>"stdout",erpc_ssh::Stream::Stderr=>"stderr"}}),
-            stdout,
-        );
-    } else {
-        stderr(line);
-    }
-}
-
-fn logs(
-    session: &Session,
-    node: &PolygonNode,
-    network: &str,
-    args: &ArgMatches,
-    json_out: bool,
-) -> Result<Value, String> {
-    let profile = Network::get(network)?;
-    let contract = Contract::new(
-        network,
-        owner(node)?,
-        &node.architecture,
-        &profile.bor_genesis_hash,
-        &profile.heimdall_genesis.sha256,
-    )?;
-    let contract = if node.role == "validator" {
-        let validator = node
-            .validator
-            .as_ref()
-            .ok_or("Polygon validator authority is missing")?;
-        contract.validator(&validator.signer, &validator.stake_owner)?
-    } else {
-        contract
-    };
-    let command = Command::logs(
-        &contract,
-        one(args, "component").unwrap_or("all"),
-        args.get_one::<u32>("lines").copied().unwrap_or(100),
-        flag(args, "follow"),
-    )?;
-    let output = Say { quiet: false };
-    session
-        .stream(&RemoteCommand::Polygon(command), &mut |stream, line| {
-            emit_log(
-                stream,
-                line,
-                json_out,
-                &mut crate::print_line,
-                &mut |text| output.line(text),
-            );
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(json!({"logs":"complete"}))
-}
-
-fn runtime_action(node: &PolygonNode, verb: &str) -> Result<&'static str, String> {
-    if verb == "stop" {
-        return Ok("stop-v2");
-    }
-    reviewed(node)?;
-    match verb {
-        "start" => Ok("start-v3"),
-        "restart" => Ok("restart-v3"),
-        _ => Err("unsupported Polygon runtime action".into()),
-    }
-}
-
-fn change_target(
-    node: &mut PolygonNode,
-    verb: &str,
-    network: &str,
-    args: &ArgMatches,
-) -> Result<(), String> {
-    if verb == "update" {
-        node.profile = serde_json::to_value(Network::get(network)?)
-            .map_err(|_| "cannot encode reviewed target")?;
-    }
-    reviewed(node)?;
-    if let Some(reference) = one(args, "l1-execution") {
-        OpRef::parse(reference).map_err(|_| "invalid parent op reference")?;
-        node.upstream_ref = reference.into();
-    }
-    if let Some(ip) = one(args, "advertise-ip") {
-        node.advertise_ip = advertise(ip)?;
-    }
-    node.rpc_allow = access(args, "rpc-allow", &node.rpc_allow)?;
-    node.management_allow = access(args, "management-allow", &node.management_allow)?;
-    node.monitoring_allow = access(args, "monitoring-allow", &node.monitoring_allow)?;
-    if let Some(authority) = node.validator.as_mut() {
-        authority.sentries = validator_sentries(args, &authority.sentries)?;
-        if flag(args, "activate-validator") {
-            authority.phase = "active".into();
-        }
-    }
-    Ok(())
-}
-
-fn plan(mut node: PolygonNode, network: &str, args: &ArgMatches) -> Result<Value, String> {
-    if one(args, "change") == Some("update") {
-        node.profile = serde_json::to_value(Network::get(network)?)
-            .map_err(|_| "cannot encode reviewed Polygon update")?;
-    }
-    if let Some(authority) = node.validator.as_mut()
-        && flag(args, "activate-validator")
-    {
-        authority.phase = "active".into();
-    }
-    let mut value = json!({"name":node.name,"network":network,"change":one(args,"change").unwrap_or("deploy"),
-        "desired_profile":operation_profile(&node),"reviewed_profile":Network::get(network)?,
-        "sync_order":["heimdall","bor"],"bootstrap":"authenticated migrated genesis; no community snapshot",
-        "destroy_preserves_data":true,"live_acceptance":"deferred"});
-    if let Some(authority) = node.validator {
-        value["validator_authority"] = json!({"phase":authority.phase,"stake_owner":authority.stake_owner,
-            "signer":authority.signer,"original_custody_ready":authority.original_ready,"sentries":authority.sentries});
-        value["active_precondition"] = json!(
-            "healthy original observer and current admission/owner; fresh authorization before stop"
-        );
-        value["external_only"] = json!(["owner registration", "staking", "approval", "funding"]);
-    }
-    Ok(value)
-}
-
-fn operation(
-    role: &str,
-    verb: &str,
-    network: &str,
-    args: &ArgMatches,
-    say: &Say,
-) -> Result<Value, String> {
-    if verb == "init" {
-        return init(role, network, args, say);
-    }
-    let (store, vault) = open(network, args)?;
-    if verb == "list" {
-        return Ok(json!({"nodes":store.polygon_nodes(role).map_err(|e|e.to_string())?}));
-    }
-    let mut node = find(&store, args, role)?;
-    if verb == "plan" {
-        return plan(node, network, args);
-    }
-    if flag(args, "restore-keys")
-        && flag(args, "activate-validator")
-        && node
-            .validator
-            .as_ref()
-            .is_some_and(|value| value.phase == "observing")
-    {
-        return Err("restore and restart the original observer first, then request --activate-validator after it is healthy".into());
-    }
-    let target = target(&node, args)?;
-    let session = Session::open(&target).map_err(|e| e.to_string())?;
-    if verb == "status" {
-        return control(&session, &request(&node, "status")?);
-    }
-    if verb == "logs" {
-        return logs(&session, &node, network, args, say.quiet);
-    }
-    if verb == "registration" {
-        if role != "validator" {
-            return Err("registration requires the validator role".into());
-        }
-        let mut body = request(&node, "registration")?;
-        body["registration_action"] =
-            json!(one(args, "action").ok_or("registration requires --action")?);
-        return control(&session, &body);
-    }
-    common::go_ahead(flag(args, "yes"), "no Polygon host changed").map_err(|e| e.to_string())?;
-    match verb {
-        "deploy" | "update" | "update-config" => {
-            change_target(&mut node, verb, network, args)?;
-            // Active phase is committed only after host admission succeeds,
-            // and always before any new native preparation or credential grant.
-            node.last_run = deploy(&session, &target, &mut node, &store, &vault, args, say)?;
-            node.last_result = format!("{verb} complete; Heimdall synchronization precedes Bor");
-            store
-                .update_polygon_node(&node)
-                .map_err(|e| e.to_string())?;
-            Ok(
-                json!({"name":node.name,"accepted":true,"synchronization":"inspect status; clients start asynchronously","run":node.last_run}),
-            )
-        }
-        "start" | "stop" | "restart" => {
-            // An old installed helper cannot acknowledge the new startup
-            // protocol and silently start its pre-Karwar release pair.
-            let action = runtime_action(&node, verb)?;
-            let result = match control(&session, &request(&node, action)?) {
-                Ok(value) => value,
-                Err(_) if verb == "stop" => {
-                    // An old or incomplete installed helper cannot enforce the
-                    // current account protocol. A sealed carried stop never
-                    // adopts accounts or publishes a replacement helper.
-                    let vars = variables(&node, None, &intent()?, false)?;
-                    node.last_run = play(
-                        &session,
-                        &target,
-                        &bundle(&inventory(&node, &vars))?,
-                        "ansible/polygon/stop.yml",
-                        say,
-                    )?
-                    .as_str()
-                    .into();
-                    json!({"stopped":true,"data_retained":true})
-                }
-                Err(error) => return Err(error),
-            };
-            node.last_result = format!("{verb} complete");
-            store
-                .update_polygon_node(&node)
-                .map_err(|e| e.to_string())?;
-            Ok(result)
-        }
-        "destroy" => {
-            // A carried guarded controller also retires an interrupted first preparation.
-            let vars = variables(&node, None, &intent()?, false)?;
-            node.last_run = play(
-                &session,
-                &target,
-                &bundle(&inventory(&node, &vars))?,
-                "ansible/polygon/destroy.yml",
-                say,
-            )?
-            .as_str()
-            .into();
-            node.last_result =
-                "retired; original encrypted identities and all history retained".into();
-            store
-                .update_polygon_node(&node)
-                .map_err(|e| e.to_string())?;
-            Ok(json!({"retired":true,"data_retained":true}))
-        }
-        _ => Err("unsupported Polygon RPC operation".into()),
-    }
-}
-pub(crate) fn report_status(
-    result: Result<Value, String>,
-    json_out: bool,
-    output: &mut dyn FnMut(&str),
-) -> Outcome {
-    crate::node::report::status(result, "/ready", json_out, output)
-}
-
-pub(crate) fn run_role(
-    role: &str,
-    verb: &str,
-    args: &ArgMatches,
-    network: Option<&str>,
-    json_out: bool,
-) -> Outcome {
-    if !["fullnode", "validator"].contains(&role) {
-        return Outcome::Usage("unsupported Polygon role".into());
-    }
-    let Some(network) = network.filter(|n| ["mainnet", "amoy"].contains(n)) else {
-        return Outcome::Usage("Polygon requires explicit --network mainnet or amoy".into());
-    };
-    let say = Say { quiet: json_out };
-    let result = operation(role, verb, network, args, &say);
-    if verb == "status" {
-        return report_status(result, json_out, &mut crate::print_line);
-    }
-    match result {
-        Ok(value) => {
-            let unhealthy = verb == "registration"
-                && one(args, "action") == Some("validate")
-                && value["eligible"] != true;
-            if json_out {
-                emit_json(&value, &mut crate::print_line);
-            } else {
-                say.line(&serde_json::to_string_pretty(&value).unwrap_or_default());
-            }
-            if unhealthy {
-                Outcome::Failed(if value["observer_ready"] == true {
-                    "Polygon observer is ready; external admission and explicit --activate-validator are still required".into()
-                } else if verb == "registration" {
-                    "Polygon original signer is not currently validated for both chain views and the separate owner".into()
-                } else {
-                    "Polygon is not ready; inspect separate Heimdall, Bor and parent progress"
-                        .into()
-                })
-            } else {
-                Outcome::Done(String::new())
-            }
-        }
-        Err(error) => Outcome::Failed(error),
-    }
-}
+#[cfg(test)]
+pub(crate) use lifecycle::report_status;
+pub(crate) use lifecycle::run_role;
+#[cfg(test)]
+use lifecycle::{change_target, emit_log, plan, runtime_action};
+#[cfg(test)]
+use operations::{DeploymentStep, deployment_steps};
+use operations::{deploy, emit_json, init};
+use setup::{
+    access, advertise, bundle, find, intent, inventory, open, operation_profile, original_signer,
+    play, reserve_validator, stake_owner, validator_sentries, variables,
+};
 
 #[cfg(test)]
 mod tests {

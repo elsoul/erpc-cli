@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Avalanche command surface: node/rpc aliases and explicit validator intent.
+
 use crate::account::commands::Outcome;
+
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
+
 use erpc_core::chain::{Role, Verb};
 
 pub(crate) const EXTRA: &[Verb] = &[
@@ -28,9 +31,8 @@ pub(crate) const EXTRA: &[Verb] = &[
         read_only: true,
     },
 ];
-#[allow(clippy::too_many_lines)]
-pub(crate) fn args(sub: Command, verb: &Verb) -> Command {
-    let mut sub = sub;
+
+fn base_and_init_args(mut sub: Command, verb: &Verb) -> Command {
     if verb.name != "list" {
         sub = sub
             .arg(
@@ -90,6 +92,11 @@ pub(crate) fn args(sub: Command, verb: &Verb) -> Command {
             );
         }
     }
+    sub
+}
+
+pub(crate) fn args(sub: Command, verb: &Verb) -> Command {
+    let mut sub = base_and_init_args(sub, verb);
     if verb.name == "status" {
         sub = sub.arg(Arg::new("registration").long("registration").value_parser(value_parser!(std::path::PathBuf)).help("Prepared registration JSON, to compare the intended term with observed admission"));
     }
@@ -163,6 +170,7 @@ pub(crate) fn args(sub: Command, verb: &Verb) -> Command {
     }
     sub
 }
+
 pub(crate) async fn run(
     role: Role,
     verb: &Verb,

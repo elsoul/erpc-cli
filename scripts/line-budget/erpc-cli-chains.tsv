@@ -1,31 +1,6 @@
 # SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 # SPDX-License-Identifier: Apache-2.0
 # path	kind	max_prod_lines	max_too_many_lines_allows
-crates/erpc/src/chains/arbitrum/validator.rs	ratchet	757	0
-crates/erpc/src/chains/arc/deploy.rs	ratchet	739	0
-crates/erpc/src/chains/arc/init.rs	ratchet	496	1
-crates/erpc/src/chains/arc/ops.rs	ratchet	752	0
-crates/erpc/src/chains/arc/rpc.rs	ratchet	511	0
-crates/erpc/src/chains/arc/validator/ops.rs	ratchet	574	0
-crates/erpc/src/chains/avax/ops.rs	ratchet	711	1
-crates/erpc/src/chains/avax/tree.rs	ratchet	186	1
-crates/erpc/src/chains/bitcoin/rpc.rs	ratchet	636	0
-crates/erpc/src/chains/bsc/rpc.rs	ratchet	580	0
-crates/erpc/src/chains/eth/deploy.rs	ratchet	782	0
-crates/erpc/src/chains/eth/init.rs	ratchet	571	1
-crates/erpc/src/chains/eth/ops.rs	ratchet	650	0
-crates/erpc/src/chains/eth/validator.rs	ratchet	1081	0
-crates/erpc/src/chains/hyperliquid/aqa.rs	ratchet	908	0
-crates/erpc/src/chains/hyperliquid/ops.rs	ratchet	446	0
-crates/erpc/src/chains/hyperliquid/validator.rs	ratchet	649	0
-crates/erpc/src/chains/kaia/rpc.rs	ratchet	677	0
-crates/erpc/src/chains/monad/ops.rs	ratchet	617	2
-crates/erpc/src/chains/monad/tree.rs	ratchet	114	1
-crates/erpc/src/chains/near/rpc.rs	ratchet	642	0
-crates/erpc/src/chains/nitro/rpc.rs	ratchet	626	0
-crates/erpc/src/chains/polygon/rpc.rs	ratchet	1065	0
-crates/erpc/src/chains/robinhood/validator.rs	ratchet	781	0
-crates/erpc/src/chains/rollup/ops.rs	ratchet	572	0
 crates/erpc/src/chains/solana/migration/execute.rs	ratchet	412	0
 crates/erpc/src/chains/solana/migration/mod.rs	ratchet	622	0
 crates/erpc/src/chains/solana/native/deploy.rs	ratchet	501	0
@@ -36,5 +11,3 @@ crates/erpc/src/chains/solana/rpc/mod.rs	ratchet	529	0
 crates/erpc/src/chains/solana/validator/deploy.rs	ratchet	645	0
 crates/erpc/src/chains/solana/validator/init.rs	ratchet	715	0
 crates/erpc/src/chains/solana/validator/keys.rs	ratchet	540	0
-crates/erpc/src/chains/sui/node.rs	ratchet	712	1
-crates/erpc/src/chains/tron/node.rs	ratchet	607	1
