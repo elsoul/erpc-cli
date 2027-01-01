@@ -39,7 +39,7 @@ pub(crate) fn builds_or_deploys(command: &[String]) -> bool {
     };
     match read.command {
         Some(crate::Command::Worker { action }) => match *action {
-            crate::worker::Action::Deploy { .. } | crate::worker::Action::Build { .. } => true,
+            crate::worker::Action::Deploy(..) | crate::worker::Action::Build { .. } => true,
             crate::worker::Action::Run { check, .. } => check,
             _ => false,
         },
