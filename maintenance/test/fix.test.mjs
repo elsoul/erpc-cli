@@ -50,7 +50,9 @@ test("manifests, workflows, scripts, the agent and the trust lists are refused",
     "scripts/check-endpoints.sh",
     "maintenance/src/fix.mjs",
     "crates/erpc-core/src/endpoints.rs",
+    "crates/erpc-core/src/endpoints/validate.rs",
     "crates/erpc-auth/src/allowlist.rs",
+    "crates/erpc-auth/src/allowlist/sub.rs",
     "crates/erpc-auth/src/lib.rs",
     "crates/erpc-wallet/src/lib.rs",
     "crates/erpc-x402/tests/pay.rs",
@@ -61,6 +63,12 @@ test("manifests, workflows, scripts, the agent and the trust lists are refused",
     const result = checkPatch(raw(modified(path)), stat([1, 1, path]));
     assert.equal(result.ok, false, path);
   }
+  const addedSubmodule = checkPatch(
+    raw(added("crates/erpc-core/src/endpoints/extra.rs")),
+    stat([10, 0, "crates/erpc-core/src/endpoints/extra.rs"]),
+  );
+  assert.equal(addedSubmodule.ok, false);
+  assert.match(addedSubmodule.problems.join(), /only a person changes/);
 });
 
 test("deletions, mode changes, symlinks and binaries are refused", () => {

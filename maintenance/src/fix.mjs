@@ -28,6 +28,9 @@ const ALLOWED_PATH = /^crates\/[A-Za-z0-9_-]+\/(?:src|tests|benches|examples)\/[
 // Inside that, files that decide where erpc connects or which hosts it
 // trusts stay a person's change.
 const DENIED_PATHS = new Set(["crates/erpc-core/src/endpoints.rs", "crates/erpc-auth/src/allowlist.rs"]);
+const DENIED_PREFIXES = ["crates/erpc-core/src/endpoints/", "crates/erpc-auth/src/allowlist/"];
+const isDeniedPath = (path) =>
+  DENIED_PATHS.has(path) || DENIED_PREFIXES.some((prefix) => path.startsWith(prefix));
 // The money and secret-custody crates: a fix there is a person's change, read line by line.
 const DENIED_CRATES = new Set(["erpc-wallet", "erpc-x402", "erpc-secret", "erpc-auth"]);
 
@@ -146,7 +149,7 @@ export function checkPatch(raw, numstat) {
     if (newMode !== "100644") problems.push(`${path}: not a regular file (mode ${newMode})`);
     if (!ALLOWED_PATH.test(path) || path.includes("..") || path.includes("//")) {
       problems.push(`${path}: outside the paths a fix may change`);
-    } else if (DENIED_PATHS.has(path) || DENIED_CRATES.has(path.split("/")[1])) {
+    } else if (isDeniedPath(path) || DENIED_CRATES.has(path.split("/")[1])) {
       problems.push(`${path}: a file only a person changes`);
     }
   }
