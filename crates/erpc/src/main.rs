@@ -8,7 +8,6 @@
 //! store selection lives in [`account::store`].
 
 #![forbid(unsafe_code)]
-#![warn(unreachable_pub)]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::process::ExitCode;

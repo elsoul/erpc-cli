@@ -80,7 +80,7 @@ each patch it:
   result (`checkPatch` in `src/fix.mjs`): only `.rs` files under a crate's
   `src`, `tests`, `benches` or `examples`, modified or added, regular
   files, no binaries, at most 20 files and 600 lines, never
-  `endpoints.rs`, and nothing in the money and secret-custody crates
+  `endpoints.rs` or `endpoints/`, and nothing in the money and secret-custody crates
   (`erpc-wallet`, `erpc-x402`, `erpc-secret`, `erpc-auth`). Manifests and
   `Cargo.lock` are a person's change;
 - takes only the PR numbers the report job named (`FIX_CANDIDATES`), not

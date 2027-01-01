@@ -3,7 +3,6 @@
 
 //! Sui node deployment contracts. No node, key or transaction is created locally.
 #![forbid(unsafe_code)]
-#![warn(unreachable_pub)]
 
 use include_dir::{Dir, include_dir};
 

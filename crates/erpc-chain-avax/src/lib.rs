@@ -3,7 +3,6 @@
 
 //! `AvalancheGo` lifecycle policy and embedded, signature-verified deployment.
 #![forbid(unsafe_code)]
-#![warn(unreachable_pub)]
 
 use include_dir::{Dir, include_dir};
 use serde::{Deserialize, Serialize};

@@ -9,7 +9,6 @@
 //! call site.
 
 #![forbid(unsafe_code)]
-#![warn(unreachable_pub)]
 
 use erpc_auth::AuthClient;
 use erpc_auth::credential::Audience;

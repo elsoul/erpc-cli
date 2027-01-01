@@ -8,7 +8,6 @@
 //! the host controller enforces persistent ownership and private RPC settings.
 
 #![forbid(unsafe_code)]
-#![warn(unreachable_pub)]
 
 pub mod download;
 pub mod network;

@@ -1,4 +1,3 @@
 # SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 # SPDX-License-Identifier: Apache-2.0
 # path	kind	max_prod_lines	max_too_many_lines_allows
-crates/erpc-core/src/endpoints.rs	ratchet	639	0

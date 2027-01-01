@@ -3,6 +3,36 @@
 
 //! Security check entry points for authenticated ERPC server rentals.
 
+use posture_details::{
+    Firewall, FirewallEvidence, Jail, Metadata, Ports, Ssh, Switch, UpdateStatus, Updates,
+};
+
+use std::collections::HashSet;
+
+use std::fmt::Write as _;
+
+use std::net::Ipv4Addr;
+
+use erpc_ai::session::Access as _;
+
+use erpc_auth::client::{JsonResponseLimits, REQUEST_TIMEOUT};
+
+use erpc_auth::credential::Audience;
+
+use erpc_auth::{AuthClient, HttpError};
+
+use erpc_core::endpoints::{
+    SECURITY_CHECK_QUOTE_URL, SECURITY_CHECK_SELECT_URL, SECURITY_CHECK_SERVERS_URL,
+};
+
+use serde::{Deserialize, Serialize};
+
+use zeroize::Zeroizing;
+
+use crate::account::commands::{Outcome, Said};
+
+use crate::ai::vps_access::HostLogin;
+
 #[path = "posture_billing.rs"]
 mod billing;
 
@@ -14,27 +44,6 @@ mod posture_keys;
 
 #[path = "posture_view.rs"]
 mod posture_view;
-
-use posture_details::{
-    Firewall, FirewallEvidence, Jail, Metadata, Ports, Ssh, Switch, UpdateStatus, Updates,
-};
-
-use std::collections::HashSet;
-use std::fmt::Write as _;
-use std::net::Ipv4Addr;
-
-use erpc_ai::session::Access as _;
-use erpc_auth::client::{JsonResponseLimits, REQUEST_TIMEOUT};
-use erpc_auth::credential::Audience;
-use erpc_auth::{AuthClient, HttpError};
-use erpc_core::endpoints::{
-    SECURITY_CHECK_QUOTE_URL, SECURITY_CHECK_SELECT_URL, SECURITY_CHECK_SERVERS_URL,
-};
-use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
-
-use crate::account::commands::{Outcome, Said};
-use crate::ai::vps_access::HostLogin;
 
 #[derive(clap::Args)]
 #[command(next_help_heading = "Server Security Check")]
@@ -141,11 +150,14 @@ fn inventory_failed() -> Outcome {
     Outcome::Failed(t!("node_check.inventory_failed"))
 }
 
-// The account API stores IDs as safe JavaScript integers.
 const MAX_RENTAL_ID: u64 = (1 << 53) - 1;
+
 const MAX_INVENTORY_SERVERS: usize = 256;
+
 const INVENTORY_LIMITS: JsonResponseLimits = preflight_limits(128 * 1024);
+
 const SELECTION_LIMITS: JsonResponseLimits = preflight_limits(4096);
+
 const QUOTE_LIMITS: JsonResponseLimits = preflight_limits(4096);
 
 const fn preflight_limits(ok_bytes: usize) -> JsonResponseLimits {
@@ -243,685 +255,19 @@ fn selection_body(server: Server) -> serde_json::Value {
     serde_json::json!({ "server": server.canonical_id() })
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Preflight {
-    status: String,
-    checks: PreflightChecks,
-}
+mod lifecycle;
+mod operations;
+mod setup;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PreflightChecks {
-    session: String,
-    rental: String,
-    provisioning: String,
-    listeners: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SelectionReply {
-    server: ListedServer,
-    report: Preflight,
-}
-
-struct AuthorizedServer {
-    rental: Server,
-    address: Ipv4Addr,
-}
-
-fn verify_selection(
-    status: u16,
-    body: &str,
-    selected: &EligibleServer,
-) -> Result<AuthorizedServer, Outcome> {
-    let refused = || Outcome::Failed(t!("node_check.preflight_failed"));
-    match status {
-        200 if body.len() <= SELECTION_LIMITS.ok_bytes => {}
-        401 => return Err(sign_in()),
-        _ => return Err(refused()),
-    }
-    let SelectionReply { server, report } = serde_json::from_str(body).map_err(|_| refused())?;
-    let server = server.project().ok_or_else(refused)?;
-    (server.rental == selected.rental
-        && server.address == selected.address
-        && report.status == "preflight-only"
-        && report.checks.session == "verified"
-        && report.checks.rental == "active"
-        && report.checks.provisioning == "ready"
-        && report.checks.listeners == "not-observed")
-        .then_some(AuthorizedServer {
-            rental: selected.rental,
-            address: server.address,
-        })
-        .ok_or_else(refused)
-}
-
-fn list_body(status: u16, body: String) -> Result<Zeroizing<String>, Outcome> {
-    let body = Zeroizing::new(body);
-    match status {
-        200 => Ok(body),
-        401 => Err(sign_in()),
-        _ => Err(inventory_failed()),
-    }
-}
-
-struct Account {
-    client: AuthClient,
-    access: crate::ai::StoreAccess,
-}
-
-impl Account {
-    fn open() -> Result<Self, Outcome> {
-        let client = AuthClient::new().map_err(|_| inventory_failed())?;
-        let access = crate::ai::StoreAccess::open(client.clone()).map_err(|_| sign_in())?;
-        Ok(Self { client, access })
-    }
-
-    async fn read_list(
-        &self,
-        url: &str,
-        limits: JsonResponseLimits,
-    ) -> Result<Zeroizing<String>, Outcome> {
-        let token = self.access.access_token().await.map_err(|_| sign_in())?;
-        let (status, body) = self
-            .client
-            .get_with_token_bounded(Audience::AuthApi, url, &token, limits)
-            .await
-            .map_err(|error| match error {
-                HttpError::ResponseLimit { status: 401, .. } => sign_in(),
-                _ => inventory_failed(),
-            })?;
-        list_body(status, body)
-    }
-
-    /// The price quote, or why there is none: the HTTP status and the
-    /// service's allowlisted error code, a timeout or a failed request.
-    async fn read_quote(&self) -> Result<Zeroizing<String>, Outcome> {
-        let token = self.access.access_token().await.map_err(|_| sign_in())?;
-        quote_reply(
-            self.client
-                .get_with_token_bounded(
-                    Audience::AuthApi,
-                    SECURITY_CHECK_QUOTE_URL,
-                    &token,
-                    QUOTE_LIMITS,
-                )
-                .await,
-        )
-    }
-
-    async fn eligible(&self) -> Result<Vec<EligibleServer>, Outcome> {
-        let body = self
-            .read_list(SECURITY_CHECK_SERVERS_URL, INVENTORY_LIMITS)
-            .await?;
-        parse_eligible(&body).ok_or_else(inventory_failed)
-    }
-
-    async fn select_rental(&self, server: Server) -> Result<(u16, Zeroizing<String>), Outcome> {
-        let refused = || Outcome::Failed(t!("node_check.preflight_failed"));
-        let token = self.access.access_token().await.map_err(|_| sign_in())?;
-        let request = selection_body(server);
-        let (status, body) = self
-            .client
-            .post_with_token_bounded(
-                Audience::AuthApi,
-                SECURITY_CHECK_SELECT_URL,
-                &token,
-                request.to_string().into_bytes(),
-                None,
-                SELECTION_LIMITS,
-            )
-            .await
-            .map_err(|error| match error {
-                HttpError::ResponseLimit { status: 401, .. } => sign_in(),
-                _ => refused(),
-            })?;
-        Ok((status, Zeroizing::new(body)))
-    }
-}
-
-/// The quote's body, or what the operator is told instead.
-fn quote_reply(reply: Result<(u16, String), HttpError>) -> Result<Zeroizing<String>, Outcome> {
-    use billing::QuoteFailure as Failure;
-    let (status, body) = reply.map_err(|error| match error {
-        HttpError::ResponseLimit { status: 401, .. } => sign_in(),
-        HttpError::ResponseLimit { status, .. } => Failure::Oversized(status).outcome(),
-        HttpError::Timeout { .. } => Failure::Timeout.outcome(),
-        HttpError::Malformed { .. } => Failure::Unreadable.outcome(),
-        _ => Failure::Transport.outcome(),
-    })?;
-    let body = Zeroizing::new(body);
-    match status {
-        200 => Ok(body),
-        401 => Err(sign_in()),
-        _ => Err(Failure::refused(status, &body).outcome()),
-    }
-}
-
-fn sign_in() -> Outcome {
-    Outcome::NoSession(t!("node_check.sign_in"))
-}
-
-async fn list(json: bool) -> Outcome {
-    let account = match Account::open() {
-        Ok(account) => account,
-        Err(outcome) => return outcome,
-    };
-    let servers = match account.eligible().await {
-        Ok(servers) => servers,
-        Err(outcome) => return outcome,
-    };
-    if json {
-        let summaries = servers
-            .iter()
-            .map(EligibleServer::summary)
-            .collect::<Vec<_>>();
-        return Said::Json(serde_json::json!({ "servers": summaries })).done();
-    }
-    if servers.is_empty() {
-        return Outcome::Done(t!("node_check.no_servers"));
-    }
-    let labels = servers
-        .iter()
-        .map(EligibleServer::label)
-        .collect::<Vec<_>>();
-    Outcome::Done(labels.join("\n"))
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Nftables {
-    TablesPresent,
-    NoTablesObserved,
-    NotObserved,
-}
-
-impl Nftables {
-    fn report(&self) -> String {
-        match self {
-            Self::TablesPresent => t!("node_check.nftables_present"),
-            Self::NoTablesObserved => t!("node_check.nftables_empty"),
-            Self::NotObserved => t!("node_check.nftables_unknown"),
-        }
-    }
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Posture {
-    listeners: erpc_api::node_check::Finding,
-    nftables: Nftables,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ports: Option<Ports>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ssh: Option<Ssh>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    firewall: Option<Firewall>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    fail2ban: Option<Jail>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    metadata: Option<Metadata>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    updates: Option<Updates>,
-    /// The plain-text key search: local to this screen, never in the
-    /// billing facts, and without its places in `--json`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    keys: Option<posture_keys::Keys>,
-}
-
-impl Posture {
-    fn valid(&self) -> bool {
-        self.ports.as_ref().is_none_or(Ports::valid)
-            && self.metadata.as_ref().is_none_or(Metadata::valid)
-            && self.updates.as_ref().is_none_or(Updates::valid)
-            && self.keys.as_ref().is_none_or(posture_keys::Keys::valid)
-    }
-
-    /// The local findings, by id, for `localFindings`: the `EnvironmentFile`
-    /// policy review, then those the key search raises.
-    fn local_findings(&self) -> Vec<&'static str> {
-        let mut ids = Vec::new();
-        if self
-            .metadata
-            .as_ref()
-            .is_some_and(Metadata::has_environment_reference)
-        {
-            ids.push("review_env_file_use");
-        }
-        if let Some(keys) = &self.keys {
-            ids.extend(keys.findings());
-        }
-        ids
-    }
-
-    pub(super) fn report(&self) -> String {
-        let mut text = String::new();
-        let _ = writeln!(
-            text,
-            "{}\n{}",
-            super::check::summary(self.listeners),
-            self.nftables.report()
-        );
-        if let Some(ports) = &self.ports {
-            ports.describe(&mut text);
-        }
-        if let Some(ssh) = &self.ssh {
-            ssh.describe(&mut text);
-        }
-        if let Some(firewall) = &self.firewall {
-            firewall.describe(&mut text);
-        }
-        if let Some(jail) = self.fail2ban {
-            jail.describe(&mut text);
-        }
-        if let Some(metadata) = &self.metadata {
-            metadata.describe(&mut text);
-        }
-        if let Some(updates) = &self.updates {
-            updates.describe(&mut text);
-        }
-        if let Some(keys) = &self.keys {
-            keys.describe(&mut text);
-        }
-        text.push_str(&t!("node_check.remote_limits"));
-        text
-    }
-
-    pub(super) fn billing_facts(&self) -> serde_json::Value {
-        let (tcp, udp) = self
-            .ports
-            .as_ref()
-            .map_or(("unknown", "unknown"), Ports::facts);
-        let (redis_binding, daemon_review) = self
-            .ports
-            .as_ref()
-            .map_or(("unknown", "unknown"), Ports::category_facts);
-        let (service_env, credential_sources) = self
-            .metadata
-            .as_ref()
-            .map_or(("unknown", "unknown"), Metadata::facts);
-        serde_json::json!({
-            "listeners": self.listeners,
-            "nftables": self.nftables,
-            "tcp": tcp,
-            "udp": udp,
-            "redis_binding": redis_binding,
-            "daemon_review": daemon_review,
-            "ssh_password": self.ssh.as_ref().map_or(Switch::Unknown, |ssh| ssh.password.billing_fact()),
-            "ssh_keyboard_interactive": self.ssh.as_ref().map_or(Switch::Unknown, |ssh| ssh.keyboard_interactive.billing_fact()),
-            "firewall_ipv4": self.firewall.as_ref().map_or(FirewallEvidence::Unknown, |filter| filter.ipv4),
-            "firewall_ipv6": self.firewall.as_ref().map_or(FirewallEvidence::Unknown, |filter| filter.ipv6),
-            "fail2ban": self.fail2ban.unwrap_or(Jail::Unknown),
-            "service_env": service_env,
-            "credential_sources": credential_sources,
-            "updates": self.updates.as_ref().map_or(UpdateStatus::Unknown, |updates| updates.status),
-        })
-    }
-}
-
-/// How the check logs in to `rental` at `address`, from `identity` (the
-/// key erpc logs in with) and the host key it checks: `--host-key` with
-/// `--ssh-user`, else erpc's pin of this VPS (or of the server kept in the
-/// ERPC account at its address) from `pinned`. When it cannot,
-/// a line for each piece it lacks. Read on this machine only: nothing
-/// reaches the server or the account.
-fn login(
-    (rental, address): (Server, Ipv4Addr),
-    explicit_key: Option<(&str, &str)>,
-    identity: Option<erpc_ssh::Identity>,
-    pinned: impl FnOnce(&str, u64) -> Option<HostLogin>,
-) -> Result<erpc_ssh::Target, String> {
-    let host = address.to_string();
-    let host_login = match explicit_key {
-        Some((key, user)) => erpc_ssh::HostKey::parse(key)
-            .map(|host_key| HostLogin {
-                host_key,
-                user: user.to_owned(),
-                port: 22,
-            })
-            .map_err(|_| t!("node_check.login_bad_host_key")),
-        None => (rental.kind == Kind::Vps)
-            .then(|| pinned(&host, rental.id))
-            .flatten()
-            .ok_or_else(|| {
-                t!(
-                    "node_check.login_no_pin",
-                    kind = rental.kind.flag(),
-                    id = rental.id
-                )
-            }),
-    };
-    match (identity, host_login) {
-        (Some(identity), Ok(host_login)) => Ok(host_login.target(host, identity)),
-        (identity, host_login) => {
-            let mut missing = Vec::new();
-            if identity.is_none() {
-                missing.push(t!("node_check.login_no_identity"));
-            }
-            missing.extend(host_login.err());
-            Err(missing.join("\n"))
-        }
-    }
-}
-
-/// [`login`] with this machine's key and pins.
-fn login_here(
-    rental: Server,
-    address: Ipv4Addr,
-    explicit_key: Option<(&str, &str)>,
-) -> Result<erpc_ssh::Target, String> {
-    login(
-        (rental, address),
-        explicit_key,
-        crate::ai::vps_access::security_identity(),
-        crate::ai::vps_access::security_pin,
-    )
-}
-
-/// Stops a run that cannot log in to `server` before anything is asked or
-/// quoted, saying which piece is missing.
-fn able_to_log_in(
-    server: &EligibleServer,
-    login: Result<erpc_ssh::Target, String>,
-) -> Result<(), Outcome> {
-    login.map(drop).map_err(|missing| {
-        Outcome::Failed(format!(
-            "{}\n{missing}",
-            t!(
-                "node_check.login_unavailable",
-                server = server.rental.canonical_id()
-            )
-        ))
-    })
-}
-
-fn observe_remote(
-    server: &AuthorizedServer,
-    explicit_key: Option<(&str, &str)>,
-) -> Result<Posture, Outcome> {
-    // Read again for the verified address: what was found before the
-    // questions may have changed since.
-    let target = login_here(server.rental, server.address, explicit_key).map_err(|missing| {
-        Outcome::Failed(format!("{}\n{missing}", t!("node_check.remote_failed")))
-    })?;
-    collect_posture(&target).map_err(|failure| Outcome::Failed(failure.message()))
-}
-
-#[derive(Debug)]
-enum PostureFailure {
-    HostConfig,
-    Capture(erpc_ssh::PrivateCaptureError),
-    InvalidJson,
-    InvalidPosture,
-}
-
-impl PostureFailure {
-    fn message(&self) -> String {
-        format!(
-            "{}\n{} [{}]",
-            t!("node_check.remote_failed"),
-            self.reason(),
-            self.code()
-        )
-    }
-
-    fn code(&self) -> &'static str {
-        match self {
-            Self::HostConfig => "ssh_config",
-            Self::Capture(failure) => failure.code(),
-            Self::InvalidJson => "invalid_json",
-            Self::InvalidPosture => "invalid_posture",
-        }
-    }
-
-    fn reason(&self) -> String {
-        use erpc_ssh::PrivateCaptureError as Capture;
-
-        match self {
-            Self::HostConfig => t!("node_check.diag_config"),
-            Self::InvalidJson => t!("node_check.diag_json"),
-            Self::InvalidPosture => t!("node_check.diag_posture"),
-            Self::Capture(error) => match error {
-                Capture::InvalidLimits => t!("node_check.diag_invalid_limits"),
-                Capture::Start => t!("node_check.diag_start"),
-                Capture::Io => t!("node_check.diag_io"),
-                Capture::Timeout => t!("node_check.diag_timeout"),
-                Capture::OutputLimit => t!("node_check.diag_output_limit"),
-                Capture::HostKey => t!("node_check.diag_host_key"),
-                Capture::AgentDenied => t!("node_check.diag_agent"),
-                Capture::AuthenticationDenied => t!("node_check.diag_authentication"),
-                Capture::TransportTimeout => t!("node_check.diag_transport_timeout"),
-                Capture::TransportFailure => t!("node_check.diag_transport_failure"),
-                Capture::SshExit => t!("node_check.diag_ssh_exit"),
-                Capture::Exit(status) => t!("node_check.diag_exit", status = status),
-                Capture::UnexpectedStderr => t!("node_check.diag_stderr"),
-            },
-        }
-    }
-}
-
-fn decode_posture(output: &[u8]) -> Result<Posture, PostureFailure> {
-    let posture: Posture = serde_json::from_slice(output).map_err(|error| {
-        if error.is_syntax() || error.is_eof() {
-            PostureFailure::InvalidJson
-        } else {
-            PostureFailure::InvalidPosture
-        }
-    })?;
-    if !posture.valid() {
-        return Err(PostureFailure::InvalidPosture);
-    }
-    Ok(posture)
-}
-
-fn collect_posture(target: &erpc_ssh::Target) -> Result<Posture, PostureFailure> {
-    let session = erpc_ssh::Session::open(target).map_err(|_| PostureFailure::HostConfig)?;
-    let result = session.run_posture().map_err(PostureFailure::Capture)?;
-    decode_posture(result.expose())
-}
-
-fn select_server(
-    servers: Vec<EligibleServer>,
-    selection: Option<(Kind, u64)>,
-) -> Result<Option<EligibleServer>, Outcome> {
-    let mut servers = servers;
-    if let Some((kind, id)) = selection {
-        return servers
-            .into_iter()
-            .find(|server| server.rental == (Server { kind, id }))
-            .map(Some)
-            .ok_or_else(|| Outcome::Failed(t!("node_check.server_ineligible")));
-    }
-    let mut picker = cliclack::select(t!("node_check.select_server"))
-        .item(None, t!("node_check.cancel"), "")
-        .initial_value(None);
-    for (index, server) in servers.iter().enumerate() {
-        picker = picker.item(Some(index), server.label(), "");
-    }
-    match picker.interact() {
-        Ok(Some(index)) => Ok(Some(servers.swap_remove(index))),
-        Ok(None) => Ok(None),
-        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => Ok(None),
-        Err(_) => Err(Outcome::Failed(t!("node_check.menu_failed"))),
-    }
-}
-
-fn inspection_scope(server: &EligibleServer) -> String {
-    format!(
-        "{}\n{}\n{}\n{}",
-        t!("node_check.remote_scope", server = server.label()),
-        t!("node_check.keys_scope"),
-        t!("node_check.readonly_sudo"),
-        t!("node_check.authorization"),
-    )
-}
-
-async fn menu(
-    json: bool,
-    details: bool,
-    selection: Option<(Kind, u64)>,
-    explicit_key: Option<(String, String)>,
-) -> Outcome {
-    if !crate::account::session::has_terminal() {
-        return Outcome::NeedsTerminal(t!("node_check.terminal_required"));
-    }
-    let account = match Account::open() {
-        Ok(account) => account,
-        Err(outcome) => return outcome,
-    };
-    let servers = match account.eligible().await {
-        Ok(servers) => servers,
-        Err(outcome) => return outcome,
-    };
-    if servers.is_empty() && selection.is_none() {
-        return Outcome::Done(t!("node_check.no_servers"));
-    }
-    let server = match select_server(servers, selection) {
-        Ok(Some(server)) => server,
-        Ok(None) => return Outcome::Done(String::new()),
-        Err(outcome) => return outcome,
-    };
-    let explicit = explicit_key
-        .as_ref()
-        .map(|(key, user)| (key.as_str(), user.as_str()));
-    let late_key = explicit_key.clone();
-    let completed = run_selected(
-        &server,
-        |server| able_to_log_in(server, login_here(server.rental, server.address, explicit)),
-        ask_confirmation,
-        || async {
-            tokio::time::timeout(std::time::Duration::from_secs(45), account.read_quote())
-                .await
-                .map_err(|_| billing::QuoteFailure::Timeout.outcome())?
-        },
-        async |rental| account.select_rental(rental).await,
-        async |verified| collect_selected(verified, late_key).await,
-        async |submission| submission.submit(&account).await,
-    )
-    .await;
-    match completed {
-        Ok(Some(completed)) => completed
-            .render(&server, json, details, posture_view::Look::here())
-            .done(),
-        Ok(None) => Outcome::Done(String::new()),
-        Err(outcome) => outcome,
-    }
-}
-
-fn ask_confirmation(prompt: String) -> Result<bool, Outcome> {
-    match cliclack::confirm(prompt).initial_value(false).interact() {
-        Ok(answer) => Ok(answer),
-        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => Ok(false),
-        Err(_) => Err(Outcome::Failed(t!("node_check.menu_failed"))),
-    }
-}
-
-struct Completed {
-    id: String,
-    result: Posture,
-    model: Result<billing::Receipt, billing::ReportFailure>,
-}
-
-impl Completed {
-    /// `--json`'s record, or the report a person reads, drawn as `look`
-    /// says, with the full evidence after it under `details`.
-    fn render(
-        &self,
-        server: &EligibleServer,
-        json: bool,
-        details: bool,
-        look: posture_view::Look,
-    ) -> Said {
-        let Self { id, result, model } = self;
-        if json {
-            let mut output = serde_json::json!({
-                "server": server.summary(), "source": "pinned_ssh", "posture": result, "requestId": id,
-            });
-            let local = result.local_findings();
-            if !local.is_empty() {
-                output["localFindings"] = local
-                    .into_iter()
-                    .map(|id| serde_json::json!({ "id": id, "source": "pinned_ssh" }))
-                    .collect();
-            }
-            match model {
-                Ok(receipt) => output["modelReport"] = serde_json::json!(receipt),
-                Err(state) => {
-                    output["reportSource"] = serde_json::json!("local_rules");
-                    output["settlement"] = serde_json::json!(state.settlement);
-                    output["settlementDetail"] = serde_json::json!(state);
-                }
-            }
-            return Said::Json(output);
-        }
-        let evidence = details.then(|| self.evidence(server));
-        Said::Text(posture_view::render(
-            server,
-            result,
-            model,
-            id,
-            look,
-            evidence.as_deref(),
-        ))
-    }
-
-    /// Every result the check collected, as the report showed them before
-    /// it was grouped: what `--details` prints after the report.
-    fn evidence(&self, server: &EligibleServer) -> String {
-        let message = match &self.model {
-            Ok(receipt) => receipt.summary(),
-            Err(state) => state.message(&self.id),
-        };
-        format!("{}\n{}\n{message}", server.label(), self.result.report())
-    }
-}
-
-async fn run_selected(
-    server: &EligibleServer,
-    reach: impl FnOnce(&EligibleServer) -> Result<(), Outcome>,
-    mut confirm: impl FnMut(String) -> Result<bool, Outcome>,
-    quote: impl AsyncFnOnce() -> Result<Zeroizing<String>, Outcome>,
-    select: impl AsyncFnOnce(Server) -> Result<(u16, Zeroizing<String>), Outcome>,
-    observe: impl AsyncFnOnce(AuthorizedServer) -> Result<Posture, Outcome>,
-    submit: impl AsyncFnOnce(
-        billing::ReportSubmission,
-    ) -> Result<billing::Receipt, billing::ReportFailure>,
-) -> Result<Option<Completed>, Outcome> {
-    // A run that cannot log in stops before anything is asked or quoted.
-    reach(server)?;
-    if !confirm(inspection_scope(server))? {
-        return Ok(None);
-    }
-    let Some(approved) =
-        billing::ApprovedReport::from_quote(&quote().await?, server.rental, confirm)?
-    else {
-        return Ok(None);
-    };
-    // Resolve the assignment again after consent and before opening SSH.
-    let (status, body) = select(server.rental).await?;
-    let verified = verify_selection(status, &body, server)?;
-    let result = observe(verified).await?;
-    let submission = approved.submission(&result);
-    let id = submission.idempotency_key.clone();
-    let model = submit(submission).await;
-    Ok(Some(Completed { id, result, model }))
-}
-
-async fn collect_selected(
-    verified: AuthorizedServer,
-    explicit_key: Option<(String, String)>,
-) -> Result<Posture, Outcome> {
-    tokio::task::spawn_blocking(move || {
-        let key = explicit_key
-            .as_ref()
-            .map(|(key, user)| (key.as_str(), user.as_str()));
-        observe_remote(&verified, key)
-    })
-    .await
-    .map_err(|_| Outcome::Failed(t!("node_check.remote_failed")))?
-}
+use lifecycle::menu;
+#[cfg(test)]
+use lifecycle::{Completed, run_selected};
+#[cfg(test)]
+use operations::{PostureFailure, decode_posture, login};
+use operations::{able_to_log_in, inspection_scope, login_here, observe_remote, select_server};
+use setup::{Account, AuthorizedServer, Nftables, Posture, list, verify_selection};
+#[cfg(test)]
+use setup::{list_body, quote_reply};
 
 #[cfg(test)]
 mod tests {
