@@ -3,8 +3,6 @@
 
 //! Reference BSC Geth, immutable network/retention and pinned official snapshots.
 
-#![warn(unreachable_pub)]
-
 /// Public validator registration proof verification.
 pub mod validator;
 

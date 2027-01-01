@@ -6,28 +6,43 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use erpc_ai::session::Access as _;
+
 use erpc_auth::client::JsonResponseLimits;
+
 use erpc_auth::credential::Audience;
+
 use erpc_core::endpoints::SECURITY_CHECK_REPORT_URL;
+
 use serde::{Deserialize, Serialize};
+
 use serde_json::{Value, json};
+
 use zeroize::Zeroizing;
 
 use super::{Account, Posture, Server};
+
 use crate::account::commands::Outcome;
 
 const METER: &str = "posture1";
+
 const BASE: u32 = 512;
+
 const MAX_IN: u32 = 8192;
+
 const MAX_OUT: u32 = 256;
+
 const REPORT_LIMITS: JsonResponseLimits = JsonResponseLimits {
     timeout: Duration::from_secs(120),
     ok_bytes: 16 * 1024,
     other_bytes: 1024,
 };
+
 const CONSENT_HEADER: &str = "x-erpc-security-check-consent";
+
 const CONSENT_VERSION: &str = "security-check-local-posture-v1";
+
 const FALLBACK_HEADER: &str = "x-erpc-security-check-fallback";
+
 /// The most a report may reserve, whichever model completes it.
 pub(super) const MAXIMUM: u32 = Price::PRIMARY.maximum();
 
@@ -97,7 +112,6 @@ fn external_consent<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Consen
     }
 }
 
-// Untagged struct variants require JSON objects and still reject duplicate fields.
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(untagged, deny_unknown_fields)]
 enum Tokens {
@@ -231,435 +245,16 @@ fn request_notice(request: &str) -> String {
     t!("node_check.billing_request", request = request)
 }
 
-fn uuid_v7(now: SystemTime, mut bytes: [u8; 16]) -> Option<String> {
-    let millis = now.duration_since(UNIX_EPOCH).ok()?.as_millis();
-    if millis >= 1 << 48 {
-        return None;
-    }
+#[path = "posture_billing/operations.rs"]
+mod operations;
+#[path = "posture_billing/setup.rs"]
+mod setup;
 
-    // RFC 9562 §5.7, with all 74 payload bits taken from OS entropy.
-    bytes[..6].copy_from_slice(&millis.to_be_bytes()[10..]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x70;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex = format!("{:032x}", u128::from_be_bytes(bytes));
-    Some(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    ))
-}
-
-fn report_request(id: &str, rental: Server, posture: &Posture) -> Value {
-    json!({
-        "requestId": id,
-        "server": rental.canonical_id(),
-        "meterVersion": METER,
-        "maximumCredits": Price::PRIMARY.maximum(),
-        "posture": posture.billing_facts(),
-    })
-}
-
-pub(super) struct ApprovedReport {
-    request_id: String,
-    rental: Server,
-    terms: Terms,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum SettlementState {
-    NoCharge,
-    Unconfirmed,
-}
-
-impl SettlementState {
-    pub(super) fn message(self, request: &str) -> String {
-        match self {
-            Self::NoCharge => t!("node_check.rules_only_free"),
-            Self::Unconfirmed => t!("node_check.billing_unconfirmed", request = request),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum FailureCode {
-    AccessUnavailable,
-    RequestTimeout,
-    RequestTransport,
-    Interrupted,
-    InvalidReceipt,
-    UnknownResponse,
-    InvalidPostureReport,
-    PostureReportDenied,
-    PostureReportConsentRequired,
-    PostureReportNotFunded,
-    NotFound,
-    SecurityCheckTargetUnavailable,
-    PostureRequestExpired,
-    PostureAlreadyAttempted,
-    PostureReportReconciliationRequired,
-    PostureReportNoActionableCandidates,
-    PostureReportUnavailable,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ReportFailure {
-    pub(super) settlement: SettlementState,
-    code: FailureCode,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    http_status: Option<u16>,
-}
-
-/// The service's error code for `status`, if the body is exactly one
-/// allowlisted code for that status; otherwise `UnknownResponse`. Nothing
-/// else from the body is kept.
-fn service_code(status: u16, body: &str) -> FailureCode {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct ErrorBody {
-        error: FailureCode,
-    }
-    use FailureCode as Code;
-    if body.len() > REPORT_LIMITS.other_bytes {
-        return Code::UnknownResponse;
-    }
-    serde_json::from_str::<ErrorBody>(body).map_or(Code::UnknownResponse, |reply| {
-        match (status, reply.error) {
-            (400, code @ Code::InvalidPostureReport)
-            | (
-                403,
-                code @ (Code::PostureReportDenied
-                | Code::PostureReportConsentRequired
-                | Code::PostureReportNotFunded),
-            )
-            | (404, code @ (Code::NotFound | Code::SecurityCheckTargetUnavailable))
-            | (
-                409,
-                code @ (Code::PostureRequestExpired
-                | Code::PostureAlreadyAttempted
-                | Code::PostureReportReconciliationRequired
-                | Code::PostureReportNoActionableCandidates),
-            )
-            | (503, code @ Code::PostureReportUnavailable) => code,
-            _ => Code::UnknownResponse,
-        }
-    })
-}
-
-fn code_name(code: FailureCode) -> String {
-    serde_json::to_value(code)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_else(|| "unknown_response".to_owned())
-}
-
-/// Why no verified quote is available, under the usual message: a
-/// local reason in brackets, or the HTTP status with the service's code.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum QuoteFailure {
-    Timeout,
-    Transport,
-    Unreadable,
-    Oversized(u16),
-    Refused(u16, FailureCode),
-    Unverified,
-    RequestId,
-}
-
-impl QuoteFailure {
-    pub(super) fn refused(status: u16, body: &str) -> Self {
-        Self::Refused(status, service_code(status, body))
-    }
-
-    pub(super) fn outcome(self) -> Outcome {
-        let reason = match self {
-            Self::Timeout => "[request_timeout]".to_owned(),
-            Self::Transport => "[request_transport]".to_owned(),
-            Self::Unreadable => "[unreadable_reply]".to_owned(),
-            Self::Oversized(status) => format!("HTTP {status} (response_limit)"),
-            Self::Refused(status, code) => format!("HTTP {status} ({})", code_name(code)),
-            Self::Unverified => "[quote_not_verified]".to_owned(),
-            Self::RequestId => "[request_id]".to_owned(),
-        };
-        Outcome::Failed(format!("{}\n{reason}", t!("node_check.quote_unavailable")))
-    }
-}
-
-impl ReportFailure {
-    const fn local(settlement: SettlementState, code: FailureCode) -> Self {
-        Self {
-            settlement,
-            code,
-            http_status: None,
-        }
-    }
-
-    const fn timeout() -> Self {
-        Self::local(SettlementState::Unconfirmed, FailureCode::RequestTimeout)
-    }
-
-    fn invalid_receipt() -> Self {
-        Self {
-            settlement: SettlementState::Unconfirmed,
-            code: FailureCode::InvalidReceipt,
-            http_status: Some(200),
-        }
-    }
-
-    pub(super) fn from_response(status: u16, body: &str) -> Self {
-        use FailureCode as Code;
-        let code = service_code(status, body);
-        let settlement = match code {
-            Code::PostureReportNoActionableCandidates | Code::PostureReportNotFunded => {
-                SettlementState::NoCharge
-            }
-            _ => SettlementState::Unconfirmed,
-        };
-        Self {
-            settlement,
-            code,
-            http_status: Some(status),
-        }
-    }
-
-    pub(super) fn message(self, request: &str) -> String {
-        let summary = self.settlement.message(request);
-        let code = code_name(self.code);
-        if let Some(status) = self.http_status {
-            format!("{summary}\nHTTP {status} ({code})")
-        } else {
-            format!("{summary}\n[{code}]")
-        }
-    }
-}
-
-impl ApprovedReport {
-    /// Missing route, entitlement, unavailable ledger or a price revision all stop before spending.
-    pub(super) fn from_quote(
-        body: &str,
-        rental: Server,
-        confirm: impl FnOnce(String) -> Result<bool, Outcome>,
-    ) -> Result<Option<Self>, Outcome> {
-        let terms = parse_quote(body).ok_or_else(|| QuoteFailure::Unverified.outcome())?;
-        if !confirm(quote_prompt(&terms, rental))? {
-            return Ok(None);
-        }
-        let no_id = || QuoteFailure::RequestId.outcome();
-        let mut bytes = [0u8; 16];
-        getrandom::fill(&mut bytes).map_err(|_| no_id())?;
-        let request_id = uuid_v7(SystemTime::now(), bytes).ok_or_else(no_id)?;
-        Ok(Some(Self {
-            request_id,
-            rental,
-            terms,
-        }))
-    }
-
-    pub(super) fn submission(self, posture: &Posture) -> ReportSubmission {
-        let body = report_request(&self.request_id, self.rental, posture)
-            .to_string()
-            .into_bytes();
-        ReportSubmission {
-            idempotency_key: self.request_id,
-            body,
-            terms: self.terms,
-        }
-    }
-}
-
-pub(super) struct ReportSubmission {
-    pub(super) idempotency_key: String,
-    pub(super) body: Vec<u8>,
-    terms: Terms,
-}
-
-impl Terms {
-    fn headers<'a>(&'a self, idempotency_key: &'a str) -> Vec<(&'a str, &'a str)> {
-        let mut headers = vec![("idempotency-key", idempotency_key)];
-        if self.consent == Consent::ExternalV1 {
-            headers.push((CONSENT_HEADER, CONSENT_VERSION));
-            if let Some(model) = &self.fallback {
-                headers.push((FALLBACK_HEADER, model));
-            }
-        }
-        headers
-    }
-
-    fn receipt(&self, status: u16, body: &str) -> Result<Receipt, ReportFailure> {
-        if status != 200 {
-            return Err(ReportFailure::from_response(status, body));
-        }
-        let receipt: Receipt =
-            serde_json::from_str(body).map_err(|_| ReportFailure::invalid_receipt())?;
-        if !receipt.valid(self) {
-            return Err(ReportFailure::invalid_receipt());
-        }
-        Ok(receipt)
-    }
-}
-
-impl ReportSubmission {
-    #[cfg(test)]
-    pub(super) fn headers(&self) -> Vec<(&str, &str)> {
-        self.terms.headers(&self.idempotency_key)
-    }
-
-    #[cfg(test)]
-    pub(super) fn fixture_receipt(&self, body: &str) -> Result<Receipt, ReportFailure> {
-        self.terms.receipt(200, body)
-    }
-
-    pub(super) async fn submit(self, account: &Account) -> Result<Receipt, ReportFailure> {
-        let token = account.access.access_token().await.map_err(|_| {
-            ReportFailure::local(SettlementState::NoCharge, FailureCode::AccessUnavailable)
-        })?;
-        // The body and idempotency header share the ID for this approval.
-        eprintln!("{}", request_notice(&self.idempotency_key));
-        let headers = self.terms.headers(&self.idempotency_key);
-        let (status, body) = account
-            .client
-            .post_with_token_bounded_and_headers(
-                Audience::AuthApi,
-                SECURITY_CHECK_REPORT_URL,
-                &token,
-                self.body,
-                &headers,
-                REPORT_LIMITS,
-            )
-            .await
-            .map_err(|error| match error {
-                erpc_auth::HttpError::Timeout { .. } => ReportFailure::timeout(),
-                erpc_auth::HttpError::ResponseLimit { status: 200, .. } => {
-                    ReportFailure::invalid_receipt()
-                }
-                erpc_auth::HttpError::ResponseLimit { status, .. } => {
-                    ReportFailure::from_response(status, "")
-                }
-                _ => ReportFailure::local(
-                    SettlementState::Unconfirmed,
-                    FailureCode::RequestTransport,
-                ),
-            })?;
-        let body = Zeroizing::new(body);
-        self.terms.receipt(status, &body)
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Billing {
-    meter_version: String,
-    charged_credits: u32,
-    base_credits: u32,
-    input_tokens: u32,
-    output_tokens: u32,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Receipt {
-    status: String,
-    /// The model the report was charged for: read from the reply and
-    /// checked against the quote's names and rates, never printed, on
-    /// screen or in `--json`.
-    #[serde(skip_serializing)]
-    model: String,
-    findings: Vec<FindingId>,
-    billing: Billing,
-}
-
-impl Receipt {
-    fn valid(&self, terms: &Terms) -> bool {
-        let price = if self.model == terms.model {
-            Price::PRIMARY
-        } else if terms.consent == Consent::ExternalV1
-            && terms.fallback.as_deref() == Some(self.model.as_str())
-        {
-            Price::FALLBACK
-        } else {
-            return false;
-        };
-        let b = &self.billing;
-        self.status == "completed"
-            && b.meter_version == METER
-            && b.base_credits == BASE
-            && (1..=MAX_IN).contains(&b.input_tokens)
-            && (1..=MAX_OUT).contains(&b.output_tokens)
-            && b.charged_credits == price.credits(b.input_tokens, b.output_tokens)
-            && self.findings.len() <= 32
-            && self
-                .findings
-                .iter()
-                .enumerate()
-                .all(|(i, id)| !self.findings[..i].contains(id))
-    }
-
-    /// The findings the report ranked, most important first.
-    pub(super) fn findings(&self) -> &[FindingId] {
-        &self.findings
-    }
-
-    /// The ERPC AI tokens the report was charged.
-    pub(super) const fn charged(&self) -> u32 {
-        self.billing.charged_credits
-    }
-
-    pub(super) fn summary(&self) -> String {
-        let priorities = self
-            .findings
-            .iter()
-            .enumerate()
-            .map(|(index, id)| format!("{}. {}", index + 1, id.label()))
-            .collect::<Vec<_>>()
-            .join("\n");
-        t!(
-            "node_check.billing_settled",
-            charged = self.billing.charged_credits,
-            base = BASE,
-            input = self.billing.input_tokens,
-            output = self.billing.output_tokens,
-            findings = priorities
-        )
-    }
-}
-
-/// Display IDs selected by the Worker from the fixed catalogue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum FindingId {
-    ReviewListenerBindings,
-    ReviewSshAuthentication,
-    ReviewInputFilter,
-    ReviewSshJail,
-    ReviewFilePermissions,
-    ReviewAvailableUpdates,
-    VerifyUnobservedPosture,
-    ReviewEnvFileUse,
-    ReviewRedisBinding,
-    IdentifyUnclassifiedListener,
-}
-
-impl FindingId {
-    pub(super) fn label(self) -> String {
-        match self {
-            Self::ReviewListenerBindings => t!("node_check.review_listener_bindings"),
-            Self::ReviewSshAuthentication => t!("node_check.review_ssh_authentication"),
-            Self::ReviewInputFilter => t!("node_check.review_input_filter"),
-            Self::ReviewSshJail => t!("node_check.review_ssh_jail"),
-            Self::ReviewFilePermissions => t!("node_check.review_file_permissions"),
-            Self::ReviewAvailableUpdates => t!("node_check.review_available_updates"),
-            Self::VerifyUnobservedPosture => t!("node_check.verify_unobserved_posture"),
-            Self::ReviewEnvFileUse => t!("node_check.review_env_file_use"),
-            Self::ReviewRedisBinding => t!("node_check.review_redis_binding"),
-            Self::IdentifyUnclassifiedListener => t!("node_check.identify_unclassified_listener"),
-        }
-    }
-}
+pub(super) use operations::{FindingId, Receipt};
+#[cfg(test)]
+use setup::uuid_v7;
+pub(super) use setup::{ApprovedReport, QuoteFailure, ReportFailure, ReportSubmission};
+use setup::{FailureCode, SettlementState};
 
 #[cfg(test)]
 mod tests {

@@ -12,6 +12,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - crates/erpc-auth/src/client.rs
+      - crates/erpc-auth/src/client/**
       - crates/erpc-core/src/lib.rs
       - crates/erpc/Cargo.toml
       - crates/erpc/locales/*/cli_ai.toml
@@ -19,11 +20,14 @@ on:
       - crates/erpc/src/cli/args.rs
       - crates/erpc/src/cli/dispatch.rs
       - crates/erpc/src/cli/i18n.rs
+      - crates/erpc/src/cli/i18n/**
       - crates/erpc/src/cli/output.rs
       - crates/erpc/src/cli/parse.rs
       - crates/erpc/src/main.rs
       - crates/erpc/src/node/posture_billing.rs
+      - crates/erpc/src/node/posture_billing/**
       - crates/erpc/src/node/server_security.rs
+      - crates/erpc/src/node/server_security/**
       - dist-workspace.toml
       - rust-toolchain.toml
       - scripts/build-worker-agents.sh

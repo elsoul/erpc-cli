@@ -17,7 +17,6 @@
 //! text when a question needs it.
 
 #![forbid(unsafe_code)]
-#![warn(unreachable_pub)]
 
 pub mod install;
 

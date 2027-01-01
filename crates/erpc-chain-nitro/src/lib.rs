@@ -3,8 +3,6 @@
 
 //! Network-qualified Nitro follower and Arbitrum assertion-validator contracts.
 
-#![warn(unreachable_pub)]
-
 pub mod network;
 pub mod release;
 pub mod robinhood_validator;

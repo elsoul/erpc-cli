@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Polygon `PoS` network pins and dual-client lifecycle templates.
 
-#![warn(unreachable_pub)]
-
 pub mod network;
 
 /// Managed-host playbooks and source-verified native configuration transforms.

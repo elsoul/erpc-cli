@@ -3,7 +3,6 @@
 
 //! Source-built Agave profiles, separate from the carried legacy solv templates.
 #![forbid(unsafe_code)]
-#![warn(unreachable_pub)]
 pub mod contract;
 pub mod migration;
 pub mod migration_request;

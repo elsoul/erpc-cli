@@ -556,6 +556,15 @@ const CLI_NAMED_SOURCES: &[(&str, &str)] = &[
     ("worker/seal.rs", include_str!("seal.rs")),
     ("worker/seal_keys.rs", include_str!("seal_keys.rs")),
     ("worker/secrets.rs", include_str!("secrets.rs")),
+    ("worker/secrets/setup.rs", include_str!("secrets/setup.rs")),
+    (
+        "worker/secrets/operations.rs",
+        include_str!("secrets/operations.rs"),
+    ),
+    (
+        "worker/secrets/lifecycle.rs",
+        include_str!("secrets/lifecycle.rs"),
+    ),
     ("worker/server.rs", include_str!("server.rs")),
     ("worker/server_end.rs", include_str!("server_end.rs")),
     ("worker/tips.rs", include_str!("tips.rs")),

@@ -18,7 +18,6 @@
 //! [`erpc_worker::server`].
 
 #![forbid(unsafe_code)]
-#![warn(unreachable_pub)]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 #[cfg(target_os = "linux")]

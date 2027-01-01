@@ -6,7 +6,6 @@
 //! Phase 0 placeholder. The public API lands in a later phase.
 
 #![forbid(unsafe_code)]
-#![warn(unreachable_pub)]
 
 /// Crate name, used by `erpc version --json` to list workspace components.
 pub const CRATE_NAME: &str = "erpc-mcp-server";

@@ -137,6 +137,7 @@ toml_edit = "0.25"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unreachable_pub = "warn"
 unused_must_use = "deny"
 
 [workspace.lints.clippy]
