@@ -18,20 +18,31 @@
 use std::fmt::Write as _;
 
 use erpc_chain::inventory::EthRpc;
+
 use erpc_chain_eth::kind::RpcType;
+
 use erpc_chain_eth::plays;
+
 use erpc_chain_eth::releases::{self, Client};
+
 use erpc_ssh::Session;
+
 use serde_json::json;
 
 use crate::account::commands::Outcome;
+
 use crate::chains::eth::rpc::{RunVars, open, platform, refusals, rpc_type, run_play};
+
 use crate::cli::error::CliError;
+
 use crate::node::common::{
     FreeDisk, Say, check_ubuntu, free_disks, go_ahead, host_key, save_vault,
 };
+
 use crate::node::host::gb;
+
 use crate::node::host::{Facts, facts};
+
 use crate::node::host::{Login, allow_list};
 
 /// What `erpc r --chain eth init` was asked to do.
@@ -242,332 +253,12 @@ fn migrate(args: &Args, json_out: bool) -> Outcome {
     }
 }
 
-/// Where the server is and how it is reached, for a new node or a stored
-/// one.
-fn server(
-    existing: Option<&EthRpc>,
-    others: &[EthRpc],
-    args: &Args,
-) -> Result<(String, u16, String, Option<String>), String> {
-    if let Some(node) = existing {
-        if let Some(host) = &args.host
-            && host != &node.address
-        {
-            return Err(format!(
-                "{} is stored at {}, not {host}; pick another --name for another server",
-                node.name, node.address
-            ));
-        }
-        return Ok((
-            node.address.clone(),
-            node.ssh_port,
-            node.ssh_user.clone(),
-            Some(node.host_key.clone()),
-        ));
-    }
-    let host = args
-        .host
-        .clone()
-        .ok_or("pass --host <address> for the new node's server")?;
-    if let Some(other) = others.iter().find(|n| n.address == host) {
-        return Err(format!(
-            "{host} is already the Ethereum RPC node {}",
-            other.name
-        ));
-    }
-    Ok((host, args.port, args.user.clone(), None))
-}
+mod operations;
+mod setup;
 
-/// RPC, management and monitoring allow lists, in that order.
-type AllowLists = (Vec<String>, Vec<String>, Vec<String>);
-
-/// The allow lists the node will have: the flags where given, else what is
-/// stored.
-fn allow_lists(existing: Option<&EthRpc>, args: &Args) -> Result<AllowLists, String> {
-    let stored = existing.cloned().unwrap_or_default();
-    let pick = |flag: &Option<Vec<String>>, what: &str, open_ok: bool, kept: Vec<String>| {
-        flag.as_ref()
-            .map_or(Ok(kept), |items| allow_list(what, items, open_ok))
-    };
-    Ok((
-        pick(&args.rpc_allow, "--rpc-allow", true, stored.rpc_allow)?,
-        pick(
-            &args.management_allow,
-            "--management-allow",
-            false,
-            stored.management_allow,
-        )?,
-        pick(
-            &args.monitoring_allow,
-            "--monitoring-allow",
-            false,
-            stored.monitoring_allow,
-        )?,
-    ))
-}
-
-/// A pin: tag, commit and archive digest.
-pub(crate) type Pin = (String, String, String);
-
-/// `client`'s release for a node on `facts`' platform, with its commit and
-/// digest.
-pub(crate) async fn pin(
-    client: Client,
-    wanted: Option<&str>,
-    facts: &Facts,
-    say: &Say,
-) -> Result<Pin, String> {
-    let platform = platform(facts)?;
-    let github = releases::Github::new().map_err(|e| e.to_string())?;
-    let (release, source) = releases::pin(&github, client, wanted, platform)
-        .await
-        .map_err(|e| e.to_string())?;
-    let digest = release
-        .digest(platform)
-        .ok_or("the release has no digest for this platform")?
-        .to_owned();
-    if let releases::Source::Snapshot(why) = source {
-        say.line(&format!(
-            "release    GitHub could not be read ({why}); using the carried list of {}",
-            releases::snapshot().read
-        ));
-    }
-    say.line(&format!(
-        "release    {} {} @ {} ({})",
-        client.name(),
-        release.tag,
-        &release.commit[..12],
-        platform.target()
-    ));
-    Ok((release.tag, release.commit, digest))
-}
-
-/// The disk the data goes on, if the server has a free one.
-fn disk(disks: &[FreeDisk], facts: &Facts, kind: RpcType, say: &Say) -> Option<FreeDisk> {
-    let want_kb = kind.min_free_gb() * 1_000_000;
-    if let Some(first) = disks.first() {
-        say.line(&format!(
-            "disk       /dev/{} ({}) becomes /var/lib/ethereum{}{}",
-            first.name,
-            gb(first.bytes / 1000),
-            if first.wipe {
-                format!(
-                    ", after removing its empty partitions ({})",
-                    first.partitions
-                )
-            } else {
-                String::new()
-            },
-            if first.bytes / 1000 < want_kb {
-                format!(
-                    " — too small for a {} node, which needs {}",
-                    kind.as_str(),
-                    gb(want_kb)
-                )
-            } else {
-                String::new()
-            }
-        ));
-        return Some(first.clone());
-    }
-    let free = facts.data_free_kb.unwrap_or(facts.root_free_kb);
-    say.line(&format!(
-        "disk       no free disk; the data goes on the root disk ({} free){}",
-        gb(free),
-        if free < want_kb {
-            format!(
-                " — a {} node needs {}; deploy stops before the snapshot",
-                kind.as_str(),
-                gb(want_kb)
-            )
-        } else {
-            String::new()
-        }
-    ));
-    None
-}
-
-#[allow(clippy::too_many_lines)]
-async fn init(args: &Args, say: &Say) -> Result<Done, CliError> {
-    erpc_chain::inventory::check_name(&args.name).map_err(|e| e.to_string())?;
-    let opened = open(&args.network, args.vault.as_deref(), say)?;
-    let existing = opened.nodes.iter().find(|n| n.name == args.name).cloned();
-    let others: Vec<EthRpc> = opened
-        .nodes
-        .iter()
-        .filter(|n| n.name != args.name)
-        .cloned()
-        .collect();
-    let (address, port, user, pinned) = server(existing.as_ref(), &others, args)?;
-    let (rpc, management, monitoring) = allow_lists(existing.as_ref(), args)?;
-    let kind = rpc_type(
-        existing.as_ref().unwrap_or(&EthRpc::default()),
-        existing.is_some(),
-        args.rpc_type.as_deref(),
-    )?;
-
-    erpc_ssh::config::check_host(&address).map_err(|e| e.to_string())?;
-    let key_seen = host_key(
-        &address,
-        port,
-        pinned.as_deref(),
-        args.fingerprint.as_deref(),
-        say,
-    )?;
-    let target =
-        crate::node::host::checked_target(&address, port, &user, key_seen.clone(), &args.login)?;
-    let session = Session::open(&target).map_err(|e| e.to_string())?;
-    let os = check_ubuntu(&session)?;
-    let facts = facts(&session)?;
-    say.line(&format!(
-        "server     {address} as {user}: {os}, {} cpus, {} memory",
-        facts.cpus,
-        gb(facts.mem_kb)
-    ));
-    let refusals = refusals(&facts);
-    if !refusals.is_empty() {
-        return Err(format!(
-            "this server cannot run an Ethereum node: {}. Nothing was changed",
-            refusals.join("; ")
-        )
-        .into());
-    }
-    if rpc.iter().any(|r| r == "0.0.0.0/0") {
-        say.line("rpc        open to everyone (0.0.0.0/0)");
-    }
-
-    let data_disk = disk(&free_disks(&session)?, &facts, kind, say);
-    let ((reth_version, reth_commit, reth_sha256), (lh_version, lh_commit, lh_sha256)) =
-        match &existing {
-            Some(node) => (
-                (
-                    node.reth_version.clone(),
-                    node.reth_commit.clone(),
-                    node.reth_sha256.clone(),
-                ),
-                (
-                    node.lighthouse_version.clone(),
-                    node.lighthouse_commit.clone(),
-                    node.lighthouse_sha256.clone(),
-                ),
-            ),
-            None => (
-                pin(Client::Reth, args.reth_version.as_deref(), &facts, say).await?,
-                pin(
-                    Client::Lighthouse,
-                    args.lighthouse_version.as_deref(),
-                    &facts,
-                    say,
-                )
-                .await?,
-            ),
-        };
-
-    say.line(&format!(
-        "plan       {} {} ({}) on {}: the node item into 1Password, then the host setup",
-        if existing.is_some() {
-            "resume"
-        } else {
-            "new node"
-        },
-        args.name,
-        kind.as_str(),
-        args.network,
-    ));
-    if kind == RpcType::Archive {
-        say.line(
-            "type       archive keeps every block and serves debug and trace: about 3 TB on disk \
-             today, growing; keep --rpc-allow to your own proxies",
-        );
-    }
-    if let Some(warning) = crate::node::host::lockout_warning(&management, &facts.controller) {
-        say.line(&warning);
-    }
-    go_ahead(args.yes, "nothing was written")?;
-
-    let wanted = EthRpc {
-        name: args.name.clone(),
-        address: address.clone(),
-        ssh_user: user.clone(),
-        ssh_port: port,
-        host_key: key_seen.to_openssh(),
-        rpc_type: kind.as_str().to_owned(),
-        reth_version,
-        reth_commit,
-        reth_sha256,
-        lighthouse_version: lh_version,
-        lighthouse_commit: lh_commit,
-        lighthouse_sha256: lh_sha256,
-        rpc_allow: rpc,
-        management_allow: management,
-        monitoring_allow: monitoring,
-        ..EthRpc::default()
-    };
-    let node = match &existing {
-        None => opened
-            .store
-            .add_eth_rpc(&wanted)
-            .map_err(|e| e.to_string())?,
-        Some(stored) => {
-            let merged = EthRpc {
-                id: stored.id.clone(),
-                item_version: stored.item_version,
-                last_run: stored.last_run.clone(),
-                last_result: stored.last_result.clone(),
-                ..wanted
-            };
-            if &merged == stored {
-                merged
-            } else {
-                opened
-                    .store
-                    .update_eth_rpc(&merged)
-                    .map_err(|e| e.to_string())?
-            }
-        }
-    };
-    say.line(&format!("inventory  {} stored", node.name));
-    save_vault(&args.network, &opened.vault)?;
-
-    let mut extra = serde_json::Map::new();
-    extra.insert(
-        "eth_disk".to_owned(),
-        data_disk.map_or(
-            serde_json::Value::Null,
-            |d| json!({ "name": d.name, "wipe": d.wipe }),
-        ),
-    );
-    let vars = RunVars {
-        role: erpc_core::chain::Role::Rpc,
-        node: &node,
-        network: &opened.network,
-        facts: &facts,
-        extra,
-    };
-    say.line("host       preparing the server…");
-    let run = run_play(
-        &session,
-        &target,
-        &vars,
-        plays::INIT,
-        "Run the same init again to see how it ended",
-        say,
-    )?;
-    drop(session);
-    let node = opened
-        .store
-        .update_eth_rpc(&EthRpc {
-            last_run: run.clone(),
-            last_result: "init ok".to_owned(),
-            ..node
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(Done {
-        network: args.network.clone(),
-        node,
-        run,
-    })
-}
+use operations::init;
+pub(crate) use setup::pin;
+use setup::{allow_lists, disk, server};
 
 #[cfg(test)]
 mod tests {

@@ -9,13 +9,21 @@ use crate::{
     node::common::{self, Say},
     node::host::Facts,
 };
+
 use clap::ArgMatches;
+
 use erpc_auth::store::one_password::OpCli;
+
 use erpc_chain::inventory::{Store, kaia::KaiaRpc};
+
 use erpc_chain_kaia::Network;
+
 use erpc_ops::bundle::{Built, Bundle};
+
 use erpc_ssh::{RemoteCommand, Session, Target};
+
 use serde_json::{Value, json};
+
 use sha2::{Digest, Sha256};
 
 fn one<'a>(args: &'a ArgMatches, name: &str) -> Option<&'a str> {
@@ -24,6 +32,7 @@ fn one<'a>(args: &'a ArgMatches, name: &str) -> Option<&'a str> {
         .flatten()
         .map(String::as_str)
 }
+
 fn yes(args: &ArgMatches) -> bool {
     args.try_get_one::<bool>("yes")
         .ok()
@@ -31,6 +40,7 @@ fn yes(args: &ArgMatches) -> bool {
         .copied()
         .unwrap_or(false)
 }
+
 pub(crate) fn owner(node: &Node) -> Result<&str, String> {
     node.id
         .as_deref()
@@ -43,6 +53,7 @@ pub(crate) fn owner(node: &Node) -> Result<&str, String> {
         })
         .ok_or_else(|| "invalid Kaia inventory owner".into())
 }
+
 pub(crate) fn request(node: &Node, network: Network, action: &str) -> Result<Value, String> {
     if node.network != network.name()
         || node.genesis != network.genesis()
@@ -101,6 +112,7 @@ pub(crate) fn control(
 ) -> Result<Value, String> {
     control_request(session, &request(node, network, action)?)
 }
+
 pub(crate) fn control_request(session: &Session, request: &Value) -> Result<Value, String> {
     let body = request.to_string();
     let output = session
@@ -111,6 +123,7 @@ pub(crate) fn control_request(session: &Session, request: &Value) -> Result<Valu
         .map_err(|e| e.to_string())?;
     serde_json::from_slice(&output.stdout).map_err(|_| "invalid Kaia controller response".into())
 }
+
 fn target(node: &Node, args: &ArgMatches) -> Result<Target, String> {
     crate::node::host::target(
         crate::node::host::Endpoint {
@@ -122,6 +135,7 @@ fn target(node: &Node, args: &ArgMatches) -> Result<Target, String> {
         &crate::node::host::Login::from_args(args),
     )
 }
+
 fn host_check(facts: &Facts) -> Result<&'static str, String> {
     let ubuntu = facts
         .os
@@ -140,6 +154,7 @@ fn host_check(facts: &Facts) -> Result<&'static str, String> {
         _ => Err("The reviewed Kaia OCI image supports Linux x86-64 only".into()),
     }
 }
+
 fn open(network: Network, args: &ArgMatches) -> Result<(Store<OpCli>, String), String> {
     let vault = common::vault_for(
         network.name(),
@@ -151,6 +166,7 @@ fn open(network: Network, args: &ArgMatches) -> Result<(Store<OpCli>, String), S
         vault,
     ))
 }
+
 fn find(store: &Store<OpCli>, args: &ArgMatches, validator: bool) -> Result<Node, String> {
     let name = one(args, "name").ok_or("Kaia operation requires --name")?;
     owned::list(store, validator)
@@ -159,6 +175,7 @@ fn find(store: &Store<OpCli>, args: &ArgMatches, validator: bool) -> Result<Node
         .find(|n| n.name == name)
         .ok_or_else(|| "Kaia node is not initialized in this network".into())
 }
+
 fn management(args: &ArgMatches, old: &[String]) -> Result<Vec<String>, String> {
     let values = args
         .try_get_many::<String>("management-allow")
@@ -167,6 +184,7 @@ fn management(args: &ArgMatches, old: &[String]) -> Result<Vec<String>, String> 
         .map_or_else(|| old.to_vec(), |v| v.cloned().collect());
     crate::node::host::allow_list("management", &values, false)
 }
+
 fn helper_sha() -> Result<String, String> {
     let mut hash = Sha256::new();
     for path in [
@@ -186,6 +204,7 @@ fn helper_sha() -> Result<String, String> {
     hash.update(erpc_chain_kaia::CATALOG_BYTES);
     Ok(base16ct::lower::encode_string(&hash.finalize()))
 }
+
 fn systemd_control() -> Result<String, String> {
     erpc_ssh::python::systemd_command(&format!(
         "/usr/local/lib/erpc/kaia/releases/{}/control.py",
@@ -227,453 +246,20 @@ fn variables(node: &Node, network: Network, facts: &Facts) -> Result<Value, Stri
     )
 }
 
-fn add_templates(dir: &include_dir::Dir<'_>, bundle: &mut Bundle) -> Result<(), String> {
-    for file in dir.files() {
-        bundle
-            .add(
-                file.path().to_str().ok_or("invalid carried path")?,
-                if file.path().to_string_lossy() == "node/erpc-kaia.service" {
-                    file.contents_utf8()
-                        .ok_or("invalid Kaia unit")?
-                        .replace("@ERPC_KAIA_CONTROL@", &systemd_control()?)
-                        .into_bytes()
-                } else {
-                    file.contents().to_vec()
-                },
-            )
-            .map_err(|e| e.to_string())?;
-    }
-    for child in dir.dirs() {
-        add_templates(child, bundle)?;
-    }
-    Ok(())
-}
-fn bundle(inventory: &str) -> Result<Built, String> {
-    let mut bundle = Bundle::new();
-    add_templates(&erpc_chain_kaia::TEMPLATES, &mut bundle)?;
-    bundle
-        .add("inventory.yml", inventory.as_bytes().to_vec())
-        .map_err(|e| e.to_string())?;
-    bundle
-        .add("rpc-firewall.py", erpc_ops::RPC_FIREWALL.to_vec())
-        .map_err(|e| e.to_string())?;
-    bundle.finish().map_err(|e| e.to_string())
-}
-fn play(
-    session: &Session,
-    target: &Target,
-    inventory: &str,
-    play: &str,
-    say: &Say,
-) -> Result<String, String> {
-    let built = bundle(inventory)?;
-    let run = erpc_ops::run::start(session, &built, play).map_err(|e| e.to_string())?;
-    let result = common::follow(
-        target,
-        &run,
-        "Resume Kaia deployment using its stored owner and release",
-        say,
-    )?;
-    if !result.ok() {
-        return Err(format!(
-            "Kaia play failed; data and ownership retained (run {})",
-            run.as_str()
-        ));
-    }
-    Ok(run.as_str().into())
-}
-fn deploy(
-    session: &Session,
-    target: &Target,
-    node: &Node,
-    network: Network,
-    inventory: &str,
-    say: &Say,
-) -> Result<String, String> {
-    // Short policy application completes before confirmation. No slow image/snapshot
-    // work holds the run lock while its rollback timer is awaiting confirmation.
-    let preparation = bundle(inventory)?;
-    let prepared = erpc_ops::run::start(session, &preparation, "node/firewall.yml")
-        .map_err(|e| e.to_string())?;
-    let result = common::follow(target, &prepared, "Retry Kaia firewall preparation", say)?;
-    if !result.ok() {
-        return Err("Kaia firewall preparation failed; deployment did not start".into());
-    }
-    let fresh = Session::open(target).map_err(|e| e.to_string())?;
-    // A new connection also verifies that the same immutable node owns this host.
-    control(&fresh, node, network, "status")?;
-    fresh
-        .run(
-            &RemoteCommand::KaiaFirewallConfirm {
-                control: erpc_ssh::kaia::Control::new()?,
-                token: erpc_ssh::firewall::FirewallToken::new(
-                    prepared.clone(),
-                    &preparation.sha256,
-                )?,
-            },
-            None,
-        )
-        .map_err(|_| "Kaia firewall confirmation failed; await rollback before retrying")?;
-    let confirmed = erpc_ops::firewall_inventory(inventory, &prepared, &preparation.sha256)?;
-    play(session, target, &confirmed, "node/deploy.yml", say)
-}
+mod operations;
+mod setup;
 
-fn init(network: Network, args: &ArgMatches, say: &Say, validator: bool) -> Result<Value, String> {
-    let (store, vault) = open(network, args)?;
-    let name = one(args, "name").ok_or("init requires --name")?;
-    erpc_chain::inventory::check_name(name).map_err(|e| e.to_string())?;
-    let existing = owned::list(&store, validator)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|n| n.name == name);
-    let mut node = if let Some(node) = existing {
-        if one(args, "host").is_some_and(|v| v != node.address)
-            || one(args, "storage").is_some_and(|v| v != node.storage)
-            || one(args, "version").is_some_and(|v| v != node.version)
-        {
-            return Err(
-                "init cannot retarget an owned node; host and retention are immutable".into(),
-            );
-        }
-        crate::chains::kaia::signer::check_init(&node, args)?;
-        node
-    } else {
-        let version = one(args, "version").unwrap_or(network.recommended());
-        let qualified = network.qualify(version)?;
-        let storage =
-            one(args, "storage").unwrap_or(if validator && one(args, "node-kind") == Some("cn") {
-                "full"
-            } else {
-                "pruned"
-            });
-        let snapshot = if storage == "full" {
-            "genesis"
-        } else {
-            network.catalog()["recommended_snapshot"]
-                .as_str()
-                .ok_or("missing reviewed Kaia snapshot")?
-        };
-        let host = one(args, "host").ok_or("new node requires --host")?;
-        let port = args.get_one::<u16>("port").copied().unwrap_or(22);
-        let host_key = common::host_key(host, port, None, one(args, "fingerprint"), say)?;
-        let base = KaiaRpc {
-            name: name.into(),
-            network: network.name().into(),
-            genesis: network.genesis().into(),
-            image: erpc_chain_kaia::release::IMAGE.into(),
-            address: host.into(),
-            ssh_user: one(args, "user").unwrap_or("ubuntu").into(),
-            ssh_port: port,
-            host_key: host_key.to_openssh(),
-            version: version.into(),
-            commit: qualified["commit"]
-                .as_str()
-                .ok_or("missing source pin")?
-                .into(),
-            storage: storage.into(),
-            snapshot: snapshot.into(),
-            management_allow: management(args, &[])?,
-            ..KaiaRpc::default()
-        };
-        if validator {
-            Node::validator(crate::chains::kaia::signer::fresh(base, args)?)
-        } else {
-            Node::rpc(base)
-        }
-    };
-    network.qualify(&node.version)?;
-    let target = target(&node, args)?;
-    let session = Session::open(&target).map_err(|e| e.to_string())?;
-    let facts = crate::node::host::facts(&session)?;
-    let platform = host_check(&facts)?;
-    if node.id.is_some() && node.platform != platform {
-        return Err("stored Kaia platform differs from host".into());
-    }
-    node.platform = platform.into();
-    common::go_ahead(yes(args), "no Kaia host changed").map_err(|e| e.to_string())?;
-    if node.id.is_none() {
-        node = owned::add(&store, &node).map_err(|e| e.to_string())?;
-    }
-    let vars = variables(&node, network, &facts)?;
-    let inventory = json!({"all":{"hosts":{node.name.clone():vars}}}).to_string();
-    node.last_run = play(&session, &target, &inventory, "node/prepare.yml", say)?;
-    if node.is_validator() {
-        crate::chains::kaia::signer::finish(&session, &mut node, network, &store, &vault)?;
-    }
-    let status = control(&session, &node, network, "status")?;
-    node.last_result = "prepared; deploy required".into();
-    owned::save(&store, &mut node).map_err(|e| e.to_string())?;
-    common::save_vault(network.name(), &vault)?;
-    Ok(
-        json!({"name":node.name,"family":"kaia","network":network.name(),"state":status["phase"],"registration":crate::chains::kaia::signer::registration(&node)}),
-    )
-}
-fn authorize_deploy(session: &Session, node: &Node, network: Network) -> Result<String, String> {
-    let mut entropy = [0u8; 16];
-    getrandom::fill(&mut entropy).map_err(|_| "cannot create Kaia deployment intent")?;
-    let intent = format!("{:032x}", u128::from_be_bytes(entropy));
-    let mut authorization = request(node, network, "authorize-deploy")?;
-    authorization["intent"] = json!(intent);
-    control_request(session, &authorization)?;
-    Ok(intent)
-}
-fn emit_log(
-    stream: erpc_ssh::Stream,
-    line: &str,
-    json_out: bool,
-    stdout: &mut impl FnMut(&str),
-    stderr: &mut impl FnMut(&str),
-) {
-    if json_out {
-        stdout(
-            &json!({"journal":line,"stream":match stream { erpc_ssh::Stream::Stdout=>"stdout", erpc_ssh::Stream::Stderr=>"stderr" }}).to_string(),
-        );
-    } else {
-        stderr(line);
-    }
-}
-fn logs(session: &Session, args: &ArgMatches, json_out: bool) -> Result<Value, String> {
-    let output = Say { quiet: false };
-    session
-        .stream(
-            &RemoteCommand::KaiaLogs {
-                lines: args.get_one::<u32>("lines").copied().unwrap_or(100),
-                follow: args.get_flag("follow"),
-            },
-            &mut |stream, line| {
-                emit_log(
-                    stream,
-                    line,
-                    json_out,
-                    &mut crate::print_line,
-                    &mut |text| output.line(text),
-                );
-            },
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(json!({"logs":"complete"}))
-}
-trait DeploymentOperations {
-    fn is_validator(&self) -> bool;
-    fn restore(&mut self) -> Result<(), String>;
-    fn configure(&mut self, verb: &str, args: &ArgMatches) -> Result<(), String>;
-    fn authorize_and_prepare(&mut self) -> Result<(), String>;
-    fn deploy(&mut self) -> Result<(), String>;
-    fn finish(&mut self, verb: &str) -> Result<Value, String>;
-}
-
-fn run_deployment(
-    verb: &str,
-    args: &ArgMatches,
-    operations: &mut impl DeploymentOperations,
-) -> Result<Value, String> {
-    if !["deploy", "update", "update-config"].contains(&verb) {
-        return Err("unsupported Kaia deployment operation".into());
-    }
-    if operations.is_validator()
-        && args.try_get_one::<bool>("restore-custody").ok().flatten() == Some(&true)
-    {
-        operations.restore()?;
-    }
-    operations.configure(verb, args)?;
-    operations.authorize_and_prepare()?;
-    operations.deploy()?;
-    operations.finish(verb)
-}
-
-struct HostDeployment<'a> {
-    store: &'a Store<OpCli>,
-    node: &'a mut Node,
-    session: &'a Session,
-    target: &'a Target,
-    network: Network,
-    say: &'a Say,
-    variables: Option<Value>,
-    inventory: Option<String>,
-}
-
-impl DeploymentOperations for HostDeployment<'_> {
-    fn is_validator(&self) -> bool {
-        self.node.is_validator()
-    }
-    fn restore(&mut self) -> Result<(), String> {
-        crate::chains::kaia::signer::restore(self.session, self.node, self.network).map(|_| ())
-    }
-    fn configure(&mut self, verb: &str, args: &ArgMatches) -> Result<(), String> {
-        let facts = crate::node::host::facts(self.session)?;
-        host_check(&facts)?;
-        if verb == "update" {
-            let wanted = one(args, "version").ok_or("update requires --version")?;
-            let qualified = self.network.qualify(wanted)?;
-            let numbers = |value: &str| {
-                value
-                    .split('.')
-                    .map(str::parse::<u16>)
-                    .collect::<Result<Vec<_>, _>>()
-            };
-            if numbers(wanted).map_err(|_| "invalid wanted version")?
-                < numbers(&self.node.version).map_err(|_| "invalid current version")?
-            {
-                return Err("Kaia database downgrades are refused".into());
-            }
-            self.node.version = wanted.into();
-            self.node.commit = qualified["commit"]
-                .as_str()
-                .ok_or("missing source pin")?
-                .into();
-            self.node.image = erpc_chain_kaia::release::IMAGE.into();
-        }
-        reviewed(self.node, self.network)?;
-        crate::chains::kaia::signer::configure(self.node, args)?;
-        self.node.management_allow = management(args, &self.node.management_allow)?;
-        owned::save(self.store, self.node).map_err(|e| e.to_string())?;
-        self.variables = Some(variables(self.node, self.network, &facts)?);
-        Ok(())
-    }
-    fn authorize_and_prepare(&mut self) -> Result<(), String> {
-        let mut vars = self
-            .variables
-            .take()
-            .ok_or("deployment configuration unavailable")?;
-        let intent = authorize_deploy(self.session, self.node, self.network)?;
-        vars["kaia_request"]["intent"] = json!(intent);
-        vars["kaia_prepare_action"] = json!("begin-install");
-        let inventory = json!({"all":{"hosts":{self.node.name.clone():vars}}}).to_string();
-        // The carried controller fences/stops the old owner before replacing code.
-        play(
-            self.session,
-            self.target,
-            &inventory,
-            "node/prepare.yml",
-            self.say,
-        )?;
-        self.inventory = Some(inventory);
-        Ok(())
-    }
-    fn deploy(&mut self) -> Result<(), String> {
-        let inventory = self
-            .inventory
-            .as_deref()
-            .ok_or("deployment preparation unavailable")?;
-        self.node.last_run = deploy(
-            self.session,
-            self.target,
-            self.node,
-            self.network,
-            inventory,
-            self.say,
-        )?;
-        Ok(())
-    }
-    fn finish(&mut self, verb: &str) -> Result<Value, String> {
-        self.node.last_result = format!("{verb} complete; synchronization observed separately");
-        owned::save(self.store, self.node).map_err(|e| e.to_string())?;
-        control(self.session, self.node, self.network, "status")
-    }
-}
-
-fn operation(
-    verb: &str,
-    network: Network,
-    args: &ArgMatches,
-    say: &Say,
-    json_out: bool,
-    validator: bool,
-) -> Result<Value, String> {
-    if verb == "init" {
-        return init(network, args, say, validator);
-    }
-    let (store, _) = open(network, args)?;
-    if verb == "list" {
-        return Ok(
-            json!({"nodes":owned::list(&store,validator).map_err(|e|e.to_string())?.iter().map(Node::public).collect::<Result<Vec<_>,_>>()?}),
-        );
-    }
-    let mut node = find(&store, args, validator)?;
-    if verb == "plan" {
-        let wanted = one(args, "version").unwrap_or(&node.version);
-        network.qualify(wanted)?;
-        let initial_free = network.initial_capacity(&node.storage, &node.snapshot)?;
-        return Ok(
-            json!({"name":node.name,"family":"kaia","network":network.name(),"change":one(args,"change").unwrap_or("deploy"),"current_version":node.version,"version":wanted,"storage":node.storage,"snapshot":node.snapshot,"initial_free_bytes_before_allocated_data":initial_free,"rpc":"loopback HTTP/WS","validator":validator,"destroy_preserves_data":true,"financial_transactions":"external tools only","registration":crate::chains::kaia::signer::registration(&node)}),
-        );
-    }
-    let target = target(&node, args)?;
-    let session = Session::open(&target).map_err(|e| e.to_string())?;
-    let before = control(&session, &node, network, "status")?;
-    if verb == "status" {
-        return Ok(before);
-    }
-    if verb == "logs" {
-        return logs(&session, args, json_out);
-    }
-    if before["phase"] == "installing" && !["deploy", "stop", "destroy"].contains(&verb) {
-        return Err("resume deploy at the stored target before another operation".into());
-    }
-    common::go_ahead(yes(args), "no Kaia host changed").map_err(|e| e.to_string())?;
-    match verb {
-        "deploy" | "update" | "update-config" => run_deployment(
-            verb,
-            args,
-            &mut HostDeployment {
-                store: &store,
-                node: &mut node,
-                session: &session,
-                target: &target,
-                network,
-                say,
-                variables: None,
-                inventory: None,
-            },
-        ),
-        "start" | "stop" | "restart" | "destroy" => {
-            let result = control(&session, &node, network, verb)?;
-            node.last_result = format!("{verb} complete; data retained");
-            owned::save(&store, &mut node).map_err(|e| e.to_string())?;
-            Ok(result)
-        }
-        _ => Err("unsupported Kaia operation".into()),
-    }
-}
-pub(crate) fn report_status(
-    result: Result<Value, String>,
-    json_out: bool,
-    output: &mut dyn FnMut(&str),
-) -> Outcome {
-    crate::node::report::status(result, "/ready", json_out, output)
-}
-
-pub(crate) fn run(
-    verb: &str,
-    args: &ArgMatches,
-    network: Option<&str>,
-    json_out: bool,
-    validator: bool,
-) -> Outcome {
-    let Some(network) = network.and_then(Network::parse) else {
-        return Outcome::Usage("Kaia requires an explicit mainnet or kairos network".into());
-    };
-    let say = Say { quiet: json_out };
-    let result = operation(verb, network, args, &say, json_out, validator);
-    if verb == "status" {
-        return report_status(result, json_out, &mut crate::print_line);
-    }
-    match result {
-        Ok(value) => {
-            if json_out {
-                if verb == "logs" {
-                    crate::print_line(&value.to_string());
-                } else {
-                    crate::print_json(&value);
-                }
-            } else {
-                say.line(&serde_json::to_string_pretty(&value).unwrap_or_default());
-            }
-            Outcome::Done(String::new())
-        }
-        Err(error) => Outcome::Failed(error),
-    }
-}
+#[cfg(test)]
+pub(crate) use operations::report_status;
+pub(crate) use operations::run;
+#[cfg(test)]
+use setup::bundle;
+#[cfg(test)]
+use setup::emit_log;
+use setup::{
+    DeploymentOperations, HostDeployment, authorize_deploy, deploy, init, logs, play,
+    run_deployment,
+};
 
 #[cfg(test)]
 mod tests {

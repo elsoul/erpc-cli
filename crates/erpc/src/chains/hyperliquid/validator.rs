@@ -1,26 +1,37 @@
 // SPDX-FileCopyrightText: 2026 ELSOUL LABO B.V.
 // SPDX-License-Identifier: Apache-2.0
 //! Dedicated consensus custody, follower activation and external unsigned plans.
+
 use crate::{
     account::commands::Outcome,
     chains::hyperliquid::ops as rpc,
     node::common::{self, Say},
 };
+
 use clap::{Arg, ArgAction, ArgMatches, Command};
+
 use erpc_chain::inventory::{
     hyperliquid::HyperliquidNode,
     hyperliquid_validator::{Mode, ValidatorNode},
 };
+
 use erpc_chain_hyperliquid::{Network, contract::Contract, validator::HotMaterial};
+
 use erpc_core::chain::Verb;
+
 use erpc_secret::OpRef;
+
 use erpc_ssh::{
     RemoteCommand, Session,
     hyperliquid::{Command as HostCommand, Owner},
 };
+
 use secrecy::ExposeSecret as _;
+
 use serde::{Deserialize, Serialize};
+
 use serde_json::{Value, json};
+
 use zeroize::Zeroizing;
 
 pub(crate) fn args(mut command: Command, verb: &Verb) -> Command {
@@ -76,6 +87,7 @@ pub(crate) fn args(mut command: Command, verb: &Verb) -> Command {
         _=>verb.about,
     })
 }
+
 fn filesystem_recovery_inventory(
     name: &str,
     contract: &impl Serialize,
@@ -96,11 +108,13 @@ fn filesystem_recovery_inventory(
         "hyperliquid_request":{"contract":contract,"original_uuid":original_uuid}}}}})
     .to_string())
 }
+
 fn request(node: &ValidatorNode, action: &str, intent: &str) -> Result<Value, String> {
     let mut value = rpc::request(&node.host, action, intent)?;
     value["target"]["mode"] = json!(node.mode.name());
     Ok(value)
 }
+
 fn inventory(
     node: &ValidatorNode,
     facts: &crate::node::host::Facts,
@@ -112,6 +126,7 @@ fn inventory(
         request(node, "prepare", intent)?;
     Ok(value.to_string())
 }
+
 fn settings(node: &mut ValidatorNode, args: &ArgMatches) -> Result<(), String> {
     rpc::settings(&mut node.host, args)?;
     if !node.host.rpc_allow.is_empty() {
@@ -119,12 +134,14 @@ fn settings(node: &mut ValidatorNode, args: &ArgMatches) -> Result<(), String> {
     }
     Ok(())
 }
+
 fn material(reference: &str) -> Result<HotMaterial, String> {
     let reference = OpRef::parse(reference)
         .map_err(|_| "identifier-only concealed hot-key reference required")?;
     let value = crate::node::credentials::read_concealed(&common::op_runner()?, &reference)?;
     HotMaterial::parse(value).map_err(str::to_owned)
 }
+
 #[derive(Serialize)]
 struct PrivateImport<'a> {
     action: &'static str,
@@ -133,6 +150,7 @@ struct PrivateImport<'a> {
     restore: bool,
     keys_unhosted: bool,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
@@ -187,465 +205,16 @@ fn import_key(
     }
     Ok(json!({"custody":"original","restored":result.restored,"started":false}))
 }
+
 fn required<'a>(args: &'a ArgMatches, key: &str) -> Result<&'a str, String> {
     rpc::one(args, key).ok_or_else(|| format!("pass --{key}"))
 }
-fn initial_record(
-    network: Network,
-    args: &ArgMatches,
-    name: &str,
-    previous: Option<&ValidatorNode>,
-    key: &HotMaterial,
-) -> Result<ValidatorNode, String> {
-    let profile = network.profile()?;
-    let node = if let Some(node) = previous {
-        let identity = node
-            .host
-            .contract
-            .validator
-            .as_ref()
-            .ok_or("missing original validator identity")?;
-        for (flag, stored) in [
-            ("host", node.host.address.as_str()),
-            ("user", node.host.ssh_user.as_str()),
-            ("public-ip", node.host.contract.public_ip.as_str()),
-            ("validator-address", identity.validator.as_str()),
-            ("max-hot-usdc", identity.max_hot_usdc.as_str()),
-            ("hot-key-ref", node.hot_key_ref.as_str()),
-        ] {
-            if rpc::one(args, flag).is_some_and(|v| v != stored) {
-                return Err("original validator host and custody contract are immutable".into());
-            }
-        }
-        if args
-            .get_one::<u16>("port")
-            .is_some_and(|p| *p != node.host.ssh_port)
-        {
-            return Err("original SSH port cannot change".into());
-        }
-        node.clone()
-    } else {
-        if !rpc::flag(args, "keys-unhosted") {
-            return Err(
-                "first custody requires --keys-unhosted; never duplicate an operating signer"
-                    .into(),
-            );
-        }
-        ValidatorNode {
-            host: HyperliquidNode {
-                id: None,
-                item_version: 0,
-                name: name.into(),
-                address: required(args, "host")?.into(),
-                ssh_user: rpc::one(args, "user").unwrap_or("ubuntu").into(),
-                ssh_port: args.get_one::<u16>("port").copied().unwrap_or(22),
-                host_key: String::new(),
-                contract: Contract {
-                    owner: rpc::nonce()?,
-                    network,
-                    role: "validator".into(),
-                    public_ip: required(args, "public-ip")?.into(),
-                    validator: Some(
-                        key.identity(
-                            required(args, "validator-address")?,
-                            required(args, "max-hot-usdc")?,
-                        )
-                        .map_err(str::to_owned)?,
-                    ),
-                },
-                supervisor_sha256: profile["supervisor"]["sha256"]
-                    .as_str()
-                    .ok_or("invalid supervisor")?
-                    .into(),
-                signed_at: profile["supervisor"]["signed_at"]
-                    .as_u64()
-                    .ok_or("invalid signature time")?,
-                rpc_allow: vec![],
-                management_allow: vec![],
-                last_run: String::new(),
-                last_result: String::new(),
-            },
-            hot_key_ref: required(args, "hot-key-ref")?.into(),
-            mode: Mode::Follower,
-        }
-    };
-    Ok(node)
-}
-fn init(network: Network, args: &ArgMatches, say: &Say) -> Result<Value, String> {
-    let name = required(args, "name")?;
-    let (store, vault) = rpc::open(network, args)?;
-    let previous = store
-        .hyperliquid_validators()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|n| n.host.name == name);
-    let key = material(previous.as_ref().map_or_else(
-        || required(args, "hot-key-ref"),
-        |n| Ok(n.hot_key_ref.as_str()),
-    )?)?;
-    let mut node = initial_record(network, args, name, previous.as_ref(), &key)?;
-    node.host.contract.validate()?;
-    settings(&mut node, args)?;
-    erpc_ssh::config::check_host(&node.host.address).map_err(|e| e.to_string())?;
-    node.host.host_key = common::host_key(
-        &node.host.address,
-        node.host.ssh_port,
-        previous.as_ref().map(|n| n.host.host_key.as_str()),
-        rpc::one(args, "fingerprint"),
-        say,
-    )?
-    .to_openssh();
-    let target = rpc::target(&node.host, args)?;
-    let session = Session::open(&target).map_err(|e| e.to_string())?;
-    let facts = validator_facts(&session)?;
-    common::go_ahead(
-        rpc::flag(args, "yes"),
-        "Hyperliquid validator host unchanged",
-    )
-    .map_err(|e| e.to_string())?;
-    let vars = inventory(&node, &facts, &rpc::nonce()?)?;
-    rpc::play(&session, &target, &vars, "preflight", say)?;
-    node = if previous.is_some() {
-        store.update_hyperliquid_validator(&node)
-    } else {
-        store.add_hyperliquid_validator(&node)
-    }
-    .map_err(|e| e.to_string())?;
-    let (run, _) = rpc::play(&session, &target, &vars, "initialize", say)?;
-    let imported = import_key(
-        &session,
-        &node,
-        &key,
-        false,
-        rpc::flag(args, "keys-unhosted"),
-    )?;
-    node.host.last_run = run.as_str().into();
-    node.host.last_result = "initialized; original hot custody imported".into();
-    store
-        .update_hyperliquid_validator(&node)
-        .map_err(|e| e.to_string())?;
-    common::save_vault(network.name(), &vault)?;
-    Ok(
-        json!({"name":name,"role":"validator","network":network.name(),"mode":"follower","started":false,"custody":imported}),
-    )
-}
-fn validator_facts(session: &Session) -> Result<crate::node::host::Facts, String> {
-    let facts = rpc::facts(session)?;
-    if facts.cpus < 32 {
-        return Err(
-            "Hyperliquid validator requires 32 CPU cores,128GB RAM and a1TB-class native volume"
-                .into(),
-        );
-    }
-    Ok(facts)
-}
-fn amount(args: &ArgMatches) -> Result<u64, String> {
-    let text = required(args, "amount-wei")?;
-    if text.is_empty()
-        || text.len() > 20
-        || !text.bytes().all(|b| b.is_ascii_digit())
-        || text.starts_with('0')
-    {
-        return Err("amount-wei must be an explicit positive canonical integer".into());
-    }
-    text.parse::<u64>()
-        .map_err(|_| "amount-wei exceeds the native unsigned bound".into())
-}
-fn validate_plan(args: &ArgMatches) -> Result<(), String> {
-    let step = rpc::one(args, "step");
-    let financial = step.is_some_and(|value| {
-        ["register", "deposit", "delegate", "undelegate", "withdraw"].contains(&value)
-    });
-    if financial {
-        amount(args)?;
-    } else if rpc::one(args, "amount-wei").is_some() {
-        return Err("this action does not accept an amount".into());
-    }
-    if step == Some("register") {
-        let name = required(args, "validator-name")?;
-        let description = required(args, "description")?;
-        if name.is_empty()
-            || name.len() > 64
-            || description.len() > 1024
-            || name
-                .chars()
-                .chain(description.chars())
-                .any(char::is_control)
-        {
-            return Err("bounded printable validator name and description required".into());
-        }
-    } else if rpc::one(args, "validator-name").is_some() || rpc::one(args, "description").is_some()
-    {
-        return Err("public profile fields belong only to --step register".into());
-    }
-    Ok(())
-}
-fn unsigned_plan(node: &ValidatorNode, args: &ArgMatches) -> Result<Value, String> {
-    validate_plan(args)?;
-    let identity = node
-        .host
-        .contract
-        .validator
-        .as_ref()
-        .ok_or("missing original validator identity")?;
-    let step = required(args, "step")?;
-    let mut result = json!({"step":step,"network":node.host.contract.network.name(),"validator":identity.validator,
-        "signer":identity.signer,"signing_authority":if ["jail","unjail"].contains(&step){"dedicated consensus signer"}else{"external validator/funds wallet"},
-        "signed":false,"submitted":false,"source":"https://github.com/hyperliquid-dex/node/blob/405cc08b17a727ee51b0f9128918955a84439915/README.md",
-        "execution":"External signing workstation only; ERPC never reads the cold key or submits this action"});
-    let tokens = match step {
-        "register" => {
-            let name = required(args, "validator-name")?;
-            let description = required(args, "description")?;
-            result["unsigned_action"] = json!({"type":"CValidatorAction","register":{"profile":{"node_ip":{"Ip":node.host.contract.public_ip},
-                "signer":identity.signer,"name":name,"description":description},"initial_wei":amount(args)?}});
-            vec![
-                "send-signed-action".to_owned(),
-                result["unsigned_action"].to_string(),
-            ]
-        }
-        "jail" | "unjail" => {
-            let mut action = json!({"type":"CSignerAction"});
-            action[if step == "jail" {
-                "jailSelf"
-            } else {
-                "unjailSelf"
-            }] = Value::Null;
-            result["unsigned_action"] = action;
-            vec![
-                "send-signed-action".to_owned(),
-                result["unsigned_action"].to_string(),
-            ]
-        }
-        "deposit" => vec!["staking-deposit".into(), amount(args)?.to_string()],
-        "withdraw" => vec!["staking-withdrawal".into(), amount(args)?.to_string()],
-        "delegate" | "undelegate" => {
-            let mut tokens = vec![
-                "delegate".into(),
-                identity.validator.clone(),
-                amount(args)?.to_string(),
-            ];
-            if step == "undelegate" {
-                tokens.push("--undelegate".into());
-            }
-            tokens
-        }
-        _ => return Err("unsupported external validator action".into()),
-    };
-    result["native_subcommand_arguments"] = json!(tokens);
-    result["native_chain"] = json!(if node.host.contract.network == Network::Mainnet {
-        "Mainnet"
-    } else {
-        "Testnet"
-    });
-    result["operator_checks"] = json!([
-        "Use the externally selected original authority and current public registration state",
-        "Registration is initially jailed; first inspect synchronized native consensus output before external unjail",
-        "Before planned shutdown, externally jail and wait to leave the active set; emergency local stop remains available",
-        "Amounts and current staking/admission rules require external confirmation; this plan never reserves funds"
-    ]);
-    Ok(result)
-}
-fn operation(
-    verb: &str,
-    network: Network,
-    args: &ArgMatches,
-    json_out: bool,
-) -> Result<Value, String> {
-    let say = Say { quiet: json_out };
-    if verb == "init" {
-        return init(network, args, &say);
-    }
-    if verb == "plan" && rpc::one(args, "name").is_none() {
-        if rpc::one(args, "step").is_some() {
-            return Err(
-                "an external action plan requires --name and its original public contract".into(),
-            );
-        }
-        return Ok(
-            json!({"network":network.name(),"role":"validator","qualified_profile":network.profile()?,
-            "initial_mode":"follower","cpu_cores":32,"memory_gb":128,"storage_gb":1000,
-            "hot_custody":"original dedicated key from a concealed 1Password field; encrypted host credential",
-            "cold_authority":"external","financial_signing_by_erpc":false,"submission_by_erpc":false,"changed":false}),
-        );
-    }
-    let (store, _) = rpc::open(network, args)?;
-    let nodes = store.hyperliquid_validators().map_err(|e| e.to_string())?;
-    if verb == "list" {
-        return Ok(
-            json!({"nodes":nodes.iter().map(|node|json!({"name":node.host.name,"network":network.name(),
-        "mode":node.mode,"identity":node.host.contract.validator,"last_result":node.host.last_result})).collect::<Vec<_>>()}),
-        );
-    }
-    let name = required(args, "name")?;
-    let mut node = nodes
-        .into_iter()
-        .find(|node| node.host.name == name)
-        .ok_or("validator host is not initialized in this network")?;
-    node.host.contract.validate()?;
-    settings(&mut node, args)?;
-    if verb == "plan" {
-        return if rpc::one(args, "step").is_some() {
-            unsigned_plan(&node, args)
-        } else {
-            Ok(
-                json!({"contract":node.host.contract,"mode":node.mode,"qualified_profile":network.profile()?,
-                "changed":false,"financial_signing_by_erpc":false,"submission_by_erpc":false}),
-            )
-        };
-    }
-    let target = rpc::target(&node.host, args)?;
-    let session = Session::open(&target).map_err(|e| e.to_string())?;
-    if verb == "logs" {
-        session.stream(&RemoteCommand::Hyperliquid(HostCommand::Logs{owner:Owner::new(&node.host.contract.owner)?,
-            lines:args.get_one::<u32>("lines").copied().unwrap_or(100),follow:rpc::flag(args,"follow")}),&mut|stream,line|{
-            if json_out{crate::print_line(&json!({"journal":line,"stream":match stream{erpc_ssh::Stream::Stdout=>"stdout",erpc_ssh::Stream::Stderr=>"stderr"}}).to_string())}
-            else{say.line(line)}
-        }).map_err(|_|"owned validator journal failed")?;
-        return Ok(json!({"journal":"ended"}));
-    }
-    if verb == "status" {
-        return rpc::control(
-            &session,
-            &json!({"action":"status","contract":node.host.contract}),
-        );
-    }
-    common::go_ahead(
-        rpc::flag(args, "yes"),
-        "Hyperliquid validator host unchanged",
-    )
-    .map_err(|e| e.to_string())?;
-    if let Some(original_uuid) = rpc::one(args, "recover-private-filesystem") {
-        if verb != "update-config" {
-            return Err("private filesystem recovery requires update-config".into());
-        }
-        let inventory =
-            filesystem_recovery_inventory(&node.host.name, &node.host.contract, original_uuid)?;
-        let (run, _) = rpc::play(
-            &session,
-            &target,
-            &inventory,
-            "recover-private-filesystem",
-            &say,
-        )?;
-        return Ok(
-            json!({"private_filesystem_upgraded":true,"stopped":true,"history_preserved":true,
-            "next_action":"deploy the qualified current controller before starting","run":run.as_str()}),
-        );
-    }
-    if rpc::flag(args, "restore-key") {
-        if verb != "update-config" {
-            return Err("restoration requires explicit update-config --restore-key".into());
-        }
-        return import_key(&session, &node, &material(&node.hot_key_ref)?, true, false);
-    }
-    if ["start", "stop", "restart", "destroy"].contains(&verb) {
-        return rpc::control(
-            &session,
-            &json!({"action":if verb=="destroy"{"retire"}else{verb},"contract":node.host.contract}),
-        );
-    }
-    if !["deploy", "update", "update-config"].contains(&verb) {
-        return Err("unsupported validator operation".into());
-    }
-    deploy(verb, network, args, &say, &store, node, (&target, &session))
-}
-fn deploy(
-    verb: &str,
-    network: Network,
-    args: &ArgMatches,
-    say: &Say,
-    store: &erpc_chain::inventory::Store<erpc_auth::store::one_password::OpCli>,
-    mut node: ValidatorNode,
-    connection: (&erpc_ssh::Target, &Session),
-) -> Result<Value, String> {
-    let (target, session) = connection;
-    if rpc::flag(args, "activate-validator") {
-        if verb != "deploy" {
-            return Err(
-                "validator activation requires explicit deploy --activate-validator".into(),
-            );
-        }
-        node.mode = Mode::Validator;
-    }
-    let profile = network.profile()?;
-    let sha = profile["supervisor"]["sha256"]
-        .as_str()
-        .ok_or("invalid qualified supervisor")?;
-    let signed_at = profile["supervisor"]["signed_at"]
-        .as_u64()
-        .ok_or("invalid qualified signature time")?;
-    if signed_at < node.host.signed_at {
-        return Err("supervisor signature-time downgrade is refused".into());
-    }
-    if node.host.supervisor_sha256 != sha && verb != "update" {
-        return Err("qualified supervisor changed; inspect plan then select update".into());
-    }
-    let facts = validator_facts(session)?;
-    let intent = rpc::nonce()?;
-    if rpc::flag(args, "recover-preparation") {
-        rpc::control(
-            session,
-            &json!({"action":"recover-preparation","contract":node.host.contract}),
-        )?;
-    }
-    rpc::control(session, &request(&node, "authorize", &intent)?)?;
-    let vars = inventory(&node, &facts, &intent)?;
-    rpc::play(session, target, &vars, "prepare", say)?;
-    let (firewall_run, firewall_sha) = rpc::play(session, target, &vars, "firewall", say)?;
-    let mut confirm = request(&node, "firewall-confirm", &intent)?;
-    confirm["firewall"] = json!({"run":firewall_run.as_str(),"bundle":firewall_sha});
-    let fresh = Session::open(target)
-        .map_err(|_| "fresh SSH confirmation failed; firewall rollback remains armed")?;
-    rpc::control(&fresh, &confirm)?;
-    let activated = erpc_ops::firewall_inventory(&vars, &firewall_run, &firewall_sha)?;
-    let (run, _) = rpc::play(&fresh, target, &activated, "activate", say)?;
-    node.host.supervisor_sha256 = sha.into();
-    node.host.signed_at = signed_at;
-    node.host.last_run = run.as_str().into();
-    node.host.last_result =
-        "started; native health and public registration observation pending".into();
-    store
-        .update_hyperliquid_validator(&node)
-        .map_err(|e| e.to_string())?;
-    Ok(
-        json!({"name":node.host.name,"network":network.name(),"mode":node.mode,"started":true,
-        "ready":"inspect native status and external registration separately","financial_signing_by_erpc":false,"submitted_by_erpc":false}),
-    )
-}
-/// CLI routing is behind the common explicit network/production mutation guards.
-pub(crate) fn run(verb: &str, args: &ArgMatches, network: Option<&str>, json_out: bool) -> Outcome {
-    let Some(network) = network.and_then(Network::parse) else {
-        return Outcome::Usage(
-            "Hyperliquid validator requires --network mainnet or testnet".into(),
-        );
-    };
-    if !["plan", "list"].contains(&verb) && rpc::one(args, "name").is_none() {
-        return Outcome::Usage("pass --name <validator inventory host>".into());
-    }
-    if verb == "plan"
-        && let Err(error) = validate_plan(args)
-    {
-        return Outcome::Usage(error);
-    }
-    match operation(verb, network, args, json_out) {
-        Ok(value) => {
-            let not_ready = verb == "status" && value["ready"] != true;
-            let text = if json_out {
-                crate::print_line(&value.to_string());
-                String::new()
-            } else {
-                serde_json::to_string_pretty(&value).unwrap_or_default()
-            };
-            if not_ready {
-                Outcome::Problems(text)
-            } else {
-                Outcome::Done(text)
-            }
-        }
-        Err(error) => Outcome::Failed(error),
-    }
-}
+
+mod operations;
+mod setup;
+
+pub(crate) use operations::run;
+use setup::{init, unsigned_plan, validate_plan, validator_facts};
 
 #[cfg(test)]
 mod tests {
